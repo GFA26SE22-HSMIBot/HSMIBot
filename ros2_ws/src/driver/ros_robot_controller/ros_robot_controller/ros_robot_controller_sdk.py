@@ -3,6 +3,7 @@
 # stm32 python sdk
 import enum
 import time
+import os
 import queue
 import struct
 import serial
@@ -96,7 +97,10 @@ class Board:
             'GAMEPAD_BUTTON_MASK_R1':        0x8000
     }
 
-    def __init__(self, device="/dev/rrc", baudrate=1000000, timeout=10):
+    def __init__(self, device=None, baudrate=1000000, timeout=10):
+    	if device is None:
+        device = os.environ.get("RRC_DEVICE", "/dev/rrc")
+
         self.enable_recv = False
         self.frame = []
         self.recv_count = 0

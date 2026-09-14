@@ -8,7 +8,7 @@ class MecanumChassis:
     # wheelbase = 0.1368   # 前后轴距(distance between front and real axles)
     # track_width = 0.1446 # 左右轴距(distance between left and right axles)
     # wheel_diameter = 0.065  # 轮子直径(wheel diameter)
-    def __init__(self, wheelbase=0.1368, track_width=0.1410, wheel_diameter=0.065):
+    def __init__(self, wheelbase=0.1368, track_width=0.1410, wheel_diameter=0.080):
         self.wheelbase = wheelbase
         self.track_width = track_width
         self.wheel_diameter = wheel_diameter

@@ -84,7 +84,7 @@ class Controller(Node):
         signal.signal(signal.SIGINT, self.shutdown)
 
         self.ackermann = ackermann.AckermannChassis(wheelbase=0.145, track_width=0.133, wheel_diameter=0.067)
-        self.mecanum = mecanum.MecanumChassis(wheelbase=0.1368, track_width=0.1446, wheel_diameter=0.065)
+        self.mecanum = mecanum.MecanumChassis(wheelbase=0.1368, track_width=0.1446, wheel_diameter=0.080)
 
         # Declare parameters
         self.declare_parameter('pub_odom_topic', True)
