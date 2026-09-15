@@ -1,0 +1,389 @@
+[0.000000] (-) TimerEvent: {}
+[0.000342] (deptrum-ros-driver-aurora930) JobQueued: {'identifier': 'deptrum-ros-driver-aurora930', 'dependencies': OrderedDict()}
+[0.000661] (deptrum-ros-driver-aurora930) JobStarted: {'identifier': 'deptrum-ros-driver-aurora930'}
+[0.008817] (deptrum-ros-driver-aurora930) JobProgress: {'identifier': 'deptrum-ros-driver-aurora930', 'progress': 'cmake'}
+[0.009302] (deptrum-ros-driver-aurora930) Command: {'cmd': ['/usr/bin/cmake', '/home/ubuntu/deptrum_ws/src/deptrum-ros-driver', '-DSTREAM_SDK_TYPE=AURORA930', '-DAMENT_CMAKE_SYMLINK_INSTALL=1', '-DCMAKE_INSTALL_PREFIX=/home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930'], 'cwd': '/home/ubuntu/deptrum_ws/build/deptrum-ros-driver-aurora930', 'env': OrderedDict([('LESSOPEN', '| /usr/bin/lesspipe %s'), ('HOSTNAME', 'gfa26se22-hsmibot-ros'), ('MACHINE_TYPE', 'MentorPi_Mecanum'), ('SHLVL', '1'), ('LD_LIBRARY_PATH', '/home/ubuntu/ros2_ws/install/ros_robot_controller_msgs/lib:/opt/ros/humble/opt/rviz_ogre_vendor/lib:/opt/ros/humble/lib/aarch64-linux-gnu:/opt/ros/humble/lib'), ('HOME', '/home/ubuntu'), ('OLDPWD', '/home/ubuntu'), ('ROS_PYTHON_VERSION', '3'), ('COLCON_PREFIX_PATH', '/home/ubuntu/ros2_ws/install'), ('ROS_DISTRO', 'humble'), ('_', '/usr/bin/colcon'), ('ROS_VERSION', '2'), ('TERM', 'xterm'), ('ROS_LOCALHOST_ONLY', '0'), ('PATH', '/opt/ros/humble/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'), ('LANG', 'en_US.UTF-8'), ('LS_COLORS', 'rs=0:di=01;34:ln=01;36:mh=00:pi=40;33:so=01;35:do=01;35:bd=40;33;01:cd=40;33;01:or=40;31;01:mi=00:su=37;41:sg=30;43:ca=30;41:tw=30;42:ow=34;42:st=37;44:ex=01;32:*.tar=01;31:*.tgz=01;31:*.arc=01;31:*.arj=01;31:*.taz=01;31:*.lha=01;31:*.lz4=01;31:*.lzh=01;31:*.lzma=01;31:*.tlz=01;31:*.txz=01;31:*.tzo=01;31:*.t7z=01;31:*.zip=01;31:*.z=01;31:*.dz=01;31:*.gz=01;31:*.lrz=01;31:*.lz=01;31:*.lzo=01;31:*.xz=01;31:*.zst=01;31:*.tzst=01;31:*.bz2=01;31:*.bz=01;31:*.tbz=01;31:*.tbz2=01;31:*.tz=01;31:*.deb=01;31:*.rpm=01;31:*.jar=01;31:*.war=01;31:*.ear=01;31:*.sar=01;31:*.rar=01;31:*.alz=01;31:*.ace=01;31:*.zoo=01;31:*.cpio=01;31:*.7z=01;31:*.rz=01;31:*.cab=01;31:*.wim=01;31:*.swm=01;31:*.dwm=01;31:*.esd=01;31:*.jpg=01;35:*.jpeg=01;35:*.mjpg=01;35:*.mjpeg=01;35:*.gif=01;35:*.bmp=01;35:*.pbm=01;35:*.pgm=01;35:*.ppm=01;35:*.tga=01;35:*.xbm=01;35:*.xpm=01;35:*.tif=01;35:*.tiff=01;35:*.png=01;35:*.svg=01;35:*.svgz=01;35:*.mng=01;35:*.pcx=01;35:*.mov=01;35:*.mpg=01;35:*.mpeg=01;35:*.m2v=01;35:*.mkv=01;35:*.webm=01;35:*.webp=01;35:*.ogm=01;35:*.mp4=01;35:*.m4v=01;35:*.mp4v=01;35:*.vob=01;35:*.qt=01;35:*.nuv=01;35:*.wmv=01;35:*.asf=01;35:*.rm=01;35:*.rmvb=01;35:*.flc=01;35:*.avi=01;35:*.fli=01;35:*.flv=01;35:*.gl=01;35:*.dl=01;35:*.xcf=01;35:*.xwd=01;35:*.yuv=01;35:*.cgm=01;35:*.emf=01;35:*.ogv=01;35:*.ogx=01;35:*.aac=00;36:*.au=00;36:*.flac=00;36:*.m4a=00;36:*.mid=00;36:*.midi=00;36:*.mka=00;36:*.mp3=00;36:*.mpc=00;36:*.ogg=00;36:*.ra=00;36:*.wav=00;36:*.oga=00;36:*.opus=00;36:*.spx=00;36:*.xspf=00;36:'), ('ROS_DOMAIN_ID', '0'), ('AMENT_PREFIX_PATH', '/home/ubuntu/ros2_ws/install/ros_robot_controller_msgs:/home/ubuntu/ros2_ws/install/ros_robot_controller:/home/ubuntu/ros2_ws/install/controller:/opt/ros/humble'), ('DEBIAN_FRONTEND', 'noninteractive'), ('LESSCLOSE', '/usr/bin/lesspipe %s %s'), ('PWD', '/home/ubuntu/deptrum_ws/build/deptrum-ros-driver-aurora930'), ('LC_ALL', 'en_US.UTF-8'), ('PYTHONPATH', '/home/ubuntu/ros2_ws/install/ros_robot_controller_msgs/local/lib/python3.10/dist-packages:/home/ubuntu/ros2_ws/build/ros_robot_controller:/home/ubuntu/ros2_ws/install/ros_robot_controller/lib/python3.10/site-packages:/home/ubuntu/ros2_ws/build/controller:/home/ubuntu/ros2_ws/install/controller/lib/python3.10/site-packages:/opt/ros/humble/lib/python3.10/site-packages:/opt/ros/humble/local/lib/python3.10/dist-packages'), ('COLCON', '1'), ('CMAKE_PREFIX_PATH', '/home/ubuntu/ros2_ws/install/ros_robot_controller_msgs:/home/ubuntu/ros2_ws/install/ros_robot_controller:/home/ubuntu/ros2_ws/install/controller:/opt/ros/humble')]), 'shell': False}
+[0.066309] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- The C compiler identification is GNU 11.4.0\n'}
+[0.099739] (-) TimerEvent: {}
+[0.123511] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- The CXX compiler identification is GNU 11.4.0\n'}
+[0.130657] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Detecting C compiler ABI info\n'}
+[0.196662] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Detecting C compiler ABI info - done\n'}
+[0.199794] (-) TimerEvent: {}
+[0.206124] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Check for working C compiler: /usr/bin/cc - skipped\n'}
+[0.206408] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Detecting C compile features\n'}
+[0.206874] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Detecting C compile features - done\n'}
+[0.210481] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Detecting CXX compiler ABI info\n'}
+[0.286566] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Detecting CXX compiler ABI info - done\n'}
+[0.296167] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Check for working CXX compiler: /usr/bin/c++ - skipped\n'}
+[0.296478] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Detecting CXX compile features\n'}
+[0.297027] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Detecting CXX compile features - done\n'}
+[0.299473] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found ament_cmake: 1.3.14 (/opt/ros/humble/share/ament_cmake/cmake)\n'}
+[0.299855] (-) TimerEvent: {}
+[0.400065] (-) TimerEvent: {}
+[0.477139] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found Python3: /usr/bin/python3 (found version "3.10.12") found components: Interpreter \n'}
+[0.500160] (-) TimerEvent: {}
+[0.558093] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Override CMake install command with custom implementation using symlinks instead of copying resources\n'}
+[0.583975] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found rclcpp: 16.0.19 (/opt/ros/humble/share/rclcpp/cmake)\n'}
+[0.600236] (-) TimerEvent: {}
+[0.628661] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found rosidl_generator_c: 3.1.9 (/opt/ros/humble/share/rosidl_generator_c/cmake)\n'}
+[0.634033] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found rosidl_adapter: 3.1.9 (/opt/ros/humble/share/rosidl_adapter/cmake)\n'}
+[0.643703] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found rosidl_generator_cpp: 3.1.9 (/opt/ros/humble/share/rosidl_generator_cpp/cmake)\n'}
+[0.657860] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Using all available rosidl_typesupport_c: rosidl_typesupport_fastrtps_c;rosidl_typesupport_introspection_c\n'}
+[0.676530] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Using all available rosidl_typesupport_cpp: rosidl_typesupport_fastrtps_cpp;rosidl_typesupport_introspection_cpp\n'}
+[0.700323] (-) TimerEvent: {}
+[0.727779] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found rmw_implementation_cmake: 6.1.3 (/opt/ros/humble/share/rmw_implementation_cmake/cmake)\n'}
+[0.730602] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found rmw_fastrtps_cpp: 6.2.10 (/opt/ros/humble/share/rmw_fastrtps_cpp/cmake)\n'}
+[0.800443] (-) TimerEvent: {}
+[0.807089] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found OpenSSL: /usr/lib/aarch64-linux-gnu/libcrypto.so (found version "3.0.2")  \n'}
+[0.838637] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found FastRTPS: /opt/ros/humble/include  \n'}
+[0.886205] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b"-- Using RMW implementation 'rmw_fastrtps_cpp' as default\n"}
+[0.895169] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Looking for pthread.h\n'}
+[0.900493] (-) TimerEvent: {}
+[0.964694] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Looking for pthread.h - found\n'}
+[0.965122] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Performing Test CMAKE_HAVE_LIBC_PTHREAD\n'}
+[1.000619] (-) TimerEvent: {}
+[1.035092] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success\n'}
+[1.036310] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found Threads: TRUE  \n'}
+[1.100706] (-) TimerEvent: {}
+[1.106513] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- STREAM_SDK_TYPE: AURORA930\n'}
+[1.106736] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- SYSTEM_PLATFORM: linux-aarch64\n'}
+[1.107089] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- deptrum-stream-aurora900-linux-aarch64-v1.1.19-18.04 exist\xef\xbc\x81\n'}
+[1.108906] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found sensor_msgs: 4.9.2 (/opt/ros/humble/share/sensor_msgs/cmake)\n'}
+[1.150722] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found cv_bridge: 3.2.1 (/opt/ros/humble/share/cv_bridge/cmake)\n'}
+[1.165910] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found OpenCV: /usr (found version "4.5.4") found components: core highgui imgproc videoio \n'}
+[1.167797] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found tf2: 0.25.22 (/opt/ros/humble/share/tf2/cmake)\n'}
+[1.180340] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found tf2_ros: 0.25.22 (/opt/ros/humble/share/tf2_ros/cmake)\n'}
+[1.200768] (-) TimerEvent: {}
+[1.296375] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found tf2_geometry_msgs: 0.25.22 (/opt/ros/humble/share/tf2_geometry_msgs/cmake)\n'}
+[1.300842] (-) TimerEvent: {}
+[1.311974] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found eigen3_cmake_module: 0.1.1 (/opt/ros/humble/share/eigen3_cmake_module/cmake)\n'}
+[1.313595] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found Eigen3: TRUE (found version "3.4.0") \n'}
+[1.313710] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Ensuring Eigen3 include directory is part of orocos-kdl CMake target\n'}
+[1.316932] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found angles: 1.15.0 (/opt/ros/humble/share/angles/cmake)\n'}
+[1.318579] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- GLog library status:\n'}
+[1.318697] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'--     include path: /home/ubuntu/deptrum_ws/src/deptrum-ros-driver/ext/glog-0.4.0/include\n'}
+[1.318760] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'--     library path: /home/ubuntu/deptrum_ws/src/deptrum-ros-driver/ext/glog-0.4.0/lib-static\n'}
+[1.318824] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'--     libraries: glog\n'}
+[1.318919] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- GFlags library status:\n'}
+[1.319009] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'--     include path: /home/ubuntu/deptrum_ws/src/deptrum-ros-driver/ext/gflags-2.2.2/include\n'}
+[1.319067] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'--     library path: /home/ubuntu/deptrum_ws/src/deptrum-ros-driver/ext/gflags-2.2.2/lib-static\n'}
+[1.319124] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'--     libraries: gflags\n'}
+[1.320294] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found ament_lint_auto: 0.12.15 (/opt/ros/humble/share/ament_lint_auto/cmake)\n'}
+[1.400950] (-) TimerEvent: {}
+[1.439457] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Found Boost: /usr/lib/aarch64-linux-gnu/cmake/Boost-1.74.0/BoostConfig.cmake (found version "1.74.0") found components: system filesystem \n'}
+[1.449883] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b"-- Added test 'copyright' to check source files copyright and LICENSE\n"}
+[1.462857] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b"-- Added test 'cppcheck' to perform static code analysis on C / C++ code\n"}
+[1.463401] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Configured cppcheck include dirs: /home/ubuntu/deptrum_ws/src/deptrum-ros-driver/include;/home/ubuntu/deptrum_ws/src/deptrum-ros-driver/ext/deptrum-stream-aurora900-linux-aarch64-v1.1.19-18.04/include;/home/ubuntu/deptrum_ws/src/deptrum-ros-driver/ext/glog-0.4.0/include;/home/ubuntu/deptrum_ws/src/deptrum-ros-driver/ext/gflags-2.2.2/include\n'}
+[1.463477] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Configured cppcheck exclude dirs and/or files: \n'}
+[1.475845] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b"-- Added test 'cpplint' to check C / C++ code against the Google style\n"}
+[1.475943] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Configured cpplint exclude dirs and/or files: \n'}
+[1.477900] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b"-- Added test 'flake8' to check Python code syntax and style conventions\n"}
+[1.481323] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b"-- Added test 'lint_cmake' to check CMake code style\n"}
+[1.483315] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b"-- Added test 'pep257' to check Python code against some of the docstring style conventions in PEP 257\n"}
+[1.495452] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b"-- Added test 'uncrustify' to check C / C++ code style\n"}
+[1.495556] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Configured uncrustify additional arguments: \n'}
+[1.497467] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b"-- Added test 'xmllint' to check XML markup files\n"}
+[1.500055] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Configuring done\n'}
+[1.500997] (-) TimerEvent: {}
+[1.528341] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Generating done\n'}
+[1.539047] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Build files have been written to: /home/ubuntu/deptrum_ws/build/deptrum-ros-driver-aurora930\n'}
+[1.557367] (deptrum-ros-driver-aurora930) CommandEnded: {'returncode': 0}
+[1.557977] (deptrum-ros-driver-aurora930) JobProgress: {'identifier': 'deptrum-ros-driver-aurora930', 'progress': 'build'}
+[1.558789] (deptrum-ros-driver-aurora930) Command: {'cmd': ['/usr/bin/cmake', '--build', '/home/ubuntu/deptrum_ws/build/deptrum-ros-driver-aurora930', '--', '-j4', '-l4'], 'cwd': '/home/ubuntu/deptrum_ws/build/deptrum-ros-driver-aurora930', 'env': OrderedDict([('LESSOPEN', '| /usr/bin/lesspipe %s'), ('HOSTNAME', 'gfa26se22-hsmibot-ros'), ('MACHINE_TYPE', 'MentorPi_Mecanum'), ('SHLVL', '1'), ('LD_LIBRARY_PATH', '/home/ubuntu/ros2_ws/install/ros_robot_controller_msgs/lib:/opt/ros/humble/opt/rviz_ogre_vendor/lib:/opt/ros/humble/lib/aarch64-linux-gnu:/opt/ros/humble/lib'), ('HOME', '/home/ubuntu'), ('OLDPWD', '/home/ubuntu'), ('ROS_PYTHON_VERSION', '3'), ('COLCON_PREFIX_PATH', '/home/ubuntu/ros2_ws/install'), ('ROS_DISTRO', 'humble'), ('_', '/usr/bin/colcon'), ('ROS_VERSION', '2'), ('TERM', 'xterm'), ('ROS_LOCALHOST_ONLY', '0'), ('PATH', '/opt/ros/humble/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'), ('LANG', 'en_US.UTF-8'), ('LS_COLORS', 'rs=0:di=01;34:ln=01;36:mh=00:pi=40;33:so=01;35:do=01;35:bd=40;33;01:cd=40;33;01:or=40;31;01:mi=00:su=37;41:sg=30;43:ca=30;41:tw=30;42:ow=34;42:st=37;44:ex=01;32:*.tar=01;31:*.tgz=01;31:*.arc=01;31:*.arj=01;31:*.taz=01;31:*.lha=01;31:*.lz4=01;31:*.lzh=01;31:*.lzma=01;31:*.tlz=01;31:*.txz=01;31:*.tzo=01;31:*.t7z=01;31:*.zip=01;31:*.z=01;31:*.dz=01;31:*.gz=01;31:*.lrz=01;31:*.lz=01;31:*.lzo=01;31:*.xz=01;31:*.zst=01;31:*.tzst=01;31:*.bz2=01;31:*.bz=01;31:*.tbz=01;31:*.tbz2=01;31:*.tz=01;31:*.deb=01;31:*.rpm=01;31:*.jar=01;31:*.war=01;31:*.ear=01;31:*.sar=01;31:*.rar=01;31:*.alz=01;31:*.ace=01;31:*.zoo=01;31:*.cpio=01;31:*.7z=01;31:*.rz=01;31:*.cab=01;31:*.wim=01;31:*.swm=01;31:*.dwm=01;31:*.esd=01;31:*.jpg=01;35:*.jpeg=01;35:*.mjpg=01;35:*.mjpeg=01;35:*.gif=01;35:*.bmp=01;35:*.pbm=01;35:*.pgm=01;35:*.ppm=01;35:*.tga=01;35:*.xbm=01;35:*.xpm=01;35:*.tif=01;35:*.tiff=01;35:*.png=01;35:*.svg=01;35:*.svgz=01;35:*.mng=01;35:*.pcx=01;35:*.mov=01;35:*.mpg=01;35:*.mpeg=01;35:*.m2v=01;35:*.mkv=01;35:*.webm=01;35:*.webp=01;35:*.ogm=01;35:*.mp4=01;35:*.m4v=01;35:*.mp4v=01;35:*.vob=01;35:*.qt=01;35:*.nuv=01;35:*.wmv=01;35:*.asf=01;35:*.rm=01;35:*.rmvb=01;35:*.flc=01;35:*.avi=01;35:*.fli=01;35:*.flv=01;35:*.gl=01;35:*.dl=01;35:*.xcf=01;35:*.xwd=01;35:*.yuv=01;35:*.cgm=01;35:*.emf=01;35:*.ogv=01;35:*.ogx=01;35:*.aac=00;36:*.au=00;36:*.flac=00;36:*.m4a=00;36:*.mid=00;36:*.midi=00;36:*.mka=00;36:*.mp3=00;36:*.mpc=00;36:*.ogg=00;36:*.ra=00;36:*.wav=00;36:*.oga=00;36:*.opus=00;36:*.spx=00;36:*.xspf=00;36:'), ('ROS_DOMAIN_ID', '0'), ('AMENT_PREFIX_PATH', '/home/ubuntu/ros2_ws/install/ros_robot_controller_msgs:/home/ubuntu/ros2_ws/install/ros_robot_controller:/home/ubuntu/ros2_ws/install/controller:/opt/ros/humble'), ('DEBIAN_FRONTEND', 'noninteractive'), ('LESSCLOSE', '/usr/bin/lesspipe %s %s'), ('PWD', '/home/ubuntu/deptrum_ws/build/deptrum-ros-driver-aurora930'), ('LC_ALL', 'en_US.UTF-8'), ('PYTHONPATH', '/home/ubuntu/ros2_ws/install/ros_robot_controller_msgs/local/lib/python3.10/dist-packages:/home/ubuntu/ros2_ws/build/ros_robot_controller:/home/ubuntu/ros2_ws/install/ros_robot_controller/lib/python3.10/site-packages:/home/ubuntu/ros2_ws/build/controller:/home/ubuntu/ros2_ws/install/controller/lib/python3.10/site-packages:/opt/ros/humble/lib/python3.10/site-packages:/opt/ros/humble/local/lib/python3.10/dist-packages'), ('COLCON', '1'), ('CMAKE_PREFIX_PATH', '/home/ubuntu/ros2_ws/install/ros_robot_controller_msgs:/home/ubuntu/ros2_ws/install/ros_robot_controller:/home/ubuntu/ros2_ws/install/controller:/opt/ros/humble')]), 'shell': False}
+[1.601372] (-) TimerEvent: {}
+[1.613634] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'[ 22%] \x1b[32mBuilding CXX object subscribe_node/CMakeFiles/sub_node_ci.dir/src/sub_node_ci.cc.o\x1b[0m\n'}
+[1.614005] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'[ 22%] \x1b[32mBuilding CXX object subscribe_node/CMakeFiles/sub_node.dir/src/sub_node.cc.o\x1b[0m\n'}
+[1.614239] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'[ 33%] \x1b[32mBuilding CXX object CMakeFiles/aurora930_node.dir/src/ros2_device.cc.o\x1b[0m\n'}
+[1.616825] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'[ 44%] \x1b[32mBuilding CXX object CMakeFiles/aurora930_node.dir/src/ros2_node.cc.o\x1b[0m\n'}
+[1.701493] (-) TimerEvent: {}
+[1.802248] (-) TimerEvent: {}
+[1.906056] (-) TimerEvent: {}
+[2.006464] (-) TimerEvent: {}
+[2.058174] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'In file included from \x1b[01m\x1b[K/home/ubuntu/deptrum_ws/src/deptrum-ros-driver/include/deptrum_ros_driver/ros2_device.h:20\x1b[m\x1b[K,\n'}
+[2.058484] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'                 from \x1b[01m\x1b[K/home/ubuntu/deptrum_ws/src/deptrum-ros-driver/src/ros2_device.cc:5\x1b[m\x1b[K:\n'}
+[2.058580] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'\x1b[01m\x1b[K/opt/ros/humble/include/sensor_msgs/sensor_msgs/point_cloud_conversion.hpp:47:6:\x1b[m\x1b[K \x1b[01;35m\x1b[Kwarning: \x1b[m\x1b[K#warning POINT_CLOUD_DEPRECATION_MESSAGE [\x1b[01;35m\x1b[K-Wcpp\x1b[m\x1b[K]\n'}
+[2.058654] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'   47 | #    \x1b[01;35m\x1b[Kwarning\x1b[m\x1b[K POINT_CLOUD_DEPRECATION_MESSAGE\n'}
+[2.058721] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'      |      \x1b[01;35m\x1b[K^~~~~~~\x1b[m\x1b[K\n'}
+[2.062895] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'In file included from \x1b[01m\x1b[K/home/ubuntu/deptrum_ws/src/deptrum-ros-driver/include/deptrum_ros_driver/ros2_device.h:20\x1b[m\x1b[K,\n'}
+[2.063172] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'                 from \x1b[01m\x1b[K/home/ubuntu/deptrum_ws/src/deptrum-ros-driver/src/ros2_node.cc:6\x1b[m\x1b[K:\n'}
+[2.063257] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'\x1b[01m\x1b[K/opt/ros/humble/include/sensor_msgs/sensor_msgs/point_cloud_conversion.hpp:47:6:\x1b[m\x1b[K \x1b[01;35m\x1b[Kwarning: \x1b[m\x1b[K#warning POINT_CLOUD_DEPRECATION_MESSAGE [\x1b[01;35m\x1b[K-Wcpp\x1b[m\x1b[K]\n'}
+[2.063328] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'   47 | #    \x1b[01;35m\x1b[Kwarning\x1b[m\x1b[K POINT_CLOUD_DEPRECATION_MESSAGE\n'}
+[2.063415] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'      |      \x1b[01;35m\x1b[K^~~~~~~\x1b[m\x1b[K\n'}
+[2.106603] (-) TimerEvent: {}
+[2.207073] (-) TimerEvent: {}
+[2.307604] (-) TimerEvent: {}
+[2.408152] (-) TimerEvent: {}
+[2.508630] (-) TimerEvent: {}
+[2.609121] (-) TimerEvent: {}
+[2.709690] (-) TimerEvent: {}
+[2.810491] (-) TimerEvent: {}
+[2.914223] (-) TimerEvent: {}
+[3.014753] (-) TimerEvent: {}
+[3.115306] (-) TimerEvent: {}
+[3.215863] (-) TimerEvent: {}
+[3.316411] (-) TimerEvent: {}
+[3.416987] (-) TimerEvent: {}
+[3.517607] (-) TimerEvent: {}
+[3.622064] (-) TimerEvent: {}
+[3.722581] (-) TimerEvent: {}
+[3.823195] (-) TimerEvent: {}
+[3.923629] (-) TimerEvent: {}
+[4.024076] (-) TimerEvent: {}
+[4.124508] (-) TimerEvent: {}
+[4.224947] (-) TimerEvent: {}
+[4.325393] (-) TimerEvent: {}
+[4.425983] (-) TimerEvent: {}
+[4.530067] (-) TimerEvent: {}
+[4.630610] (-) TimerEvent: {}
+[4.731178] (-) TimerEvent: {}
+[4.831614] (-) TimerEvent: {}
+[4.932011] (-) TimerEvent: {}
+[5.032469] (-) TimerEvent: {}
+[5.133050] (-) TimerEvent: {}
+[5.234465] (-) TimerEvent: {}
+[5.335442] (-) TimerEvent: {}
+[5.438221] (-) TimerEvent: {}
+[5.538721] (-) TimerEvent: {}
+[5.639553] (-) TimerEvent: {}
+[5.740292] (-) TimerEvent: {}
+[5.842524] (-) TimerEvent: {}
+[5.943138] (-) TimerEvent: {}
+[6.046204] (-) TimerEvent: {}
+[6.147368] (-) TimerEvent: {}
+[6.248481] (-) TimerEvent: {}
+[6.349437] (-) TimerEvent: {}
+[6.450403] (-) TimerEvent: {}
+[6.554211] (-) TimerEvent: {}
+[6.655152] (-) TimerEvent: {}
+[6.756124] (-) TimerEvent: {}
+[6.857022] (-) TimerEvent: {}
+[6.957970] (-) TimerEvent: {}
+[7.058989] (-) TimerEvent: {}
+[7.159942] (-) TimerEvent: {}
+[7.262191] (-) TimerEvent: {}
+[7.363154] (-) TimerEvent: {}
+[7.465631] (-) TimerEvent: {}
+[7.570092] (-) TimerEvent: {}
+[7.670719] (-) TimerEvent: {}
+[7.771187] (-) TimerEvent: {}
+[7.871809] (-) TimerEvent: {}
+[7.972382] (-) TimerEvent: {}
+[8.072838] (-) TimerEvent: {}
+[8.173272] (-) TimerEvent: {}
+[8.216692] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'[ 55%] \x1b[32mBuilding CXX object CMakeFiles/aurora930_node.dir/src/aurora900_ros2_device.cc.o\x1b[0m\n'}
+[8.273409] (-) TimerEvent: {}
+[8.373819] (-) TimerEvent: {}
+[8.478330] (-) TimerEvent: {}
+[8.578721] (-) TimerEvent: {}
+[8.679128] (-) TimerEvent: {}
+[8.686172] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'In file included from \x1b[01m\x1b[K/home/ubuntu/deptrum_ws/src/deptrum-ros-driver/include/deptrum_ros_driver/ros2_device.h:20\x1b[m\x1b[K,\n'}
+[8.686460] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'                 from \x1b[01m\x1b[K/home/ubuntu/deptrum_ws/src/deptrum-ros-driver/include/deptrum_ros_driver/aurora900_ros2_device.h:4\x1b[m\x1b[K,\n'}
+[8.686669] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'                 from \x1b[01m\x1b[K/home/ubuntu/deptrum_ws/src/deptrum-ros-driver/src/aurora900_ros2_device.cc:2\x1b[m\x1b[K:\n'}
+[8.686789] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'\x1b[01m\x1b[K/opt/ros/humble/include/sensor_msgs/sensor_msgs/point_cloud_conversion.hpp:47:6:\x1b[m\x1b[K \x1b[01;35m\x1b[Kwarning: \x1b[m\x1b[K#warning POINT_CLOUD_DEPRECATION_MESSAGE [\x1b[01;35m\x1b[K-Wcpp\x1b[m\x1b[K]\n'}
+[8.686882] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'   47 | #    \x1b[01;35m\x1b[Kwarning\x1b[m\x1b[K POINT_CLOUD_DEPRECATION_MESSAGE\n'}
+[8.686953] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'      |      \x1b[01;35m\x1b[K^~~~~~~\x1b[m\x1b[K\n'}
+[8.779251] (-) TimerEvent: {}
+[8.879720] (-) TimerEvent: {}
+[8.980287] (-) TimerEvent: {}
+[9.080888] (-) TimerEvent: {}
+[9.181348] (-) TimerEvent: {}
+[9.282061] (-) TimerEvent: {}
+[9.386240] (-) TimerEvent: {}
+[9.487157] (-) TimerEvent: {}
+[9.588008] (-) TimerEvent: {}
+[9.688982] (-) TimerEvent: {}
+[9.789828] (-) TimerEvent: {}
+[9.890721] (-) TimerEvent: {}
+[9.991621] (-) TimerEvent: {}
+[10.092552] (-) TimerEvent: {}
+[10.198211] (-) TimerEvent: {}
+[10.299161] (-) TimerEvent: {}
+[10.400012] (-) TimerEvent: {}
+[10.500947] (-) TimerEvent: {}
+[10.601792] (-) TimerEvent: {}
+[10.702731] (-) TimerEvent: {}
+[10.803555] (-) TimerEvent: {}
+[10.904445] (-) TimerEvent: {}
+[11.005349] (-) TimerEvent: {}
+[11.106632] (-) TimerEvent: {}
+[11.207784] (-) TimerEvent: {}
+[11.310316] (-) TimerEvent: {}
+[11.411482] (-) TimerEvent: {}
+[11.514277] (-) TimerEvent: {}
+[11.615341] (-) TimerEvent: {}
+[11.716172] (-) TimerEvent: {}
+[11.817000] (-) TimerEvent: {}
+[11.922313] (-) TimerEvent: {}
+[12.023481] (-) TimerEvent: {}
+[12.124747] (-) TimerEvent: {}
+[12.225931] (-) TimerEvent: {}
+[12.327113] (-) TimerEvent: {}
+[12.428111] (-) TimerEvent: {}
+[12.529042] (-) TimerEvent: {}
+[12.630149] (-) TimerEvent: {}
+[12.730730] (-) TimerEvent: {}
+[12.831317] (-) TimerEvent: {}
+[12.934087] (-) TimerEvent: {}
+[13.015294] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'[ 66%] \x1b[32mBuilding CXX object CMakeFiles/aurora930_node.dir/src/camera_parameters.cc.o\x1b[0m\n'}
+[13.034214] (-) TimerEvent: {}
+[13.134837] (-) TimerEvent: {}
+[13.235565] (-) TimerEvent: {}
+[13.245689] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'In file included from \x1b[01m\x1b[K/home/ubuntu/deptrum_ws/src/deptrum-ros-driver/src/camera_parameters.cc:4\x1b[m\x1b[K:\n'}
+[13.245924] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'\x1b[01m\x1b[K/opt/ros/humble/include/tf2_geometry_msgs/tf2_geometry_msgs/tf2_geometry_msgs.h:35:2:\x1b[m\x1b[K \x1b[01;35m\x1b[Kwarning: \x1b[m\x1b[K#warning This header is obsolete, please include tf2_geometry_msgs/tf2_geometry_msgs.hpp instead [\x1b[01;35m\x1b[K-Wcpp\x1b[m\x1b[K]\n'}
+[13.246057] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'   35 | #\x1b[01;35m\x1b[Kwarning\x1b[m\x1b[K This header is obsolete, please include tf2_geometry_msgs/tf2_geometry_msgs.hpp instead\n'}
+[13.246131] (deptrum-ros-driver-aurora930) StderrLine: {'line': b'      |  \x1b[01;35m\x1b[K^~~~~~~\x1b[m\x1b[K\n'}
+[13.335889] (-) TimerEvent: {}
+[13.436542] (-) TimerEvent: {}
+[13.536973] (-) TimerEvent: {}
+[13.637404] (-) TimerEvent: {}
+[13.737830] (-) TimerEvent: {}
+[13.840493] (-) TimerEvent: {}
+[13.941376] (-) TimerEvent: {}
+[14.046334] (-) TimerEvent: {}
+[14.147482] (-) TimerEvent: {}
+[14.248037] (-) TimerEvent: {}
+[14.348676] (-) TimerEvent: {}
+[14.449207] (-) TimerEvent: {}
+[14.549898] (-) TimerEvent: {}
+[14.654064] (-) TimerEvent: {}
+[14.754891] (-) TimerEvent: {}
+[14.855464] (-) TimerEvent: {}
+[14.955903] (-) TimerEvent: {}
+[15.056380] (-) TimerEvent: {}
+[15.156868] (-) TimerEvent: {}
+[15.257310] (-) TimerEvent: {}
+[15.357783] (-) TimerEvent: {}
+[15.458244] (-) TimerEvent: {}
+[15.558681] (-) TimerEvent: {}
+[15.662087] (-) TimerEvent: {}
+[15.762509] (-) TimerEvent: {}
+[15.862949] (-) TimerEvent: {}
+[15.963394] (-) TimerEvent: {}
+[16.063847] (-) TimerEvent: {}
+[16.164289] (-) TimerEvent: {}
+[16.264739] (-) TimerEvent: {}
+[16.365177] (-) TimerEvent: {}
+[16.465628] (-) TimerEvent: {}
+[16.566132] (-) TimerEvent: {}
+[16.670138] (-) TimerEvent: {}
+[16.770659] (-) TimerEvent: {}
+[16.871220] (-) TimerEvent: {}
+[16.971684] (-) TimerEvent: {}
+[17.072161] (-) TimerEvent: {}
+[17.172656] (-) TimerEvent: {}
+[17.273152] (-) TimerEvent: {}
+[17.373631] (-) TimerEvent: {}
+[17.474087] (-) TimerEvent: {}
+[17.578070] (-) TimerEvent: {}
+[17.678508] (-) TimerEvent: {}
+[17.778953] (-) TimerEvent: {}
+[17.879457] (-) TimerEvent: {}
+[17.979970] (-) TimerEvent: {}
+[18.080500] (-) TimerEvent: {}
+[18.181033] (-) TimerEvent: {}
+[18.281453] (-) TimerEvent: {}
+[18.381883] (-) TimerEvent: {}
+[18.482311] (-) TimerEvent: {}
+[18.582747] (-) TimerEvent: {}
+[18.686066] (-) TimerEvent: {}
+[18.786444] (-) TimerEvent: {}
+[18.886816] (-) TimerEvent: {}
+[18.987179] (-) TimerEvent: {}
+[19.087552] (-) TimerEvent: {}
+[19.187917] (-) TimerEvent: {}
+[19.288285] (-) TimerEvent: {}
+[19.388658] (-) TimerEvent: {}
+[19.489022] (-) TimerEvent: {}
+[19.589409] (-) TimerEvent: {}
+[19.689792] (-) TimerEvent: {}
+[19.794079] (-) TimerEvent: {}
+[19.840067] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'[ 77%] \x1b[32m\x1b[1mLinking CXX executable aurora930_node\x1b[0m\n'}
+[19.894227] (-) TimerEvent: {}
+[19.995466] (-) TimerEvent: {}
+[20.096041] (-) TimerEvent: {}
+[20.196690] (-) TimerEvent: {}
+[20.297860] (-) TimerEvent: {}
+[20.399172] (-) TimerEvent: {}
+[20.500187] (-) TimerEvent: {}
+[20.600871] (-) TimerEvent: {}
+[20.701622] (-) TimerEvent: {}
+[20.806085] (-) TimerEvent: {}
+[20.906484] (-) TimerEvent: {}
+[21.006913] (-) TimerEvent: {}
+[21.107372] (-) TimerEvent: {}
+[21.207758] (-) TimerEvent: {}
+[21.308220] (-) TimerEvent: {}
+[21.356889] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'[ 77%] Built target aurora930_node\n'}
+[21.408316] (-) TimerEvent: {}
+[21.508676] (-) TimerEvent: {}
+[21.609028] (-) TimerEvent: {}
+[21.709370] (-) TimerEvent: {}
+[21.809728] (-) TimerEvent: {}
+[21.910167] (-) TimerEvent: {}
+[22.010719] (-) TimerEvent: {}
+[22.111195] (-) TimerEvent: {}
+[22.174596] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'[ 88%] \x1b[32m\x1b[1mLinking CXX executable sub_node_ci\x1b[0m\n'}
+[22.211388] (-) TimerEvent: {}
+[22.312074] (-) TimerEvent: {}
+[22.374383] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'[100%] \x1b[32m\x1b[1mLinking CXX executable sub_node\x1b[0m\n'}
+[22.412234] (-) TimerEvent: {}
+[22.512855] (-) TimerEvent: {}
+[22.613608] (-) TimerEvent: {}
+[22.714415] (-) TimerEvent: {}
+[22.815239] (-) TimerEvent: {}
+[22.915929] (-) TimerEvent: {}
+[23.016544] (-) TimerEvent: {}
+[23.117122] (-) TimerEvent: {}
+[23.217466] (-) TimerEvent: {}
+[23.317796] (-) TimerEvent: {}
+[23.418190] (-) TimerEvent: {}
+[23.518582] (-) TimerEvent: {}
+[23.618926] (-) TimerEvent: {}
+[23.719301] (-) TimerEvent: {}
+[23.819696] (-) TimerEvent: {}
+[23.902883] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'[100%] Built target sub_node_ci\n'}
+[23.919791] (-) TimerEvent: {}
+[24.016585] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'[100%] Built target sub_node\n'}
+[24.019909] (-) TimerEvent: {}
+[24.026548] (deptrum-ros-driver-aurora930) CommandEnded: {'returncode': 0}
+[24.027206] (deptrum-ros-driver-aurora930) JobProgress: {'identifier': 'deptrum-ros-driver-aurora930', 'progress': 'install'}
+[24.035359] (deptrum-ros-driver-aurora930) Command: {'cmd': ['/usr/bin/cmake', '--install', '/home/ubuntu/deptrum_ws/build/deptrum-ros-driver-aurora930'], 'cwd': '/home/ubuntu/deptrum_ws/build/deptrum-ros-driver-aurora930', 'env': OrderedDict([('LESSOPEN', '| /usr/bin/lesspipe %s'), ('HOSTNAME', 'gfa26se22-hsmibot-ros'), ('MACHINE_TYPE', 'MentorPi_Mecanum'), ('SHLVL', '1'), ('LD_LIBRARY_PATH', '/home/ubuntu/ros2_ws/install/ros_robot_controller_msgs/lib:/opt/ros/humble/opt/rviz_ogre_vendor/lib:/opt/ros/humble/lib/aarch64-linux-gnu:/opt/ros/humble/lib'), ('HOME', '/home/ubuntu'), ('OLDPWD', '/home/ubuntu'), ('ROS_PYTHON_VERSION', '3'), ('COLCON_PREFIX_PATH', '/home/ubuntu/ros2_ws/install'), ('ROS_DISTRO', 'humble'), ('_', '/usr/bin/colcon'), ('ROS_VERSION', '2'), ('TERM', 'xterm'), ('ROS_LOCALHOST_ONLY', '0'), ('PATH', '/opt/ros/humble/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'), ('LANG', 'en_US.UTF-8'), ('LS_COLORS', 'rs=0:di=01;34:ln=01;36:mh=00:pi=40;33:so=01;35:do=01;35:bd=40;33;01:cd=40;33;01:or=40;31;01:mi=00:su=37;41:sg=30;43:ca=30;41:tw=30;42:ow=34;42:st=37;44:ex=01;32:*.tar=01;31:*.tgz=01;31:*.arc=01;31:*.arj=01;31:*.taz=01;31:*.lha=01;31:*.lz4=01;31:*.lzh=01;31:*.lzma=01;31:*.tlz=01;31:*.txz=01;31:*.tzo=01;31:*.t7z=01;31:*.zip=01;31:*.z=01;31:*.dz=01;31:*.gz=01;31:*.lrz=01;31:*.lz=01;31:*.lzo=01;31:*.xz=01;31:*.zst=01;31:*.tzst=01;31:*.bz2=01;31:*.bz=01;31:*.tbz=01;31:*.tbz2=01;31:*.tz=01;31:*.deb=01;31:*.rpm=01;31:*.jar=01;31:*.war=01;31:*.ear=01;31:*.sar=01;31:*.rar=01;31:*.alz=01;31:*.ace=01;31:*.zoo=01;31:*.cpio=01;31:*.7z=01;31:*.rz=01;31:*.cab=01;31:*.wim=01;31:*.swm=01;31:*.dwm=01;31:*.esd=01;31:*.jpg=01;35:*.jpeg=01;35:*.mjpg=01;35:*.mjpeg=01;35:*.gif=01;35:*.bmp=01;35:*.pbm=01;35:*.pgm=01;35:*.ppm=01;35:*.tga=01;35:*.xbm=01;35:*.xpm=01;35:*.tif=01;35:*.tiff=01;35:*.png=01;35:*.svg=01;35:*.svgz=01;35:*.mng=01;35:*.pcx=01;35:*.mov=01;35:*.mpg=01;35:*.mpeg=01;35:*.m2v=01;35:*.mkv=01;35:*.webm=01;35:*.webp=01;35:*.ogm=01;35:*.mp4=01;35:*.m4v=01;35:*.mp4v=01;35:*.vob=01;35:*.qt=01;35:*.nuv=01;35:*.wmv=01;35:*.asf=01;35:*.rm=01;35:*.rmvb=01;35:*.flc=01;35:*.avi=01;35:*.fli=01;35:*.flv=01;35:*.gl=01;35:*.dl=01;35:*.xcf=01;35:*.xwd=01;35:*.yuv=01;35:*.cgm=01;35:*.emf=01;35:*.ogv=01;35:*.ogx=01;35:*.aac=00;36:*.au=00;36:*.flac=00;36:*.m4a=00;36:*.mid=00;36:*.midi=00;36:*.mka=00;36:*.mp3=00;36:*.mpc=00;36:*.ogg=00;36:*.ra=00;36:*.wav=00;36:*.oga=00;36:*.opus=00;36:*.spx=00;36:*.xspf=00;36:'), ('ROS_DOMAIN_ID', '0'), ('AMENT_PREFIX_PATH', '/home/ubuntu/ros2_ws/install/ros_robot_controller_msgs:/home/ubuntu/ros2_ws/install/ros_robot_controller:/home/ubuntu/ros2_ws/install/controller:/opt/ros/humble'), ('DEBIAN_FRONTEND', 'noninteractive'), ('LESSCLOSE', '/usr/bin/lesspipe %s %s'), ('PWD', '/home/ubuntu/deptrum_ws/build/deptrum-ros-driver-aurora930'), ('LC_ALL', 'en_US.UTF-8'), ('PYTHONPATH', '/home/ubuntu/ros2_ws/install/ros_robot_controller_msgs/local/lib/python3.10/dist-packages:/home/ubuntu/ros2_ws/build/ros_robot_controller:/home/ubuntu/ros2_ws/install/ros_robot_controller/lib/python3.10/site-packages:/home/ubuntu/ros2_ws/build/controller:/home/ubuntu/ros2_ws/install/controller/lib/python3.10/site-packages:/opt/ros/humble/lib/python3.10/site-packages:/opt/ros/humble/local/lib/python3.10/dist-packages'), ('COLCON', '1'), ('CMAKE_PREFIX_PATH', '/home/ubuntu/ros2_ws/install/ros_robot_controller_msgs:/home/ubuntu/ros2_ws/install/ros_robot_controller:/home/ubuntu/ros2_ws/install/controller:/opt/ros/humble')]), 'shell': False}
+[24.042983] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Install configuration: ""\n'}
+[24.043521] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Execute custom install script\n'}
+[24.043834] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/environment/library_path.sh\n'}
+[24.051750] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/environment/library_path.dsv\n'}
+[24.059820] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/lib/deptrum-ros-driver-aurora930/aurora930_node\n'}
+[24.067551] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/lib/deptrum-ros-driver-aurora930/sub_node\n'}
+[24.075405] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Up-to-date symlink: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/lib/deptrum-ros-driver-aurora930/aurora930_node\n'}
+[24.075571] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/lib/deptrum-ros-driver-aurora930/sub_node_ci\n'}
+[24.083337] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/99-deptrum-libusb.rules\n'}
+[24.091172] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/lib/libdeptrum_stream_aurora900.so.1.1.19\n'}
+[24.098979] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/doc/usage_aurora930.md\n'}
+[24.106615] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/doc/RELEASE_AURORA930.md\n'}
+[24.114354] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/rviz/aurora930-ros2.rviz\n'}
+[24.119979] (-) TimerEvent: {}
+[24.122293] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/ament_index/resource_index/package_run_dependencies/deptrum-ros-driver-aurora930\n'}
+[24.130310] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/ament_index/resource_index/parent_prefix_path/deptrum-ros-driver-aurora930\n'}
+[24.138165] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/environment/ament_prefix_path.sh\n'}
+[24.145927] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/environment/ament_prefix_path.dsv\n'}
+[24.153769] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/environment/path.sh\n'}
+[24.161503] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/environment/path.dsv\n'}
+[24.169307] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/local_setup.bash\n'}
+[24.177089] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/local_setup.sh\n'}
+[24.184817] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/local_setup.zsh\n'}
+[24.192624] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/local_setup.dsv\n'}
+[24.200377] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/package.dsv\n'}
+[24.208174] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/ament_index/resource_index/packages/deptrum-ros-driver-aurora930\n'}
+[24.215997] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/cmake/ament_cmake_export_libraries-extras.cmake\n'}
+[24.220068] (-) TimerEvent: {}
+[24.224037] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/cmake/deptrum-ros-driver-aurora930Config.cmake\n'}
+[24.231847] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/cmake/deptrum-ros-driver-aurora930Config-version.cmake\n'}
+[24.239771] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Symlinking: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/package.xml\n'}
+[24.247553] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Installing: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/launch\n'}
+[24.247718] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Installing: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/launch/viewer930_launch.py\n'}
+[24.247801] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Installing: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/launch/aurora930_launch.py\n'}
+[24.247897] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Installing: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/launch/aurora930_multi_launch.py\n'}
+[24.248002] (deptrum-ros-driver-aurora930) StdoutLine: {'line': b'-- Installing: /home/ubuntu/deptrum_ws/install/deptrum-ros-driver-aurora930/share/deptrum-ros-driver-aurora930/launch/sub_node_ci_aurora930_launch.py\n'}
+[24.249683] (deptrum-ros-driver-aurora930) CommandEnded: {'returncode': 0}
+[24.269009] (deptrum-ros-driver-aurora930) JobEnded: {'identifier': 'deptrum-ros-driver-aurora930', 'rc': 0}
+[24.269898] (-) EventReactorShutdown: {}
