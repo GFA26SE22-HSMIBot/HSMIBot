@@ -98,13 +98,12 @@ class Board:
     }
 
     def __init__(self, device=None, baudrate=1000000, timeout=10):
-    	if device is None:
-        device = os.environ.get("RRC_DEVICE", "/dev/rrc")
+        if device is None:
+            device = os.environ.get("RRC_DEVICE", "/dev/rrc")
 
         self.enable_recv = False
         self.frame = []
         self.recv_count = 0
-
         self.port = serial.Serial(None, baudrate, timeout=timeout)
         self.port.rts = False
         self.port.dtr = False
