@@ -207,7 +207,7 @@
     </collision>
   </link>
   <joint name="lidar_Joint" type="fixed">
-    <origin rpy="0 0 0" xyz="-0.012242 -8.533E-05 0.092501"/>
+    <origin rpy="0 0 0" xyz="-0.025 0 0.25"/>
     <parent link="base_link"/>
     <child link="lidar_frame"/>
     <axis xyz="0 0 0"/>

@@ -18,16 +18,23 @@ if os.name != 'nt':
 machine_type = os.environ.get('MACHINE_TYPE')
 if machine_type != 'MentorPi_Acker':
     LIN_VEL = 0.2
-    ANG_VEL = 0.5
+    LAT_VEL = 0.20
+    ANG_VEL = 1.0
 else:
     LIN_VEL = 0.2
+    LAT_VEL = 0.20
     ANG_VEL = LIN_VEL/(0.145/math.tan(0.7854))
 msg = """
 Control Your Robot!
 ---------------------------
 Moving around:
-        w
+    q    w    e
    a    s    d
+
+w/s   : Forward / Backward
+q/e   : Strafe Left / Right
+a/d   : Rotate Left / Right
+SPACE : STOP
 CTRL-C to quit
 """
 
@@ -64,6 +71,7 @@ class TeleopControl(Node):
     def run_control_loop(self):
         control_linear_vel = 0.0
         control_angular_vel = 0.0
+        control_linear_y_vel = 0.0
         last_x = 0
         last_z = 0
         count = 0
@@ -74,18 +82,50 @@ class TeleopControl(Node):
                 key = getKey(settings)
                 if machine_type != 'MentorPi_Acker':
                     if key == 'w':
-                        control_linear_vel = LIN_VEL
-                    elif key == 'a':
-                        control_angular_vel = ANG_VEL
-                        control_linear_vel = 0.0
-                    elif key == 'd':
-                        control_angular_vel = -ANG_VEL
-                        control_linear_vel = 0.0
-                    elif key == 's':
-                        control_linear_vel = -LIN_VEL
-                    elif key == '':
+                        count = 0
+                        control_linear_vel = float(LIN_VEL)
                         control_angular_vel = 0.0
+                        control_linear_y_vel = 0.0
+                    elif key == 'a':
+                        count = 0
+                        control_angular_vel = float(ANG_VEL)
+                        control_linear_vel = 0.0
+                        control_linear_y_vel = 0.0
+                    elif key == 'd':
+                        count = 0
+                        control_angular_vel = -float(ANG_VEL)
+                        control_linear_vel = 0.0
+                        control_linear_y_vel = 0.0
+                    elif key == 's':
+                        count = 0
+                        control_linear_vel = -float(LIN_VEL)
+                        control_angular_vel = 0.0
+                        control_linear_y_vel = 0.0
+                    elif key == 'q':
+                        count = 0
+                        control_linear_y_vel = float(LAT_VEL)
+                        control_linear_vel = 0.0
+                        control_angular_vel = 0.0
+                    elif key == 'e':
+                        count = 0
+                        control_linear_y_vel = -float(LAT_VEL)
+                        control_linear_vel = 0.0
+                        control_angular_vel = 0.0
+                    elif key == ' ':
+                        count = 0
+                        control_linear_vel = 0.0
+                        control_angular_vel = 0.0
+                        control_linear_y_vel = 0.0
+                    elif key == '':
+                        if control_angular_vel != 0.0 or control_linear_vel != 0.0 or control_linear_y_vel != 0.0:
+                            count += 1
+                            if count > 5:
+                                count = 0
+                                control_angular_vel = 0.0
+                                control_linear_y_vel = 0.0
+                                control_linear_vel = 0.0
                     else:
+                        count = 0
                         if (key == '\x03'):
                             break
                 else:
@@ -105,26 +145,26 @@ class TeleopControl(Node):
                         count += 1
                         if count > 5:
                             count = 0
-                            if control_angular_vel != 0:
+                            if control_angular_vel != 0 or control_linear_vel != 0 or control_linear_y_vel != 0:
                                 control_angular_vel = 0.0
                                 control_linear_vel = 0.0
+                                control_linear_y_vel = 0.0
                     else:
                         count = 0
                         if (key == '\x03'):
                             break
 
                 twist = Twist()
-                twist.linear.x = control_linear_vel
-                twist.linear.y = 0.0
+                twist.linear.x = float(control_linear_vel)
+                twist.linear.y = float(control_linear_y_vel)
                 twist.linear.z = 0.0
                 twist.angular.x = 0.0
                 twist.angular.y = 0.0
-                twist.angular.z = control_angular_vel
+                twist.angular.z = float(control_angular_vel)
 
-                if last_x != control_linear_vel or last_z != control_angular_vel or control_angular_vel != 0:
-                    self.cmd_vel.publish(twist)
+                self.cmd_vel.publish(twist)
 
-                if control_angular_vel == 0.0 and control_linear_vel == 0.0:
+                if (control_angular_vel == 0.0 and control_linear_vel == 0.0 and control_linear_y_vel == 0.0):
                     servo_state = PWMServoState()
                     servo_state.id = [3] 
                     servo_state.position = [1500]  
@@ -134,14 +174,21 @@ class TeleopControl(Node):
                     self.servo_state_pub.publish(servo_msg)
 
                 last_x = control_linear_vel
+                last_y = control_linear_y_vel
                 last_z = control_angular_vel
         except BaseException as e:
             print(e)
         finally:
             twist = Twist()
             twist.linear.x = 0.0
+            twist.linear.y = 0.0
+            twist.linear.z = 0.0
+            twist.angular.x = 0.0
+            twist.angular.y = 0.0
             twist.angular.z = 0.0
-            self.cmd_vel.publish(twist)
+
+            for _ in range(5):
+                self.cmd_vel.publish(twist)
 
             servo_state = PWMServoState()
             servo_state.id = [3]
