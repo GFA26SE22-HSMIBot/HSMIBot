@@ -35,3 +35,34 @@ __MACOSX/
 share/*
 !share/.gitkeep
 
+
+# ==============================
+# ROS 2 generated directories
+# ==============================
+
+# Python
+**/__pycache__/
+*.pyc
+*.pyo
+
+# IDE / OS
+.vscode/
+.DS_Store
+
+# Temporary nested Git backups
+**/.git.nested-backup/
+
+# ROS 2 workspace generated directories
+
+/ros2_ws/build/
+
+/ros2_ws/install/
+
+/ros2_ws/log/
+
+/deptrum_ws/build/
+
+/deptrum_ws/install/
+
+/deptrum_ws/log/
+

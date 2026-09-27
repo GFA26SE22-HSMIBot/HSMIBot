@@ -1,1 +1,0 @@
-/home/ubuntu/deptrum_ws/build/deptrum-ros-driver-aurora930/ament_cmake_environment_hooks/local_setup.bash
