@@ -88,6 +88,12 @@ condition=IfCondition(use_depth_camera)
         condition=UnlessCondition(use_depth_camera)
     )
 
+    rf2o_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(controller_package_path, 'launch/rf2o_laser_odometry.launch.py')),
+        condition=UnlessCondition(use_depth_camera)
+    )
+
     joystick_control_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(peripherals_package_path, 'launch/joystick_control.launch.py')),
         launch_arguments={
@@ -118,6 +124,7 @@ condition=IfCondition(use_depth_camera)
             controller_launch,
             
             lidar_launch, 
+            rf2o_launch,
            
             joystick_control_launch,
             #init_pose_launch,
