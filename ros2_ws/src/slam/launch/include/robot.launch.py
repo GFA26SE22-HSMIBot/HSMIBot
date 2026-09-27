@@ -10,7 +10,7 @@ from launch.actions import IncludeLaunchDescription, DeclareLaunchArgument, Opaq
 def launch_setup(context):
     compiled = os.environ['need_compile']
     sim = LaunchConfiguration('sim', default='true').perform(context)
-    use_joy = LaunchConfiguration('use_joy', default='true').perform(context)
+    use_joy = LaunchConfiguration('use_joy', default='false').perform(context)
     use_depth_camera = LaunchConfiguration('use_depth_camera', default='false')
     master_name = LaunchConfiguration('master_name', default='/').perform(context)
     robot_name = LaunchConfiguration('robot_name', default='/').perform(context)
@@ -74,6 +74,7 @@ def launch_setup(context):
             'depth_camera_name': depth_camera_name,
             'tf_prefix': frame_prefix,
         }.items(),
+condition=IfCondition(use_depth_camera)
     )
 
     lidar_launch = IncludeLaunchDescription(
@@ -84,6 +85,12 @@ def launch_setup(context):
             'scan_topic': scan_topic,
             'scan_raw': scan_raw,
         }.items(),
+        condition=UnlessCondition(use_depth_camera)
+    )
+
+    rf2o_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(controller_package_path, 'launch/rf2o_laser_odometry.launch.py')),
         condition=UnlessCondition(use_depth_camera)
     )
 
@@ -117,6 +124,7 @@ def launch_setup(context):
             controller_launch,
             
             lidar_launch, 
+            rf2o_launch,
            
             joystick_control_launch,
             #init_pose_launch,
