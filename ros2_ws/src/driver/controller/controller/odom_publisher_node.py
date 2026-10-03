@@ -146,10 +146,10 @@ class Controller(Node):
 
     def load_calibrate_param(self, request, response):
         if self.machine_type == 'JetRover_Tank':
-            self.linear_factor = self.get_parameter('~linear_correction_factor_tank').value or 0.52
+            self.linear_factor = self.get_parameter('linear_correction_factor_tank').value or 0.52
         else:
-            self.linear_factor = self.get_parameter('~linear_correction_factor').value or 1.00
-        self.angular_factor = self.get_parameter('~angular_correction_factor').value or 1.00
+            self.linear_factor = self.get_parameter('linear_correction_factor').value or 1.00
+        self.angular_factor = self.get_parameter('angular_correction_factor').value or 1.00
         self.get_logger().info('\033[1;32m%s\033[0m' % 'load_calibrate_param')
 
         response.success = True
@@ -173,7 +173,7 @@ class Controller(Node):
         
         pose = PoseWithCovarianceStamped()
         pose.header.frame_id = self.odom_frame_id
-        pose.header.stamp = self.clock().now().to_msg()
+        pose.header.stamp = self.clock.now().to_msg()
         pose.pose.pose = self.odom.pose.pose
         pose.pose.covariance = ODOM_POSE_COVARIANCE
         self.pose_pub.publish(pose)
@@ -250,17 +250,25 @@ class Controller(Node):
 
     def cal_odom_fun(self):
         while True:
-            self.current_time = time.time()
+            # Use a monotonic clock for integration so wall-clock adjustments cannot
+            # create an odometry jump. This odometry is command-integrated (open loop),
+            # not measured wheel odometry.
+            self.current_time = time.monotonic()
             if self.last_time is None:
                 self.dt = 0.0
             else:
                 self.dt = self.current_time - self.last_time
 
             self.odom.header.stamp = self.clock.now().to_msg()
-            
-            delta_x = self.linear_x * self.dt * math.cos(self.pose_yaw)
-            delta_y = self.linear_x * self.dt * math.sin(self.pose_yaw)
-            delta_yaw = self.angular_z * self.dt
+
+            # Mecanum body velocity -> odom/world frame. The previous code ignored
+            # linear_y entirely, which produced incorrect pose whenever lateral motion
+            # was commanded. Apply the configured angular calibration as well.
+            cos_yaw = math.cos(self.pose_yaw)
+            sin_yaw = math.sin(self.pose_yaw)
+            delta_x = (self.linear_x * cos_yaw - self.linear_y * sin_yaw) * self.dt
+            delta_y = (self.linear_x * sin_yaw + self.linear_y * cos_yaw) * self.dt
+            delta_yaw = self.angular_factor * self.angular_z * self.dt
 
             self.x += delta_x
             self.y += delta_y

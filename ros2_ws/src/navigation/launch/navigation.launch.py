@@ -20,7 +20,7 @@ def launch_setup(context):
     map_name = LaunchConfiguration('map', default='map_01').perform(context)
     robot_name = LaunchConfiguration('robot_name', default=os.environ['HOST']).perform(context)
     master_name = LaunchConfiguration('master_name', default=os.environ['MASTER']).perform(context)
-    use_teb = LaunchConfiguration('use_teb', default='true').perform(context)
+    use_teb = LaunchConfiguration('use_teb', default='false').perform(context)
 
     sim_arg = DeclareLaunchArgument('sim', default_value=sim)
     map_name_arg = DeclareLaunchArgument('map', default_value=map_name)
