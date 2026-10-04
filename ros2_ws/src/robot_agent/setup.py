@@ -12,7 +12,10 @@ setup(
         ('share/' + package_name, ['package.xml']),
         (
             'share/' + package_name + '/config',
-            ['robot_agent/config/endpoints.yaml'],
+            [
+                'config/endpoints.yaml',
+                'config/zones.yaml',
+            ],
         ),
     ],
     install_requires=['setuptools'],

@@ -63,7 +63,7 @@ def test_load_endpoint_resolver_from_yaml():
     )
 
     resolver = load_endpoint_resolver(
-        "robot_agent/config/endpoints.yaml"
+        "config/endpoints.yaml"
     )
 
     pose = resolver.resolve(

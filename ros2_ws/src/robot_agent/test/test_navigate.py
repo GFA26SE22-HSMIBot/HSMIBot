@@ -17,6 +17,7 @@ class FakeNavigationAdapter(NavigationAdapter):
             message="Goal reached",
         )
         self.last_call = None
+        self.calls = []
 
     def move_to_point(
         self,
@@ -31,6 +32,10 @@ class FakeNavigationAdapter(NavigationAdapter):
             "yaw": yaw,
             "frame_id": frame_id,
         }
+
+        self.calls.append(
+            dict(self.last_call)
+        )
 
         return self.result
 
@@ -314,3 +319,240 @@ def test_unknown_endpoint_returns_failure():
     assert result.status == StepStatus.FAILED
     assert "Unknown endpoint_id" in result.error
     assert adapter.last_call is None
+
+
+def test_patrol_zone_zigzag_success():
+    from robot_agent.resolvers.zone import (
+        PatrolZone,
+        ZonePoint,
+        ZoneResolver,
+    )
+
+    adapter = FakeNavigationAdapter()
+
+    zone_resolver = ZoneResolver({
+        "TEST_ZONE_RECTANGLE": PatrolZone(
+            polygon=(
+                ZonePoint(x=0.0, y=0.0),
+                ZonePoint(x=4.0, y=0.0),
+                ZonePoint(x=4.0, y=3.0),
+                ZonePoint(x=0.0, y=3.0),
+            ),
+        ),
+    })
+
+    step = NavigateStep(
+        adapter,
+        zone_resolver=zone_resolver,
+    )
+
+    request = StepRequest(
+        step_id="step-patrol-001",
+        step_type="NAVIGATE",
+        action="PATROL_ZONE",
+        params={
+            "zone_id": "TEST_ZONE_RECTANGLE",
+            "path_pattern": "ZIGZAG",
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-patrol-001"
+        ),
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+
+    # Rectangle 4x3 m with spacing 0.75 m produces
+    # 4 scan lines = 8 navigation waypoints.
+    assert len(adapter.calls) == 8
+
+    assert adapter.calls[0] == {
+        "x": 0.30,
+        "y": 0.375,
+        "yaw": 0.0,
+        "frame_id": "map",
+    }
+
+    assert adapter.calls[1]["x"] == 3.70
+    assert adapter.calls[1]["y"] == 0.375
+    assert adapter.calls[1]["frame_id"] == "map"
+
+    assert result.output["action"] == "PATROL_ZONE"
+    assert (
+        result.output["zone_id"]
+        == "TEST_ZONE_RECTANGLE"
+    )
+    assert result.output["path_pattern"] == "ZIGZAG"
+    assert result.output["waypoint_count"] == 8
+    assert result.output["completed_waypoints"] == 8
+    assert result.output["spacing_m"] == 0.75
+    assert result.output["boundary_margin_m"] == 0.30
+    assert result.output["message"] == "Patrol zone completed"
+
+
+class SequenceNavigationAdapter(NavigationAdapter):
+    def __init__(self, results):
+        self.results = list(results)
+        self.calls = []
+
+    def move_to_point(
+        self,
+        x: float,
+        y: float,
+        yaw: float,
+        frame_id: str = "map",
+    ) -> NavigationResult:
+        self.calls.append({
+            "x": x,
+            "y": y,
+            "yaw": yaw,
+            "frame_id": frame_id,
+        })
+
+        return self.results[len(self.calls) - 1]
+
+
+def test_patrol_zone_stops_on_navigation_failure():
+    from robot_agent.resolvers.zone import (
+        PatrolZone,
+        ZonePoint,
+        ZoneResolver,
+    )
+
+    adapter = SequenceNavigationAdapter([
+        NavigationResult(
+            success=True,
+            message="Waypoint 1 reached",
+        ),
+        NavigationResult(
+            success=True,
+            message="Waypoint 2 reached",
+        ),
+        NavigationResult(
+            success=False,
+            message="Obstacle blocked path",
+            data={
+                "backend": "fake",
+                "status": 6,
+            },
+        ),
+    ])
+
+    zone_resolver = ZoneResolver({
+        "TEST_ZONE_RECTANGLE": PatrolZone(
+            polygon=(
+                ZonePoint(x=0.0, y=0.0),
+                ZonePoint(x=4.0, y=0.0),
+                ZonePoint(x=4.0, y=3.0),
+                ZonePoint(x=0.0, y=3.0),
+            ),
+        ),
+    })
+
+    step = NavigateStep(
+        adapter,
+        zone_resolver=zone_resolver,
+    )
+
+    request = StepRequest(
+        step_id="step-patrol-failure-001",
+        step_type="NAVIGATE",
+        action="PATROL_ZONE",
+        params={
+            "zone_id": "TEST_ZONE_RECTANGLE",
+            "path_pattern": "ZIGZAG",
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-patrol-failure-001"
+        ),
+    )
+
+    assert result.status == StepStatus.FAILED
+    assert result.error == "Obstacle blocked path"
+
+    # Patrol must stop immediately at waypoint index 2.
+    assert len(adapter.calls) == 3
+    assert result.output["completed_waypoints"] == 2
+    assert result.output["failed_waypoint_index"] == 2
+
+    assert result.output["navigation"] == {
+        "backend": "fake",
+        "status": 6,
+    }
+
+
+def test_patrol_zone_stops_on_navigation_cancel():
+    from robot_agent.resolvers.zone import (
+        PatrolZone,
+        ZonePoint,
+        ZoneResolver,
+    )
+
+    adapter = SequenceNavigationAdapter([
+        NavigationResult(
+            success=True,
+            message="Waypoint 1 reached",
+        ),
+        NavigationResult(
+            success=False,
+            canceled=True,
+            message="Nav2 navigation canceled",
+            data={
+                "backend": "fake",
+                "status": 5,
+            },
+        ),
+    ])
+
+    zone_resolver = ZoneResolver({
+        "TEST_ZONE_RECTANGLE": PatrolZone(
+            polygon=(
+                ZonePoint(x=0.0, y=0.0),
+                ZonePoint(x=4.0, y=0.0),
+                ZonePoint(x=4.0, y=3.0),
+                ZonePoint(x=0.0, y=3.0),
+            ),
+        ),
+    })
+
+    step = NavigateStep(
+        adapter,
+        zone_resolver=zone_resolver,
+    )
+
+    request = StepRequest(
+        step_id="step-patrol-cancel-001",
+        step_type="NAVIGATE",
+        action="PATROL_ZONE",
+        params={
+            "zone_id": "TEST_ZONE_RECTANGLE",
+            "path_pattern": "ZIGZAG",
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-patrol-cancel-001"
+        ),
+    )
+
+    assert result.status == StepStatus.CANCELED
+    assert result.error == "Nav2 navigation canceled"
+
+    # Patrol must stop immediately at waypoint index 1.
+    assert len(adapter.calls) == 2
+    assert result.output["completed_waypoints"] == 1
+    assert result.output["failed_waypoint_index"] == 1
+
+    assert result.output["navigation"] == {
+        "backend": "fake",
+        "status": 5,
+    }

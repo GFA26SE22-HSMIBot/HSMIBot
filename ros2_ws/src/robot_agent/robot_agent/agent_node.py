@@ -15,6 +15,7 @@ from robot_agent.dispatcher import WorkflowDispatcher
 from robot_agent.models import StepRequest, StepResult, WorkflowContext
 from robot_agent.registry import StepRegistry
 from robot_agent.resolvers.endpoint import load_endpoint_resolver
+from robot_agent.resolvers.zone import load_zone_resolver
 from robot_agent.steps.navigate import NavigateStep
 
 
@@ -33,9 +34,15 @@ class RobotAgentNode(Node):
         endpoint_config = (
             f"{package_share}/config/endpoints.yaml"
         )
+        zone_config = (
+            f"{package_share}/config/zones.yaml"
+        )
 
         self._endpoint_resolver = load_endpoint_resolver(
             endpoint_config
+        )
+        self._zone_resolver = load_zone_resolver(
+            zone_config
         )
 
         registry = StepRegistry()
@@ -43,6 +50,7 @@ class RobotAgentNode(Node):
             NavigateStep(
                 self._navigation,
                 endpoint_resolver=self._endpoint_resolver,
+                zone_resolver=self._zone_resolver,
             )
         )
 

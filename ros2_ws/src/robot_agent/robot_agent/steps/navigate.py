@@ -5,7 +5,9 @@ from typing import Any, Dict
 
 from robot_agent.adapters.navigation import NavigationAdapter
 from robot_agent.models import StepRequest, StepResult, WorkflowContext
+from robot_agent.planners.zigzag import generate_zigzag_path
 from robot_agent.resolvers.endpoint import EndpointResolver
+from robot_agent.resolvers.zone import ZoneResolver
 from robot_agent.steps.base import BaseStep
 
 
@@ -13,14 +15,22 @@ class NavigateStep(BaseStep):
     """Workflow step responsible for robot navigation actions."""
 
     MOVE_TO_POINT = "MOVE_TO_POINT"
+    PATROL_ZONE = "PATROL_ZONE"
+
+    # Internal prototype planner settings.
+    # These are not part of the workflow contract.
+    PATROL_SPACING_M = 0.75
+    PATROL_BOUNDARY_MARGIN_M = 0.30
 
     def __init__(
         self,
         navigation: NavigationAdapter,
         endpoint_resolver: EndpointResolver | None = None,
+        zone_resolver: ZoneResolver | None = None,
     ) -> None:
         self._navigation = navigation
         self._endpoint_resolver = endpoint_resolver
+        self._zone_resolver = zone_resolver
 
     @property
     def step_type(self) -> str:
@@ -36,9 +46,104 @@ class NavigateStep(BaseStep):
         if action == self.MOVE_TO_POINT:
             return self._move_to_point(request)
 
+        if action == self.PATROL_ZONE:
+            return self._patrol_zone(request)
+
         return StepResult.failure(
             step_id=request.step_id,
             error=f"Unsupported NAVIGATE action '{request.action}'",
+        )
+
+    def _patrol_zone(self, request: StepRequest) -> StepResult:
+        try:
+            zone_id = self._zone_id(request.params)
+            path_pattern = self._path_pattern(request.params)
+
+            if self._zone_resolver is None:
+                raise ValueError(
+                    "Zone resolver is not configured"
+                )
+
+            if path_pattern != "ZIGZAG":
+                raise ValueError(
+                    f"Unsupported PATROL_ZONE path_pattern "
+                    f"'{path_pattern}'"
+                )
+
+            zone = self._zone_resolver.resolve(
+                zone_id
+            )
+
+            waypoints = generate_zigzag_path(
+                zone,
+                spacing=self.PATROL_SPACING_M,
+                boundary_margin=self.PATROL_BOUNDARY_MARGIN_M,
+            )
+
+        except (ValueError, TypeError) as exc:
+            return StepResult.failure(
+                step_id=request.step_id,
+                error=str(exc),
+            )
+
+        completed_waypoints = 0
+
+        output = {
+            "action": self.PATROL_ZONE,
+            "zone_id": zone_id,
+            "path_pattern": path_pattern,
+            "frame_id": zone.frame_id,
+            "waypoint_count": len(waypoints),
+            "completed_waypoints": 0,
+            "spacing_m": self.PATROL_SPACING_M,
+            "boundary_margin_m": self.PATROL_BOUNDARY_MARGIN_M,
+        }
+
+        for index, waypoint in enumerate(waypoints):
+            yaw = self._waypoint_yaw(
+                waypoints,
+                index,
+            )
+
+            navigation_result = self._navigation.move_to_point(
+                x=float(waypoint.x),
+                y=float(waypoint.y),
+                yaw=yaw,
+                frame_id=zone.frame_id,
+            )
+
+            if navigation_result.success:
+                completed_waypoints += 1
+                output["completed_waypoints"] = completed_waypoints
+                continue
+
+            output["failed_waypoint_index"] = index
+            output["navigation"] = navigation_result.data
+
+            if navigation_result.canceled:
+                return StepResult.canceled(
+                    step_id=request.step_id,
+                    error=(
+                        navigation_result.message
+                        or "Patrol canceled"
+                    ),
+                    output=output,
+                )
+
+            return StepResult.failure(
+                step_id=request.step_id,
+                error=(
+                    navigation_result.message
+                    or f"Patrol failed at waypoint {index}"
+                ),
+                output=output,
+            )
+
+        output["message"] = "Patrol zone completed"
+
+        return StepResult.success(
+            step_id=request.step_id,
+            output=output,
         )
 
     def _move_to_point(self, request: StepRequest) -> StepResult:
@@ -122,6 +227,57 @@ class NavigateStep(BaseStep):
             error=navigation_result.message or "Navigation failed",
             output=output,
         )
+
+    @staticmethod
+    def _zone_id(params: Dict[str, Any]) -> str:
+        zone_id = params.get("zone_id")
+
+        if (
+            not isinstance(zone_id, str)
+            or not zone_id.strip()
+        ):
+            raise ValueError(
+                "NAVIGATE parameter 'zone_id' "
+                "must be a non-empty string"
+            )
+
+        return zone_id.strip()
+
+    @staticmethod
+    def _path_pattern(params: Dict[str, Any]) -> str:
+        path_pattern = params.get(
+            "path_pattern",
+            "ZIGZAG",
+        )
+
+        if (
+            not isinstance(path_pattern, str)
+            or not path_pattern.strip()
+        ):
+            raise ValueError(
+                "NAVIGATE parameter 'path_pattern' "
+                "must be a non-empty string"
+            )
+
+        return path_pattern.strip().upper()
+
+    @staticmethod
+    def _waypoint_yaw(
+        waypoints,
+        index: int,
+    ) -> float:
+        current = waypoints[index]
+
+        if index < len(waypoints) - 1:
+            target = waypoints[index + 1]
+            dx = target.x - current.x
+            dy = target.y - current.y
+        else:
+            previous = waypoints[index - 1]
+            dx = current.x - previous.x
+            dy = current.y - previous.y
+
+        return math.atan2(dy, dx)
 
     @staticmethod
     def _endpoint_id(params: Dict[str, Any]) -> str:
