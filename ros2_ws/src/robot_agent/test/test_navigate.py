@@ -25,6 +25,7 @@ class FakeNavigationAdapter(NavigationAdapter):
         y: float,
         yaw: float,
         frame_id: str = "map",
+        timeout_seconds: float | None = None,
     ) -> NavigationResult:
         self.last_call = {
             "x": x,
@@ -32,6 +33,9 @@ class FakeNavigationAdapter(NavigationAdapter):
             "yaw": yaw,
             "frame_id": frame_id,
         }
+
+        if timeout_seconds is not None:
+            self.last_call["timeout_seconds"] = timeout_seconds
 
         self.calls.append(
             dict(self.last_call)
@@ -404,13 +408,19 @@ class SequenceNavigationAdapter(NavigationAdapter):
         y: float,
         yaw: float,
         frame_id: str = "map",
+        timeout_seconds: float | None = None,
     ) -> NavigationResult:
-        self.calls.append({
+        call = {
             "x": x,
             "y": y,
             "yaw": yaw,
             "frame_id": frame_id,
-        })
+        }
+
+        if timeout_seconds is not None:
+            call["timeout_seconds"] = timeout_seconds
+
+        self.calls.append(call)
 
         return self.results[len(self.calls) - 1]
 
@@ -693,3 +703,230 @@ def test_dock_navigation_cancel_returns_canceled():
     assert result.status == StepStatus.CANCELED
     assert result.error == "Nav2 navigation canceled"
     assert result.output["navigation"]["status"] == 5
+
+
+def test_move_to_point_forwards_timeout_seconds():
+    adapter = FakeNavigationAdapter()
+    step = NavigateStep(adapter)
+
+    request = StepRequest(
+        step_id="step-timeout-move-001",
+        step_type="NAVIGATE",
+        action="MOVE_TO_POINT",
+        params={
+            "x": 1.0,
+            "y": 2.0,
+            "yaw": 0.5,
+            "timeout_seconds": 20,
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-timeout-move-001"
+        ),
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+    assert adapter.last_call["timeout_seconds"] == 20
+    assert result.output["timeout_seconds"] == 20
+
+
+def test_dock_forwards_timeout_seconds():
+    from robot_agent.resolvers.endpoint import (
+        EndpointPose,
+        EndpointResolver,
+    )
+
+    adapter = FakeNavigationAdapter()
+
+    resolver = EndpointResolver({
+        "TEST_EP_DOCK_TIMEOUT": EndpointPose(
+            x=-2.0,
+            y=-1.0,
+            yaw=3.0,
+        ),
+    })
+
+    step = NavigateStep(
+        adapter,
+        endpoint_resolver=resolver,
+    )
+
+    request = StepRequest(
+        step_id="step-timeout-dock-001",
+        step_type="NAVIGATE",
+        action="DOCK",
+        params={
+            "dock_endpoint_id": "TEST_EP_DOCK_TIMEOUT",
+            "timeout_seconds": 15,
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-timeout-dock-001"
+        ),
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+    assert adapter.last_call["timeout_seconds"] == 15
+    assert result.output["timeout_seconds"] == 15
+
+
+def test_patrol_zone_uses_remaining_total_timeout(monkeypatch):
+    import robot_agent.steps.navigate as navigate_module
+
+    from robot_agent.resolvers.zone import (
+        PatrolZone,
+        ZonePoint,
+        ZoneResolver,
+    )
+
+    adapter = FakeNavigationAdapter()
+
+    zone_resolver = ZoneResolver({
+        "TEST_ZONE_TIMEOUT": PatrolZone(
+            polygon=(
+                ZonePoint(x=0.0, y=0.0),
+                ZonePoint(x=4.0, y=0.0),
+                ZonePoint(x=4.0, y=3.0),
+                ZonePoint(x=0.0, y=3.0),
+            ),
+        ),
+    })
+
+    # One call establishes patrol_started_at.
+    # Then one monotonic() call is made before each of 8 waypoints.
+    monotonic_values = iter([
+        100.0,
+        101.0,
+        102.0,
+        103.0,
+        104.0,
+        105.0,
+        106.0,
+        107.0,
+        108.0,
+    ])
+
+    monkeypatch.setattr(
+        navigate_module.time,
+        "monotonic",
+        lambda: next(monotonic_values),
+    )
+
+    step = NavigateStep(
+        adapter,
+        zone_resolver=zone_resolver,
+    )
+
+    request = StepRequest(
+        step_id="step-timeout-patrol-001",
+        step_type="NAVIGATE",
+        action="PATROL_ZONE",
+        params={
+            "zone_id": "TEST_ZONE_TIMEOUT",
+            "path_pattern": "ZIGZAG",
+            "timeout_seconds": 10,
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-timeout-patrol-001"
+        ),
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+    assert len(adapter.calls) == 8
+
+    assert adapter.calls[0]["timeout_seconds"] == 9.0
+    assert adapter.calls[1]["timeout_seconds"] == 8.0
+    assert adapter.calls[-1]["timeout_seconds"] == 2.0
+
+    assert result.output["timeout_seconds"] == 10
+    assert result.output["completed_waypoints"] == 8
+
+
+def test_move_to_point_rejects_invalid_timeout_seconds():
+    invalid_values = [
+        0,
+        -1,
+        1.5,
+        True,
+        "10",
+    ]
+
+    for value in invalid_values:
+        adapter = FakeNavigationAdapter()
+        step = NavigateStep(adapter)
+
+        request = StepRequest(
+            step_id=f"step-invalid-timeout-{value}",
+            step_type="NAVIGATE",
+            action="MOVE_TO_POINT",
+            params={
+                "x": 1.0,
+                "y": 2.0,
+                "yaw": 0.0,
+                "timeout_seconds": value,
+            },
+        )
+
+        result = step.execute(
+            request,
+            WorkflowContext(
+                workflow_id="workflow-invalid-timeout"
+            ),
+        )
+
+        assert result.status == StepStatus.FAILED
+        assert adapter.last_call is None
+        assert "timeout_seconds" in result.error
+
+
+def test_dock_rejects_invalid_timeout_seconds():
+    from robot_agent.resolvers.endpoint import (
+        EndpointPose,
+        EndpointResolver,
+    )
+
+    adapter = FakeNavigationAdapter()
+
+    resolver = EndpointResolver({
+        "TEST_EP_INVALID_TIMEOUT": EndpointPose(
+            x=0.0,
+            y=0.0,
+            yaw=0.0,
+        ),
+    })
+
+    step = NavigateStep(
+        adapter,
+        endpoint_resolver=resolver,
+    )
+
+    request = StepRequest(
+        step_id="step-dock-invalid-timeout",
+        step_type="NAVIGATE",
+        action="DOCK",
+        params={
+            "dock_endpoint_id": "TEST_EP_INVALID_TIMEOUT",
+            "timeout_seconds": 0,
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-dock-invalid-timeout"
+        ),
+    )
+
+    assert result.status == StepStatus.FAILED
+    assert adapter.last_call is None
+    assert "timeout_seconds" in result.error

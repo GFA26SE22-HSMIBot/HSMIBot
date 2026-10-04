@@ -11,6 +11,7 @@ class NavigationResult:
 
     success: bool
     canceled: bool = False
+    timed_out: bool = False
     message: str = ""
     data: Dict[str, Any] = field(default_factory=dict)
 
@@ -25,6 +26,7 @@ class NavigationAdapter(ABC):
         y: float,
         yaw: float,
         frame_id: str = "map",
+        timeout_seconds: float | None = None,
     ) -> NavigationResult:
         """Move the robot to one pose in the requested coordinate frame."""
         raise NotImplementedError

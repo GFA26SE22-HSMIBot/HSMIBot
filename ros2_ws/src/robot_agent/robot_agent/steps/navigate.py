@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import time
 from typing import Any, Dict
 
 from robot_agent.adapters.navigation import NavigationAdapter
@@ -73,17 +74,22 @@ class NavigateStep(BaseStep):
                 dock_endpoint_id
             )
 
+            timeout_seconds = self._timeout_seconds(
+                request.params
+            )
+
         except (ValueError, TypeError) as exc:
             return StepResult.failure(
                 step_id=request.step_id,
                 error=str(exc),
             )
 
-        navigation_result = self._navigation.move_to_point(
+        navigation_result = self._move_with_timeout(
             x=float(pose.x),
             y=float(pose.y),
             yaw=float(pose.yaw),
             frame_id=pose.frame_id,
+            timeout_seconds=timeout_seconds,
         )
 
         output = {
@@ -97,6 +103,9 @@ class NavigateStep(BaseStep):
             },
             "navigation": navigation_result.data,
         }
+
+        if timeout_seconds is not None:
+            output["timeout_seconds"] = timeout_seconds
 
         if navigation_result.success:
             if navigation_result.message:
@@ -149,6 +158,10 @@ class NavigateStep(BaseStep):
                 boundary_margin=self.PATROL_BOUNDARY_MARGIN_M,
             )
 
+            timeout_seconds = self._timeout_seconds(
+                request.params
+            )
+
         except (ValueError, TypeError) as exc:
             return StepResult.failure(
                 step_id=request.step_id,
@@ -156,6 +169,7 @@ class NavigateStep(BaseStep):
             )
 
         completed_waypoints = 0
+        patrol_started_at = time.monotonic()
 
         output = {
             "action": self.PATROL_ZONE,
@@ -168,17 +182,39 @@ class NavigateStep(BaseStep):
             "boundary_margin_m": self.PATROL_BOUNDARY_MARGIN_M,
         }
 
+        if timeout_seconds is not None:
+            output["timeout_seconds"] = timeout_seconds
+
         for index, waypoint in enumerate(waypoints):
             yaw = self._waypoint_yaw(
                 waypoints,
                 index,
             )
 
-            navigation_result = self._navigation.move_to_point(
+            remaining_timeout = None
+
+            if timeout_seconds is not None:
+                elapsed = time.monotonic() - patrol_started_at
+                remaining_timeout = timeout_seconds - elapsed
+
+                if remaining_timeout <= 0:
+                    output["failed_waypoint_index"] = index
+
+                    return StepResult.failure(
+                        step_id=request.step_id,
+                        error=(
+                            "PATROL_ZONE timed out after "
+                            f"{timeout_seconds} seconds"
+                        ),
+                        output=output,
+                    )
+
+            navigation_result = self._move_with_timeout(
                 x=float(waypoint.x),
                 y=float(waypoint.y),
                 yaw=yaw,
                 frame_id=zone.frame_id,
+                timeout_seconds=remaining_timeout,
             )
 
             if navigation_result.success:
@@ -243,6 +279,10 @@ class NavigateStep(BaseStep):
                 yaw = self._required_number(request.params, "yaw")
                 frame_id = self._frame_id(request.params)
 
+            timeout_seconds = self._timeout_seconds(
+                request.params
+            )
+
         except (ValueError, TypeError) as exc:
             return StepResult.failure(
                 step_id=request.step_id,
@@ -259,11 +299,12 @@ class NavigateStep(BaseStep):
         if endpoint_id is not None:
             target["endpoint_id"] = endpoint_id
 
-        navigation_result = self._navigation.move_to_point(
+        navigation_result = self._move_with_timeout(
             x=x,
             y=y,
             yaw=yaw,
             frame_id=frame_id,
+            timeout_seconds=timeout_seconds,
         )
 
         output = {
@@ -271,6 +312,9 @@ class NavigateStep(BaseStep):
             "target": target,
             "navigation": navigation_result.data,
         }
+
+        if timeout_seconds is not None:
+            output["timeout_seconds"] = timeout_seconds
 
         if navigation_result.success:
             if navigation_result.message:
@@ -296,6 +340,51 @@ class NavigateStep(BaseStep):
             error=navigation_result.message or "Navigation failed",
             output=output,
         )
+
+    def _move_with_timeout(
+        self,
+        x: float,
+        y: float,
+        yaw: float,
+        frame_id: str,
+        timeout_seconds: float | None,
+    ):
+        if timeout_seconds is None:
+            return self._navigation.move_to_point(
+                x=x,
+                y=y,
+                yaw=yaw,
+                frame_id=frame_id,
+            )
+
+        return self._navigation.move_to_point(
+            x=x,
+            y=y,
+            yaw=yaw,
+            frame_id=frame_id,
+            timeout_seconds=timeout_seconds,
+        )
+
+    @staticmethod
+    def _timeout_seconds(
+        params: Dict[str, Any],
+    ) -> int | None:
+        if "timeout_seconds" not in params:
+            return None
+
+        value = params["timeout_seconds"]
+
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or value <= 0
+        ):
+            raise ValueError(
+                "NAVIGATE parameter 'timeout_seconds' "
+                "must be an integer greater than 0"
+            )
+
+        return value
 
     @staticmethod
     def _dock_endpoint_id(params: Dict[str, Any]) -> str:

@@ -26,10 +26,12 @@ class Nav2NavigationAdapter(NavigationAdapter):
         action_name: str = "/navigate_to_pose",
         server_timeout: float = 10.0,
         result_timeout: float = 300.0,
+        cancel_timeout: float = 5.0,
     ) -> None:
         self._action_name = action_name
         self._server_timeout = server_timeout
         self._result_timeout = result_timeout
+        self._cancel_timeout = cancel_timeout
 
         self._goal_lock = threading.Lock()
         self._current_goal_handle = None
@@ -64,8 +66,49 @@ class Nav2NavigationAdapter(NavigationAdapter):
         y: float,
         yaw: float,
         frame_id: str = "map",
+        timeout_seconds: float | None = None,
     ) -> NavigationResult:
         """Send one NavigateToPose goal and wait for its result."""
+        if timeout_seconds is None:
+            result_timeout = self._result_timeout
+        else:
+            if (
+                isinstance(timeout_seconds, bool)
+                or not isinstance(timeout_seconds, (int, float))
+                or not math.isfinite(float(timeout_seconds))
+                or timeout_seconds <= 0
+            ):
+                return NavigationResult(
+                    success=False,
+                    message=(
+                        "timeout_seconds must be a positive "
+                        "finite number"
+                    ),
+                    data={
+                        "backend": "nav2",
+                        "action_name": self._action_name,
+                    },
+                )
+
+            result_timeout = float(timeout_seconds)
+
+        with self._goal_lock:
+            active_goal = self._current_goal_handle
+
+        if active_goal is not None:
+            return NavigationResult(
+                success=False,
+                message=(
+                    "Cannot start a new Nav2 goal while another "
+                    "navigation goal is still active"
+                ),
+                data={
+                    "backend": "nav2",
+                    "action_name": self._action_name,
+                    "active_goal": True,
+                },
+            )
+
         if not self._action_client.wait_for_server(
             timeout_sec=self._server_timeout
         ):
@@ -153,18 +196,14 @@ class Nav2NavigationAdapter(NavigationAdapter):
 
         if not self._wait_future(
             result_future,
-            timeout=self._result_timeout,
+            timeout=result_timeout,
         ):
-            goal_handle.cancel_goal_async()
-            self._clear_current_goal(goal_handle)
-
-            return NavigationResult(
-                success=False,
-                message="Timed out waiting for Nav2 navigation result",
-                data=self._result_data(
-                    feedback_data,
-                    started_at,
-                ),
+            return self._handle_navigation_timeout(
+                goal_handle=goal_handle,
+                result_future=result_future,
+                feedback_data=feedback_data,
+                started_at=started_at,
+                timeout_seconds=result_timeout,
             )
 
         wrapped_result = result_future.result()
@@ -257,6 +296,159 @@ class Nav2NavigationAdapter(NavigationAdapter):
                 ),
             },
         )
+
+    def _handle_navigation_timeout(
+        self,
+        goal_handle,
+        result_future,
+        feedback_data: Dict[str, Any],
+        started_at: float,
+        timeout_seconds: float,
+    ) -> NavigationResult:
+        """Cancel a timed-out goal and confirm its final state."""
+        data = self._result_data(
+            feedback_data,
+            started_at,
+        )
+
+        data.update({
+            "timeout_seconds": timeout_seconds,
+            "cancel_requested": True,
+            "cancel_accepted": False,
+            "cancel_confirmed": False,
+        })
+
+        cancel_future = goal_handle.cancel_goal_async()
+
+        if not self._wait_future(
+            cancel_future,
+            timeout=self._cancel_timeout,
+        ):
+            data["cancel_response_timed_out"] = True
+            data["goal_may_still_be_active"] = True
+
+            self._watch_goal_completion(
+                goal_handle,
+                result_future,
+            )
+
+            return NavigationResult(
+                success=False,
+                timed_out=True,
+                message=(
+                    "Nav2 navigation timed out after "
+                    f"{timeout_seconds:g} seconds; "
+                    "timed out waiting for cancellation response"
+                ),
+                data=data,
+            )
+
+        cancel_response = cancel_future.result()
+
+        cancel_accepted = bool(
+            cancel_response is not None
+            and cancel_response.goals_canceling
+        )
+
+        data["cancel_accepted"] = cancel_accepted
+
+        if not cancel_accepted:
+            data["goal_may_still_be_active"] = True
+
+            self._watch_goal_completion(
+                goal_handle,
+                result_future,
+            )
+
+            return NavigationResult(
+                success=False,
+                timed_out=True,
+                message=(
+                    "Nav2 navigation timed out after "
+                    f"{timeout_seconds:g} seconds; "
+                    "cancellation was not accepted"
+                ),
+                data=data,
+            )
+
+        if not self._wait_future(
+            result_future,
+            timeout=self._cancel_timeout,
+        ):
+            data["cancel_result_timed_out"] = True
+            data["goal_may_still_be_active"] = True
+
+            self._watch_goal_completion(
+                goal_handle,
+                result_future,
+            )
+
+            return NavigationResult(
+                success=False,
+                timed_out=True,
+                message=(
+                    "Nav2 navigation timed out after "
+                    f"{timeout_seconds:g} seconds; "
+                    "cancellation was accepted but final "
+                    "goal state was not confirmed"
+                ),
+                data=data,
+            )
+
+        wrapped_result = result_future.result()
+        status = wrapped_result.status
+
+        data["status"] = int(status)
+        data["cancel_confirmed"] = (
+            status == GoalStatus.STATUS_CANCELED
+        )
+
+        self._clear_current_goal(goal_handle)
+
+        if data["cancel_confirmed"]:
+            return NavigationResult(
+                success=False,
+                timed_out=True,
+                message=(
+                    "Nav2 navigation timed out after "
+                    f"{timeout_seconds:g} seconds; "
+                    "cancellation confirmed"
+                ),
+                data=data,
+            )
+
+        status_name = self._status_name(status)
+
+        return NavigationResult(
+            success=False,
+            timed_out=True,
+            message=(
+                "Nav2 navigation timed out after "
+                f"{timeout_seconds:g} seconds; "
+                "goal finished with status "
+                f"{status_name} instead of CANCELED"
+            ),
+            data=data,
+        )
+
+    def _watch_goal_completion(
+        self,
+        goal_handle,
+        result_future,
+    ) -> None:
+        """Release an uncertain timed-out goal once it finally ends."""
+        def wait_and_clear() -> None:
+            while not result_future.done():
+                time.sleep(0.05)
+
+            self._clear_current_goal(goal_handle)
+
+        thread = threading.Thread(
+            target=wait_and_clear,
+            name="robot-agent-nav2-goal-cleanup",
+            daemon=True,
+        )
+        thread.start()
 
     def _clear_current_goal(self, goal_handle) -> None:
         with self._goal_lock:
