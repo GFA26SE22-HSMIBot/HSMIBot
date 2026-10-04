@@ -5,6 +5,7 @@ from typing import Any, Dict
 
 from robot_agent.adapters.navigation import NavigationAdapter
 from robot_agent.models import StepRequest, StepResult, WorkflowContext
+from robot_agent.resolvers.endpoint import EndpointResolver
 from robot_agent.steps.base import BaseStep
 
 
@@ -13,8 +14,13 @@ class NavigateStep(BaseStep):
 
     MOVE_TO_POINT = "MOVE_TO_POINT"
 
-    def __init__(self, navigation: NavigationAdapter) -> None:
+    def __init__(
+        self,
+        navigation: NavigationAdapter,
+        endpoint_resolver: EndpointResolver | None = None,
+    ) -> None:
         self._navigation = navigation
+        self._endpoint_resolver = endpoint_resolver
 
     @property
     def step_type(self) -> str:
@@ -36,12 +42,34 @@ class NavigateStep(BaseStep):
         )
 
     def _move_to_point(self, request: StepRequest) -> StepResult:
+        endpoint_id = None
+
         try:
-            x = self._required_number(request.params, "x")
-            y = self._required_number(request.params, "y")
-            yaw = self._required_number(request.params, "yaw")
-            frame_id = self._frame_id(request.params)
-        except ValueError as exc:
+            if "endpoint_id" in request.params:
+                endpoint_id = self._endpoint_id(request.params)
+
+                if self._endpoint_resolver is None:
+                    raise ValueError(
+                        "Endpoint resolver is not configured"
+                    )
+
+                pose = self._endpoint_resolver.resolve(
+                    endpoint_id
+                )
+
+                x = float(pose.x)
+                y = float(pose.y)
+                yaw = float(pose.yaw)
+                frame_id = pose.frame_id
+            else:
+                # Legacy coordinate input kept temporarily while
+                # workflow callers migrate to endpoint_id.
+                x = self._required_number(request.params, "x")
+                y = self._required_number(request.params, "y")
+                yaw = self._required_number(request.params, "yaw")
+                frame_id = self._frame_id(request.params)
+
+        except (ValueError, TypeError) as exc:
             return StepResult.failure(
                 step_id=request.step_id,
                 error=str(exc),
@@ -53,6 +81,9 @@ class NavigateStep(BaseStep):
             "yaw": yaw,
             "frame_id": frame_id,
         }
+
+        if endpoint_id is not None:
+            target["endpoint_id"] = endpoint_id
 
         navigation_result = self._navigation.move_to_point(
             x=x,
@@ -91,6 +122,21 @@ class NavigateStep(BaseStep):
             error=navigation_result.message or "Navigation failed",
             output=output,
         )
+
+    @staticmethod
+    def _endpoint_id(params: Dict[str, Any]) -> str:
+        endpoint_id = params.get("endpoint_id")
+
+        if (
+            not isinstance(endpoint_id, str)
+            or not endpoint_id.strip()
+        ):
+            raise ValueError(
+                "NAVIGATE parameter 'endpoint_id' "
+                "must be a non-empty string"
+            )
+
+        return endpoint_id.strip()
 
     @staticmethod
     def _required_number(

@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Optional
 
 import rclpy
+from ament_index_python.packages import get_package_share_directory
 from rclpy.node import Node
 from std_msgs.msg import String
 
@@ -13,6 +14,7 @@ from robot_agent.adapters.nav2_navigation import Nav2NavigationAdapter
 from robot_agent.dispatcher import WorkflowDispatcher
 from robot_agent.models import StepRequest, StepResult, WorkflowContext
 from robot_agent.registry import StepRegistry
+from robot_agent.resolvers.endpoint import load_endpoint_resolver
 from robot_agent.steps.navigate import NavigateStep
 
 
@@ -25,9 +27,23 @@ class RobotAgentNode(Node):
 
         self._navigation = Nav2NavigationAdapter()
 
+        package_share = get_package_share_directory(
+            "robot_agent"
+        )
+        endpoint_config = (
+            f"{package_share}/config/endpoints.yaml"
+        )
+
+        self._endpoint_resolver = load_endpoint_resolver(
+            endpoint_config
+        )
+
         registry = StepRegistry()
         registry.register(
-            NavigateStep(self._navigation)
+            NavigateStep(
+                self._navigation,
+                endpoint_resolver=self._endpoint_resolver,
+            )
         )
 
         self._dispatcher = WorkflowDispatcher(registry)
