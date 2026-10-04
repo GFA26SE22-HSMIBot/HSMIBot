@@ -133,3 +133,99 @@ def _scanline_intersections(
         intersections.append(x)
 
     return intersections
+
+
+def limit_zigzag_path_by_coverage(
+    path: Tuple[ZonePoint, ...],
+    coverage_required: float,
+) -> Tuple[ZonePoint, ...]:
+    """Limit a zigzag path to the requested sweep coverage percentage."""
+    if (
+        isinstance(coverage_required, bool)
+        or not isinstance(coverage_required, (int, float))
+        or not math.isfinite(float(coverage_required))
+    ):
+        raise ValueError(
+            "coverage_required must be a finite number"
+        )
+
+    coverage_required = float(coverage_required)
+
+    if not 0.0 <= coverage_required <= 100.0:
+        raise ValueError(
+            "coverage_required must be between 0 and 100"
+        )
+
+    if coverage_required == 0.0:
+        return tuple()
+
+    if len(path) < 2 or len(path) % 2 != 0:
+        raise ValueError(
+            "zigzag path must contain waypoint pairs"
+        )
+
+    if coverage_required == 100.0:
+        return tuple(path)
+
+    sweep_segments = []
+    total_sweep_length = 0.0
+
+    for index in range(0, len(path), 2):
+        start = path[index]
+        end = path[index + 1]
+
+        length = math.hypot(
+            float(end.x) - float(start.x),
+            float(end.y) - float(start.y),
+        )
+
+        if length <= 0.0:
+            continue
+
+        sweep_segments.append(
+            (start, end, length)
+        )
+        total_sweep_length += length
+
+    if total_sweep_length <= 0.0:
+        raise ValueError(
+            "zigzag path has no positive-length sweep segments"
+        )
+
+    target_length = (
+        total_sweep_length
+        * coverage_required
+        / 100.0
+    )
+
+    selected: List[ZonePoint] = []
+    covered_length = 0.0
+
+    for start, end, length in sweep_segments:
+        remaining = target_length - covered_length
+
+        if remaining <= 0.0:
+            break
+
+        if remaining >= length:
+            selected.extend((start, end))
+            covered_length += length
+            continue
+
+        ratio = remaining / length
+
+        partial_end = ZonePoint(
+            x=(
+                float(start.x)
+                + (float(end.x) - float(start.x)) * ratio
+            ),
+            y=(
+                float(start.y)
+                + (float(end.y) - float(start.y)) * ratio
+            ),
+        )
+
+        selected.extend((start, partial_end))
+        break
+
+    return tuple(selected)

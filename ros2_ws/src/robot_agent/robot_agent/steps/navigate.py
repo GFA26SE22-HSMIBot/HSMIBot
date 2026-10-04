@@ -6,7 +6,10 @@ from typing import Any, Dict
 
 from robot_agent.adapters.navigation import NavigationAdapter
 from robot_agent.models import StepRequest, StepResult, WorkflowContext
-from robot_agent.planners.zigzag import generate_zigzag_path
+from robot_agent.planners.zigzag import (
+    generate_zigzag_path,
+    limit_zigzag_path_by_coverage,
+)
 from robot_agent.resolvers.endpoint import EndpointResolver
 from robot_agent.resolvers.zone import ZoneResolver
 from robot_agent.steps.base import BaseStep
@@ -147,6 +150,9 @@ class NavigateStep(BaseStep):
         try:
             zone_id = self._zone_id(request.params)
             path_pattern = self._path_pattern(request.params)
+            coverage_required = self._coverage_required(
+                request.params
+            )
 
             if self._zone_resolver is None:
                 raise ValueError(
@@ -163,10 +169,15 @@ class NavigateStep(BaseStep):
                 zone_id
             )
 
-            waypoints = generate_zigzag_path(
+            full_waypoints = generate_zigzag_path(
                 zone,
                 spacing=self.PATROL_SPACING_M,
                 boundary_margin=self.PATROL_BOUNDARY_MARGIN_M,
+            )
+
+            waypoints = limit_zigzag_path_by_coverage(
+                full_waypoints,
+                coverage_required=coverage_required,
             )
 
             timeout_seconds = self._timeout_seconds(
@@ -191,7 +202,9 @@ class NavigateStep(BaseStep):
             "path_pattern": path_pattern,
             "frame_id": zone.frame_id,
             "waypoint_count": len(waypoints),
+            "full_waypoint_count": len(full_waypoints),
             "completed_waypoints": 0,
+            "coverage_required": coverage_required,
             "spacing_m": self.PATROL_SPACING_M,
             "boundary_margin_m": self.PATROL_BOUNDARY_MARGIN_M,
         }
@@ -482,6 +495,40 @@ class NavigateStep(BaseStep):
             )
 
         return zone_id.strip()
+
+    @staticmethod
+    def _coverage_required(
+        params: Dict[str, Any],
+    ) -> float:
+        value = params.get(
+            "coverage_required",
+            100,
+        )
+
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+        ):
+            raise ValueError(
+                "NAVIGATE parameter 'coverage_required' "
+                "must be a number"
+            )
+
+        value = float(value)
+
+        if not math.isfinite(value):
+            raise ValueError(
+                "NAVIGATE parameter 'coverage_required' "
+                "must be finite"
+            )
+
+        if not 0.0 <= value <= 100.0:
+            raise ValueError(
+                "NAVIGATE parameter 'coverage_required' "
+                "must be between 0 and 100"
+            )
+
+        return value
 
     @staticmethod
     def _path_pattern(params: Dict[str, Any]) -> str:
