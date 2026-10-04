@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
+import threading
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict
+from typing import Dict, Optional
 
 import rclpy
 from rclpy.node import Node
@@ -32,6 +33,9 @@ class RobotAgentNode(Node):
         self._dispatcher = WorkflowDispatcher(registry)
 
         self._contexts: Dict[str, WorkflowContext] = {}
+
+        self._state_lock = threading.Lock()
+        self._active_step_id: Optional[str] = None
 
         # Execute only one workflow step at a time for now.
         # This prevents overlapping navigation commands.
@@ -99,6 +103,33 @@ class RobotAgentNode(Node):
             )
             return
 
+        with self._state_lock:
+            if self._active_step_id is not None:
+                active_step_id = self._active_step_id
+            else:
+                self._active_step_id = request.step_id
+                active_step_id = None
+
+        if active_step_id is not None:
+            result = StepResult.failure(
+                step_id=request.step_id,
+                error=(
+                    "Robot agent is busy executing step "
+                    f"'{active_step_id}'"
+                ),
+            )
+
+            self._publish_result(
+                workflow_id=workflow_id.strip(),
+                result=result,
+            )
+
+            self.get_logger().warning(
+                f"Rejected step '{request.step_id}': "
+                f"busy with '{active_step_id}'"
+            )
+            return
+
         self.get_logger().info(
             f"Accepted step '{request.step_id}' "
             f"for workflow '{workflow_id}'"
@@ -127,20 +158,24 @@ class RobotAgentNode(Node):
             f"{request.step_type}/{request.action}"
         )
 
-        result = self._dispatcher.dispatch(
-            request=request,
-            context=context,
-        )
+        try:
+            result = self._dispatcher.dispatch(
+                request=request,
+                context=context,
+            )
 
-        self._publish_result(
-            workflow_id=workflow_id,
-            result=result,
-        )
+            self._publish_result(
+                workflow_id=workflow_id,
+                result=result,
+            )
 
-        self.get_logger().info(
-            f"Step '{request.step_id}' finished "
-            f"with status {result.status.value}"
-        )
+            self.get_logger().info(
+                f"Step '{request.step_id}' finished "
+                f"with status {result.status.value}"
+            )
+        finally:
+            with self._state_lock:
+                self._active_step_id = None
 
     def _publish_result(
         self,
