@@ -6,6 +6,10 @@ from typing import Any, Dict
 
 from robot_agent.adapters.navigation import NavigationAdapter
 from robot_agent.models import StepRequest, StepResult, WorkflowContext
+from robot_agent.planners.wall_following import (
+    generate_wall_following_path,
+    limit_wall_following_path_by_coverage,
+)
 from robot_agent.planners.zigzag import (
     generate_zigzag_path,
     limit_zigzag_path_by_coverage,
@@ -159,7 +163,10 @@ class NavigateStep(BaseStep):
                     "Zone resolver is not configured"
                 )
 
-            if path_pattern != "ZIGZAG":
+            if path_pattern not in (
+                "ZIGZAG",
+                "WALL_FOLLOWING",
+            ):
                 raise ValueError(
                     f"Unsupported PATROL_ZONE path_pattern "
                     f"'{path_pattern}'"
@@ -169,16 +176,28 @@ class NavigateStep(BaseStep):
                 zone_id
             )
 
-            full_waypoints = generate_zigzag_path(
-                zone,
-                spacing=self.PATROL_SPACING_M,
-                boundary_margin=self.PATROL_BOUNDARY_MARGIN_M,
-            )
+            if path_pattern == "ZIGZAG":
+                full_waypoints = generate_zigzag_path(
+                    zone,
+                    spacing=self.PATROL_SPACING_M,
+                    boundary_margin=self.PATROL_BOUNDARY_MARGIN_M,
+                )
 
-            waypoints = limit_zigzag_path_by_coverage(
-                full_waypoints,
-                coverage_required=coverage_required,
-            )
+                waypoints = limit_zigzag_path_by_coverage(
+                    full_waypoints,
+                    coverage_required=coverage_required,
+                )
+
+            else:
+                full_waypoints = generate_wall_following_path(
+                    zone,
+                    boundary_margin=self.PATROL_BOUNDARY_MARGIN_M,
+                )
+
+                waypoints = limit_wall_following_path_by_coverage(
+                    full_waypoints,
+                    coverage_required=coverage_required,
+                )
 
             timeout_seconds = self._timeout_seconds(
                 request.params
@@ -205,9 +224,11 @@ class NavigateStep(BaseStep):
             "full_waypoint_count": len(full_waypoints),
             "completed_waypoints": 0,
             "coverage_required": coverage_required,
-            "spacing_m": self.PATROL_SPACING_M,
             "boundary_margin_m": self.PATROL_BOUNDARY_MARGIN_M,
         }
+
+        if path_pattern == "ZIGZAG":
+            output["spacing_m"] = self.PATROL_SPACING_M
 
         if timeout_seconds is not None:
             output["timeout_seconds"] = timeout_seconds
