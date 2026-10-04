@@ -36,6 +36,7 @@ class RobotAgentNode(Node):
 
         self._state_lock = threading.Lock()
         self._active_step_id: Optional[str] = None
+        self._active_workflow_id: Optional[str] = None
         self._completed_steps: Dict[str, set[str]] = {}
 
         # Execute only one workflow step at a time for now.
@@ -55,6 +56,19 @@ class RobotAgentNode(Node):
             String,
             "/robot_agent/step_request",
             self._request_callback,
+            10,
+        )
+
+        self._cancel_result_publisher = self.create_publisher(
+            String,
+            "/robot_agent/cancel_result",
+            10,
+        )
+
+        self._cancel_subscription = self.create_subscription(
+            String,
+            "/robot_agent/cancel_request",
+            self._cancel_callback,
             10,
         )
 
@@ -120,6 +134,7 @@ class RobotAgentNode(Node):
                 active_step_id = self._active_step_id
             else:
                 self._active_step_id = request.step_id
+                self._active_workflow_id = workflow_id
 
         if duplicate:
             result = StepResult.failure(
@@ -172,6 +187,89 @@ class RobotAgentNode(Node):
             request,
         )
 
+    def _cancel_callback(self, message: String) -> None:
+        try:
+            payload = json.loads(message.data)
+
+            if not isinstance(payload, dict):
+                raise ValueError(
+                    "Cancel request must be a JSON object"
+                )
+
+            workflow_id = payload.get("workflow_id")
+            step_id = payload.get("step_id")
+
+            if (
+                not isinstance(workflow_id, str)
+                or not workflow_id.strip()
+            ):
+                raise ValueError(
+                    "workflow_id must be a non-empty string"
+                )
+
+            if not isinstance(step_id, str) or not step_id.strip():
+                raise ValueError(
+                    "step_id must be a non-empty string"
+                )
+
+            workflow_id = workflow_id.strip()
+            step_id = step_id.strip()
+
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            self._publish_cancel_result(
+                workflow_id=None,
+                step_id=None,
+                success=False,
+                message=str(exc),
+                data={},
+            )
+            return
+
+        with self._state_lock:
+            active_workflow_id = self._active_workflow_id
+            active_step_id = self._active_step_id
+
+        if active_step_id is None:
+            self._publish_cancel_result(
+                workflow_id=workflow_id,
+                step_id=step_id,
+                success=False,
+                message="Robot agent has no active step",
+                data={},
+            )
+            return
+
+        if (
+            active_workflow_id != workflow_id
+            or active_step_id != step_id
+        ):
+            self._publish_cancel_result(
+                workflow_id=workflow_id,
+                step_id=step_id,
+                success=False,
+                message=(
+                    "Cancel request does not match active step "
+                    f"'{active_workflow_id}/{active_step_id}'"
+                ),
+                data={},
+            )
+            return
+
+        result = self._navigation.cancel_current_goal()
+
+        self._publish_cancel_result(
+            workflow_id=workflow_id,
+            step_id=step_id,
+            success=result.success,
+            message=result.message,
+            data=result.data,
+        )
+
+        if result.success:
+            self.get_logger().warning(
+                f"Cancel requested for step '{step_id}'"
+            )
+
     def _execute_step(
         self,
         workflow_id: str,
@@ -213,6 +311,31 @@ class RobotAgentNode(Node):
         finally:
             with self._state_lock:
                 self._active_step_id = None
+                self._active_workflow_id = None
+
+    def _publish_cancel_result(
+        self,
+        workflow_id: Optional[str],
+        step_id: Optional[str],
+        success: bool,
+        message: str,
+        data: Dict,
+    ) -> None:
+        payload = {
+            "workflow_id": workflow_id,
+            "step_id": step_id,
+            "success": success,
+            "message": message,
+            "data": data,
+        }
+
+        ros_message = String()
+        ros_message.data = json.dumps(
+            payload,
+            separators=(",", ":"),
+        )
+
+        self._cancel_result_publisher.publish(ros_message)
 
     def _publish_result(
         self,

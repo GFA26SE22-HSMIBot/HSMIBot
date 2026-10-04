@@ -31,6 +31,9 @@ class Nav2NavigationAdapter(NavigationAdapter):
         self._server_timeout = server_timeout
         self._result_timeout = result_timeout
 
+        self._goal_lock = threading.Lock()
+        self._current_goal_handle = None
+
         self._owns_rclpy_context = False
 
         if not rclpy.ok():
@@ -143,6 +146,9 @@ class Nav2NavigationAdapter(NavigationAdapter):
                 ),
             )
 
+        with self._goal_lock:
+            self._current_goal_handle = goal_handle
+
         result_future = goal_handle.get_result_async()
 
         if not self._wait_future(
@@ -150,6 +156,7 @@ class Nav2NavigationAdapter(NavigationAdapter):
             timeout=self._result_timeout,
         ):
             goal_handle.cancel_goal_async()
+            self._clear_current_goal(goal_handle)
 
             return NavigationResult(
                 success=False,
@@ -162,6 +169,8 @@ class Nav2NavigationAdapter(NavigationAdapter):
 
         wrapped_result = result_future.result()
         status = wrapped_result.status
+
+        self._clear_current_goal(goal_handle)
 
         data = self._result_data(
             feedback_data,
@@ -176,6 +185,14 @@ class Nav2NavigationAdapter(NavigationAdapter):
                 data=data,
             )
 
+        if status == GoalStatus.STATUS_CANCELED:
+            return NavigationResult(
+                success=False,
+                canceled=True,
+                message="Nav2 navigation canceled",
+                data=data,
+            )
+
         status_name = self._status_name(status)
 
         return NavigationResult(
@@ -183,6 +200,68 @@ class Nav2NavigationAdapter(NavigationAdapter):
             message=f"Nav2 navigation finished with status {status_name}",
             data=data,
         )
+
+    def cancel_current_goal(
+        self,
+        timeout: float = 5.0,
+    ) -> NavigationResult:
+        """Request cancellation of the currently active Nav2 goal."""
+        with self._goal_lock:
+            goal_handle = self._current_goal_handle
+
+        if goal_handle is None:
+            return NavigationResult(
+                success=False,
+                message="No active Nav2 goal to cancel",
+                data={
+                    "backend": "nav2",
+                    "action_name": self._action_name,
+                },
+            )
+
+        cancel_future = goal_handle.cancel_goal_async()
+
+        if not self._wait_future(
+            cancel_future,
+            timeout=timeout,
+        ):
+            return NavigationResult(
+                success=False,
+                message="Timed out while canceling Nav2 goal",
+                data={
+                    "backend": "nav2",
+                    "action_name": self._action_name,
+                },
+            )
+
+        cancel_response = cancel_future.result()
+
+        if not cancel_response.goals_canceling:
+            return NavigationResult(
+                success=False,
+                message="Nav2 goal could not be canceled",
+                data={
+                    "backend": "nav2",
+                    "action_name": self._action_name,
+                },
+            )
+
+        return NavigationResult(
+            success=True,
+            message="Nav2 cancel request accepted",
+            data={
+                "backend": "nav2",
+                "action_name": self._action_name,
+                "goals_canceling": len(
+                    cancel_response.goals_canceling
+                ),
+            },
+        )
+
+    def _clear_current_goal(self, goal_handle) -> None:
+        with self._goal_lock:
+            if self._current_goal_handle is goal_handle:
+                self._current_goal_handle = None
 
     def close(self) -> None:
         """Stop executor and release ROS resources."""

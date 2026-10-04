@@ -193,3 +193,40 @@ def test_unknown_navigate_action_returns_failure():
     assert result.status == StepStatus.FAILED
     assert "Unsupported NAVIGATE action" in result.error
     assert adapter.last_call is None
+
+
+def test_navigation_canceled_returns_canceled_status():
+    adapter = FakeNavigationAdapter(
+        NavigationResult(
+            success=False,
+            canceled=True,
+            message="Nav2 navigation canceled",
+            data={
+                "backend": "nav2",
+                "status": 5,
+            },
+        )
+    )
+
+    step = NavigateStep(adapter)
+
+    request = StepRequest(
+        step_id="step-canceled-001",
+        step_type="NAVIGATE",
+        action="MOVE_TO_POINT",
+        params={
+            "x": 1.0,
+            "y": 2.0,
+            "yaw": 0.0,
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(workflow_id="workflow-canceled-001"),
+    )
+
+    assert result.status == StepStatus.CANCELED
+    assert result.error == "Nav2 navigation canceled"
+    assert result.output["navigation"]["backend"] == "nav2"
+    assert result.output["navigation"]["status"] == 5

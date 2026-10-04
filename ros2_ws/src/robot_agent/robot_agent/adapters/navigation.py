@@ -10,6 +10,7 @@ class NavigationResult:
     """Result returned by a navigation backend."""
 
     success: bool
+    canceled: bool = False
     message: str = ""
     data: Dict[str, Any] = field(default_factory=dict)
 

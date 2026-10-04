@@ -76,6 +76,16 @@ class NavigateStep(BaseStep):
                 output=output,
             )
 
+        if navigation_result.canceled:
+            if navigation_result.message:
+                output["message"] = navigation_result.message
+
+            return StepResult.canceled(
+                step_id=request.step_id,
+                error=navigation_result.message,
+                output=output,
+            )
+
         return StepResult.failure(
             step_id=request.step_id,
             error=navigation_result.message or "Navigation failed",

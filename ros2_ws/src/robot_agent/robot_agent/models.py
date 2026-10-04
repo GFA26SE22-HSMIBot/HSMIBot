@@ -75,6 +75,20 @@ class StepResult:
         )
 
     @classmethod
+    def canceled(
+        cls,
+        step_id: str,
+        error: Optional[str] = None,
+        output: Optional[Dict[str, Any]] = None,
+    ) -> "StepResult":
+        return cls(
+            step_id=step_id,
+            status=StepStatus.CANCELED,
+            output=output or {},
+            error=error,
+        )
+
+    @classmethod
     def failure(
         cls,
         step_id: str,
