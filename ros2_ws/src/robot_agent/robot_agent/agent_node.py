@@ -36,6 +36,7 @@ class RobotAgentNode(Node):
 
         self._state_lock = threading.Lock()
         self._active_step_id: Optional[str] = None
+        self._completed_steps: Dict[str, set[str]] = {}
 
         # Execute only one workflow step at a time for now.
         # This prevents overlapping navigation commands.
@@ -93,6 +94,7 @@ class RobotAgentNode(Node):
                 )
 
             request = StepRequest.from_dict(payload)
+            workflow_id = workflow_id.strip()
 
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             self.get_logger().error(
@@ -103,12 +105,41 @@ class RobotAgentNode(Node):
             )
             return
 
+        duplicate = False
+        active_step_id = None
+
         with self._state_lock:
-            if self._active_step_id is not None:
+            completed_step_ids = self._completed_steps.get(
+                workflow_id,
+                set(),
+            )
+
+            if request.step_id in completed_step_ids:
+                duplicate = True
+            elif self._active_step_id is not None:
                 active_step_id = self._active_step_id
             else:
                 self._active_step_id = request.step_id
-                active_step_id = None
+
+        if duplicate:
+            result = StepResult.failure(
+                step_id=request.step_id,
+                error=(
+                    f"Step '{request.step_id}' has already completed "
+                    f"in workflow '{workflow_id}'"
+                ),
+            )
+
+            self._publish_result(
+                workflow_id=workflow_id,
+                result=result,
+            )
+
+            self.get_logger().warning(
+                f"Rejected duplicate step '{request.step_id}' "
+                f"for workflow '{workflow_id}'"
+            )
+            return
 
         if active_step_id is not None:
             result = StepResult.failure(
@@ -120,7 +151,7 @@ class RobotAgentNode(Node):
             )
 
             self._publish_result(
-                workflow_id=workflow_id.strip(),
+                workflow_id=workflow_id,
                 result=result,
             )
 
@@ -137,7 +168,7 @@ class RobotAgentNode(Node):
 
         self._worker.submit(
             self._execute_step,
-            workflow_id.strip(),
+            workflow_id,
             request,
         )
 
@@ -163,6 +194,12 @@ class RobotAgentNode(Node):
                 request=request,
                 context=context,
             )
+
+            with self._state_lock:
+                self._completed_steps.setdefault(
+                    workflow_id,
+                    set(),
+                ).add(request.step_id)
 
             self._publish_result(
                 workflow_id=workflow_id,
