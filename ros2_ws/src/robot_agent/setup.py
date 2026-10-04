@@ -15,7 +15,10 @@ setup(
     zip_safe=True,
     maintainer='ubuntu',
     maintainer_email='ubuntu@todo.todo',
-    description='Robot workflow agent with step dispatching and navigation execution for GFA26SE22-HSMIBot.',
+    description=(
+        'Robot workflow agent with step dispatching and navigation '
+        'execution for GFA26SE22-HSMIBot.'
+    ),
     license='Apache-2.0',
     extras_require={
         'test': [
@@ -24,6 +27,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'robot_agent_node = robot_agent.agent_node:main',
         ],
     },
 )
