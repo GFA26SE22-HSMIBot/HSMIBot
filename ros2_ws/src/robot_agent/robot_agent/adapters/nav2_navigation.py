@@ -8,6 +8,7 @@ from typing import Any, Dict
 import rclpy
 from action_msgs.msg import GoalStatus
 from nav2_msgs.action import NavigateToPose
+from nav2_msgs.msg import SpeedLimit
 from rclpy.action import ActionClient
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
@@ -24,11 +25,13 @@ class Nav2NavigationAdapter(NavigationAdapter):
     def __init__(
         self,
         action_name: str = "/navigate_to_pose",
+        speed_limit_topic: str = "/speed_limit",
         server_timeout: float = 10.0,
         result_timeout: float = 300.0,
         cancel_timeout: float = 5.0,
     ) -> None:
         self._action_name = action_name
+        self._speed_limit_topic = speed_limit_topic
         self._server_timeout = server_timeout
         self._result_timeout = result_timeout
         self._cancel_timeout = cancel_timeout
@@ -50,6 +53,12 @@ class Nav2NavigationAdapter(NavigationAdapter):
             self._action_name,
         )
 
+        self._speed_limit_publisher = self._node.create_publisher(
+            SpeedLimit,
+            self._speed_limit_topic,
+            10,
+        )
+
         self._executor = MultiThreadedExecutor(num_threads=2)
         self._executor.add_node(self._node)
 
@@ -67,6 +76,7 @@ class Nav2NavigationAdapter(NavigationAdapter):
         yaw: float,
         frame_id: str = "map",
         timeout_seconds: float | None = None,
+        max_speed: float | None = None,
     ) -> NavigationResult:
         """Send one NavigateToPose goal and wait for its result."""
         if timeout_seconds is None:
@@ -91,6 +101,26 @@ class Nav2NavigationAdapter(NavigationAdapter):
                 )
 
             result_timeout = float(timeout_seconds)
+
+        if max_speed is not None:
+            if (
+                isinstance(max_speed, bool)
+                or not isinstance(max_speed, (int, float))
+                or not math.isfinite(float(max_speed))
+                or max_speed <= 0
+            ):
+                return NavigationResult(
+                    success=False,
+                    message=(
+                        "max_speed must be a positive finite number"
+                    ),
+                    data={
+                        "backend": "nav2",
+                        "action_name": self._action_name,
+                    },
+                )
+
+            max_speed = float(max_speed)
 
         with self._goal_lock:
             active_goal = self._current_goal_handle
@@ -123,6 +153,11 @@ class Nav2NavigationAdapter(NavigationAdapter):
                     "action_name": self._action_name,
                 },
             )
+
+        speed_limit_applied = max_speed is not None
+
+        if speed_limit_applied:
+            self._publish_speed_limit(max_speed)
 
         goal = NavigateToPose.Goal()
 
@@ -168,6 +203,9 @@ class Nav2NavigationAdapter(NavigationAdapter):
             send_future,
             timeout=self._server_timeout,
         ):
+            if speed_limit_applied:
+                self._reset_speed_limit()
+
             return NavigationResult(
                 success=False,
                 message="Timed out while sending Nav2 goal",
@@ -180,6 +218,9 @@ class Nav2NavigationAdapter(NavigationAdapter):
         goal_handle = send_future.result()
 
         if goal_handle is None or not goal_handle.accepted:
+            if speed_limit_applied:
+                self._reset_speed_limit()
+
             return NavigationResult(
                 success=False,
                 message="Nav2 goal was rejected",
@@ -204,6 +245,7 @@ class Nav2NavigationAdapter(NavigationAdapter):
                 feedback_data=feedback_data,
                 started_at=started_at,
                 timeout_seconds=result_timeout,
+                speed_limit_applied=speed_limit_applied,
             )
 
         wrapped_result = result_future.result()
@@ -211,10 +253,16 @@ class Nav2NavigationAdapter(NavigationAdapter):
 
         self._clear_current_goal(goal_handle)
 
+        if speed_limit_applied:
+            self._reset_speed_limit()
+
         data = self._result_data(
             feedback_data,
             started_at,
         )
+
+        if max_speed is not None:
+            data["max_speed"] = max_speed
         data["status"] = int(status)
 
         if status == GoalStatus.STATUS_SUCCEEDED:
@@ -304,6 +352,7 @@ class Nav2NavigationAdapter(NavigationAdapter):
         feedback_data: Dict[str, Any],
         started_at: float,
         timeout_seconds: float,
+        speed_limit_applied: bool,
     ) -> NavigationResult:
         """Cancel a timed-out goal and confirm its final state."""
         data = self._result_data(
@@ -330,6 +379,7 @@ class Nav2NavigationAdapter(NavigationAdapter):
             self._watch_goal_completion(
                 goal_handle,
                 result_future,
+                speed_limit_applied,
             )
 
             return NavigationResult(
@@ -358,6 +408,7 @@ class Nav2NavigationAdapter(NavigationAdapter):
             self._watch_goal_completion(
                 goal_handle,
                 result_future,
+                speed_limit_applied,
             )
 
             return NavigationResult(
@@ -381,6 +432,7 @@ class Nav2NavigationAdapter(NavigationAdapter):
             self._watch_goal_completion(
                 goal_handle,
                 result_future,
+                speed_limit_applied,
             )
 
             return NavigationResult(
@@ -404,6 +456,9 @@ class Nav2NavigationAdapter(NavigationAdapter):
         )
 
         self._clear_current_goal(goal_handle)
+
+        if speed_limit_applied:
+            self._reset_speed_limit()
 
         if data["cancel_confirmed"]:
             return NavigationResult(
@@ -431,10 +486,27 @@ class Nav2NavigationAdapter(NavigationAdapter):
             data=data,
         )
 
+    def _publish_speed_limit(
+        self,
+        speed_limit: float,
+    ) -> None:
+        """Publish one absolute translational Nav2 speed limit."""
+        message = SpeedLimit()
+        message.header.stamp = self._node.get_clock().now().to_msg()
+        message.percentage = False
+        message.speed_limit = float(speed_limit)
+
+        self._speed_limit_publisher.publish(message)
+
+    def _reset_speed_limit(self) -> None:
+        """Remove the speed limit previously applied by this adapter."""
+        self._publish_speed_limit(0.0)
+
     def _watch_goal_completion(
         self,
         goal_handle,
         result_future,
+        speed_limit_applied: bool,
     ) -> None:
         """Release an uncertain timed-out goal once it finally ends."""
         def wait_and_clear() -> None:
@@ -442,6 +514,9 @@ class Nav2NavigationAdapter(NavigationAdapter):
                 time.sleep(0.05)
 
             self._clear_current_goal(goal_handle)
+
+            if speed_limit_applied:
+                self._reset_speed_limit()
 
         thread = threading.Thread(
             target=wait_and_clear,

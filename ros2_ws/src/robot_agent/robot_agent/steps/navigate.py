@@ -24,6 +24,10 @@ class NavigateStep(BaseStep):
     PATROL_SPACING_M = 0.75
     PATROL_BOUNDARY_MARGIN_M = 0.30
 
+    # Project safety ceiling. This matches the current
+    # DWB FollowPath.max_speed_xy configuration.
+    MAX_TRANSLATIONAL_SPEED_MPS = 0.20
+
     def __init__(
         self,
         navigation: NavigationAdapter,
@@ -77,6 +81,9 @@ class NavigateStep(BaseStep):
             timeout_seconds = self._timeout_seconds(
                 request.params
             )
+            max_speed = self._max_speed(
+                request.params
+            )
 
         except (ValueError, TypeError) as exc:
             return StepResult.failure(
@@ -84,12 +91,13 @@ class NavigateStep(BaseStep):
                 error=str(exc),
             )
 
-        navigation_result = self._move_with_timeout(
+        navigation_result = self._move_with_options(
             x=float(pose.x),
             y=float(pose.y),
             yaw=float(pose.yaw),
             frame_id=pose.frame_id,
             timeout_seconds=timeout_seconds,
+            max_speed=max_speed,
         )
 
         output = {
@@ -106,6 +114,9 @@ class NavigateStep(BaseStep):
 
         if timeout_seconds is not None:
             output["timeout_seconds"] = timeout_seconds
+
+        if max_speed is not None:
+            output["max_speed"] = max_speed
 
         if navigation_result.success:
             if navigation_result.message:
@@ -161,6 +172,9 @@ class NavigateStep(BaseStep):
             timeout_seconds = self._timeout_seconds(
                 request.params
             )
+            max_speed = self._max_speed(
+                request.params
+            )
 
         except (ValueError, TypeError) as exc:
             return StepResult.failure(
@@ -184,6 +198,9 @@ class NavigateStep(BaseStep):
 
         if timeout_seconds is not None:
             output["timeout_seconds"] = timeout_seconds
+
+        if max_speed is not None:
+            output["max_speed"] = max_speed
 
         for index, waypoint in enumerate(waypoints):
             yaw = self._waypoint_yaw(
@@ -209,12 +226,13 @@ class NavigateStep(BaseStep):
                         output=output,
                     )
 
-            navigation_result = self._move_with_timeout(
+            navigation_result = self._move_with_options(
                 x=float(waypoint.x),
                 y=float(waypoint.y),
                 yaw=yaw,
                 frame_id=zone.frame_id,
                 timeout_seconds=remaining_timeout,
+                max_speed=max_speed,
             )
 
             if navigation_result.success:
@@ -282,6 +300,9 @@ class NavigateStep(BaseStep):
             timeout_seconds = self._timeout_seconds(
                 request.params
             )
+            max_speed = self._max_speed(
+                request.params
+            )
 
         except (ValueError, TypeError) as exc:
             return StepResult.failure(
@@ -299,12 +320,13 @@ class NavigateStep(BaseStep):
         if endpoint_id is not None:
             target["endpoint_id"] = endpoint_id
 
-        navigation_result = self._move_with_timeout(
+        navigation_result = self._move_with_options(
             x=x,
             y=y,
             yaw=yaw,
             frame_id=frame_id,
             timeout_seconds=timeout_seconds,
+            max_speed=max_speed,
         )
 
         output = {
@@ -315,6 +337,9 @@ class NavigateStep(BaseStep):
 
         if timeout_seconds is not None:
             output["timeout_seconds"] = timeout_seconds
+
+        if max_speed is not None:
+            output["max_speed"] = max_speed
 
         if navigation_result.success:
             if navigation_result.message:
@@ -341,29 +366,69 @@ class NavigateStep(BaseStep):
             output=output,
         )
 
-    def _move_with_timeout(
+    def _move_with_options(
         self,
         x: float,
         y: float,
         yaw: float,
         frame_id: str,
         timeout_seconds: float | None,
+        max_speed: float | None,
     ):
-        if timeout_seconds is None:
-            return self._navigation.move_to_point(
-                x=x,
-                y=y,
-                yaw=yaw,
-                frame_id=frame_id,
-            )
+        options = {}
+
+        if timeout_seconds is not None:
+            options["timeout_seconds"] = timeout_seconds
+
+        if max_speed is not None:
+            options["max_speed"] = max_speed
 
         return self._navigation.move_to_point(
             x=x,
             y=y,
             yaw=yaw,
             frame_id=frame_id,
-            timeout_seconds=timeout_seconds,
+            **options,
         )
+
+    @classmethod
+    def _max_speed(
+        cls,
+        params: Dict[str, Any],
+    ) -> float | None:
+        if "max_speed" not in params:
+            return None
+
+        value = params["max_speed"]
+
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+        ):
+            raise ValueError(
+                "NAVIGATE parameter 'max_speed' must be a number"
+            )
+
+        value = float(value)
+
+        if not math.isfinite(value):
+            raise ValueError(
+                "NAVIGATE parameter 'max_speed' must be finite"
+            )
+
+        if value <= 0:
+            raise ValueError(
+                "NAVIGATE parameter 'max_speed' "
+                "must be greater than 0"
+            )
+
+        if value > cls.MAX_TRANSLATIONAL_SPEED_MPS:
+            raise ValueError(
+                "NAVIGATE parameter 'max_speed' must not exceed "
+                f"{cls.MAX_TRANSLATIONAL_SPEED_MPS:g} m/s"
+            )
+
+        return value
 
     @staticmethod
     def _timeout_seconds(

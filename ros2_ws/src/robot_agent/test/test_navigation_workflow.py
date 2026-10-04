@@ -24,6 +24,8 @@ class FakeNavigationAdapter(NavigationAdapter):
         y: float,
         yaw: float,
         frame_id: str = "map",
+        timeout_seconds: float | None = None,
+        max_speed: float | None = None,
     ) -> NavigationResult:
         self.last_call = {
             "x": x,

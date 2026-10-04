@@ -27,6 +27,7 @@ class NavigationAdapter(ABC):
         yaw: float,
         frame_id: str = "map",
         timeout_seconds: float | None = None,
+        max_speed: float | None = None,
     ) -> NavigationResult:
         """Move the robot to one pose in the requested coordinate frame."""
         raise NotImplementedError

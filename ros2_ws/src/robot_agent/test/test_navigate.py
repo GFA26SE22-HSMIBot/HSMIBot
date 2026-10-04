@@ -26,6 +26,7 @@ class FakeNavigationAdapter(NavigationAdapter):
         yaw: float,
         frame_id: str = "map",
         timeout_seconds: float | None = None,
+        max_speed: float | None = None,
     ) -> NavigationResult:
         self.last_call = {
             "x": x,
@@ -36,6 +37,9 @@ class FakeNavigationAdapter(NavigationAdapter):
 
         if timeout_seconds is not None:
             self.last_call["timeout_seconds"] = timeout_seconds
+
+        if max_speed is not None:
+            self.last_call["max_speed"] = max_speed
 
         self.calls.append(
             dict(self.last_call)
@@ -409,6 +413,7 @@ class SequenceNavigationAdapter(NavigationAdapter):
         yaw: float,
         frame_id: str = "map",
         timeout_seconds: float | None = None,
+        max_speed: float | None = None,
     ) -> NavigationResult:
         call = {
             "x": x,
@@ -419,6 +424,9 @@ class SequenceNavigationAdapter(NavigationAdapter):
 
         if timeout_seconds is not None:
             call["timeout_seconds"] = timeout_seconds
+
+        if max_speed is not None:
+            call["max_speed"] = max_speed
 
         self.calls.append(call)
 
@@ -930,3 +938,197 @@ def test_dock_rejects_invalid_timeout_seconds():
     assert result.status == StepStatus.FAILED
     assert adapter.last_call is None
     assert "timeout_seconds" in result.error
+
+
+def test_move_to_point_forwards_max_speed():
+    adapter = FakeNavigationAdapter()
+    step = NavigateStep(adapter)
+
+    request = StepRequest(
+        step_id="step-max-speed-move-001",
+        step_type="NAVIGATE",
+        action="MOVE_TO_POINT",
+        params={
+            "x": 1.0,
+            "y": 2.0,
+            "yaw": 0.0,
+            "max_speed": 0.10,
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-max-speed-move"
+        ),
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+    assert adapter.last_call["max_speed"] == 0.10
+    assert result.output["max_speed"] == 0.10
+
+
+def test_dock_forwards_max_speed():
+    from robot_agent.resolvers.endpoint import (
+        EndpointPose,
+        EndpointResolver,
+    )
+
+    adapter = FakeNavigationAdapter()
+
+    resolver = EndpointResolver({
+        "TEST_EP_MAX_SPEED_DOCK": EndpointPose(
+            x=-2.0,
+            y=-1.0,
+            yaw=3.0,
+        ),
+    })
+
+    step = NavigateStep(
+        adapter,
+        endpoint_resolver=resolver,
+    )
+
+    request = StepRequest(
+        step_id="step-max-speed-dock-001",
+        step_type="NAVIGATE",
+        action="DOCK",
+        params={
+            "dock_endpoint_id": "TEST_EP_MAX_SPEED_DOCK",
+            "max_speed": 0.08,
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-max-speed-dock"
+        ),
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+    assert adapter.last_call["max_speed"] == 0.08
+    assert result.output["max_speed"] == 0.08
+
+
+def test_patrol_zone_forwards_same_max_speed_to_all_waypoints():
+    from robot_agent.resolvers.zone import (
+        PatrolZone,
+        ZonePoint,
+        ZoneResolver,
+    )
+
+    adapter = FakeNavigationAdapter()
+
+    resolver = ZoneResolver({
+        "TEST_ZONE_MAX_SPEED": PatrolZone(
+            polygon=(
+                ZonePoint(x=0.0, y=0.0),
+                ZonePoint(x=4.0, y=0.0),
+                ZonePoint(x=4.0, y=3.0),
+                ZonePoint(x=0.0, y=3.0),
+            ),
+        ),
+    })
+
+    step = NavigateStep(
+        adapter,
+        zone_resolver=resolver,
+    )
+
+    request = StepRequest(
+        step_id="step-max-speed-patrol-001",
+        step_type="NAVIGATE",
+        action="PATROL_ZONE",
+        params={
+            "zone_id": "TEST_ZONE_MAX_SPEED",
+            "path_pattern": "ZIGZAG",
+            "max_speed": 0.15,
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-max-speed-patrol"
+        ),
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+    assert len(adapter.calls) > 0
+
+    for call in adapter.calls:
+        assert call["max_speed"] == 0.15
+
+    assert result.output["max_speed"] == 0.15
+    assert (
+        result.output["completed_waypoints"]
+        == len(adapter.calls)
+    )
+
+
+def test_move_to_point_accepts_max_speed_ceiling():
+    adapter = FakeNavigationAdapter()
+    step = NavigateStep(adapter)
+
+    request = StepRequest(
+        step_id="step-max-speed-ceiling",
+        step_type="NAVIGATE",
+        action="MOVE_TO_POINT",
+        params={
+            "x": 1.0,
+            "y": 2.0,
+            "yaw": 0.0,
+            "max_speed": 0.20,
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-max-speed-ceiling"
+        ),
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+    assert adapter.last_call["max_speed"] == 0.20
+    assert result.output["max_speed"] == 0.20
+
+
+def test_move_to_point_rejects_invalid_max_speed():
+    invalid_values = [
+        0,
+        -0.1,
+        0.200001,
+        True,
+        "0.1",
+        float("nan"),
+        float("inf"),
+    ]
+
+    for index, value in enumerate(invalid_values):
+        adapter = FakeNavigationAdapter()
+        step = NavigateStep(adapter)
+
+        request = StepRequest(
+            step_id=f"step-invalid-max-speed-{index}",
+            step_type="NAVIGATE",
+            action="MOVE_TO_POINT",
+            params={
+                "x": 1.0,
+                "y": 2.0,
+                "yaw": 0.0,
+                "max_speed": value,
+            },
+        )
+
+        result = step.execute(
+            request,
+            WorkflowContext(
+                workflow_id="workflow-invalid-max-speed"
+            ),
+        )
+
+        assert result.status == StepStatus.FAILED
+        assert adapter.last_call is None
+        assert "max_speed" in result.error
