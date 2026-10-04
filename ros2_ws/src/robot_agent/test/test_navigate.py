@@ -556,3 +556,140 @@ def test_patrol_zone_stops_on_navigation_cancel():
         "backend": "fake",
         "status": 5,
     }
+
+
+def test_dock_resolves_endpoint_and_succeeds():
+    from robot_agent.resolvers.endpoint import (
+        EndpointPose,
+        EndpointResolver,
+    )
+
+    adapter = FakeNavigationAdapter()
+
+    resolver = EndpointResolver({
+        "TEST_EP_DOCK_01": EndpointPose(
+            x=-2.0,
+            y=-1.5,
+            yaw=3.14,
+        ),
+    })
+
+    step = NavigateStep(
+        adapter,
+        endpoint_resolver=resolver,
+    )
+
+    request = StepRequest(
+        step_id="step-dock-001",
+        step_type="NAVIGATE",
+        action="DOCK",
+        params={
+            "dock_endpoint_id": "TEST_EP_DOCK_01",
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-dock-001"
+        ),
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+
+    assert adapter.last_call == {
+        "x": -2.0,
+        "y": -1.5,
+        "yaw": 3.14,
+        "frame_id": "map",
+    }
+
+    assert result.output["action"] == "DOCK"
+    assert (
+        result.output["target"]["dock_endpoint_id"]
+        == "TEST_EP_DOCK_01"
+    )
+
+
+def test_dock_unknown_endpoint_returns_failure():
+    from robot_agent.resolvers.endpoint import EndpointResolver
+
+    adapter = FakeNavigationAdapter()
+    resolver = EndpointResolver({})
+
+    step = NavigateStep(
+        adapter,
+        endpoint_resolver=resolver,
+    )
+
+    request = StepRequest(
+        step_id="step-dock-002",
+        step_type="NAVIGATE",
+        action="DOCK",
+        params={
+            "dock_endpoint_id": "TEST_EP_DOCK_UNKNOWN",
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-dock-002"
+        ),
+    )
+
+    assert result.status == StepStatus.FAILED
+    assert "Unknown endpoint_id" in result.error
+    assert adapter.last_call is None
+
+
+def test_dock_navigation_cancel_returns_canceled():
+    from robot_agent.resolvers.endpoint import (
+        EndpointPose,
+        EndpointResolver,
+    )
+
+    adapter = FakeNavigationAdapter(
+        NavigationResult(
+            success=False,
+            canceled=True,
+            message="Nav2 navigation canceled",
+            data={
+                "backend": "nav2",
+                "status": 5,
+            },
+        )
+    )
+
+    resolver = EndpointResolver({
+        "TEST_EP_DOCK_01": EndpointPose(
+            x=-2.0,
+            y=-1.5,
+            yaw=3.14,
+        ),
+    })
+
+    step = NavigateStep(
+        adapter,
+        endpoint_resolver=resolver,
+    )
+
+    request = StepRequest(
+        step_id="step-dock-003",
+        step_type="NAVIGATE",
+        action="DOCK",
+        params={
+            "dock_endpoint_id": "TEST_EP_DOCK_01",
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-dock-003"
+        ),
+    )
+
+    assert result.status == StepStatus.CANCELED
+    assert result.error == "Nav2 navigation canceled"
+    assert result.output["navigation"]["status"] == 5

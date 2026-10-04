@@ -16,6 +16,7 @@ class NavigateStep(BaseStep):
 
     MOVE_TO_POINT = "MOVE_TO_POINT"
     PATROL_ZONE = "PATROL_ZONE"
+    DOCK = "DOCK"
 
     # Internal prototype planner settings.
     # These are not part of the workflow contract.
@@ -49,9 +50,77 @@ class NavigateStep(BaseStep):
         if action == self.PATROL_ZONE:
             return self._patrol_zone(request)
 
+        if action == self.DOCK:
+            return self._dock(request)
+
         return StepResult.failure(
             step_id=request.step_id,
             error=f"Unsupported NAVIGATE action '{request.action}'",
+        )
+
+    def _dock(self, request: StepRequest) -> StepResult:
+        try:
+            dock_endpoint_id = self._dock_endpoint_id(
+                request.params
+            )
+
+            if self._endpoint_resolver is None:
+                raise ValueError(
+                    "Endpoint resolver is not configured"
+                )
+
+            pose = self._endpoint_resolver.resolve(
+                dock_endpoint_id
+            )
+
+        except (ValueError, TypeError) as exc:
+            return StepResult.failure(
+                step_id=request.step_id,
+                error=str(exc),
+            )
+
+        navigation_result = self._navigation.move_to_point(
+            x=float(pose.x),
+            y=float(pose.y),
+            yaw=float(pose.yaw),
+            frame_id=pose.frame_id,
+        )
+
+        output = {
+            "action": self.DOCK,
+            "target": {
+                "dock_endpoint_id": dock_endpoint_id,
+                "x": float(pose.x),
+                "y": float(pose.y),
+                "yaw": float(pose.yaw),
+                "frame_id": pose.frame_id,
+            },
+            "navigation": navigation_result.data,
+        }
+
+        if navigation_result.success:
+            if navigation_result.message:
+                output["message"] = navigation_result.message
+
+            return StepResult.success(
+                step_id=request.step_id,
+                output=output,
+            )
+
+        if navigation_result.canceled:
+            return StepResult.canceled(
+                step_id=request.step_id,
+                error=navigation_result.message,
+                output=output,
+            )
+
+        return StepResult.failure(
+            step_id=request.step_id,
+            error=(
+                navigation_result.message
+                or "Dock navigation failed"
+            ),
+            output=output,
         )
 
     def _patrol_zone(self, request: StepRequest) -> StepResult:
@@ -227,6 +296,23 @@ class NavigateStep(BaseStep):
             error=navigation_result.message or "Navigation failed",
             output=output,
         )
+
+    @staticmethod
+    def _dock_endpoint_id(params: Dict[str, Any]) -> str:
+        dock_endpoint_id = params.get(
+            "dock_endpoint_id"
+        )
+
+        if (
+            not isinstance(dock_endpoint_id, str)
+            or not dock_endpoint_id.strip()
+        ):
+            raise ValueError(
+                "NAVIGATE parameter 'dock_endpoint_id' "
+                "must be a non-empty string"
+            )
+
+        return dock_endpoint_id.strip()
 
     @staticmethod
     def _zone_id(params: Dict[str, Any]) -> str:
