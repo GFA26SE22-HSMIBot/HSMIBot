@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "map": {
+    "map_id": "map_classroom_2",
+    "map_name": "map_classroom_2",
+    "map_version": "local-fixture-v1",
+    "frame_id": "map",
+    "status": "ACTIVE"
+  },
+  "zones": [
+    {
+      "zone_id": "TEST_ZONE_CLASSROOM_01",
+      "map_id": "map_classroom_2",
+      "zone_name": "Test Classroom Zone 01",
+      "zone_type": "ROOM",
+      "description": "Migrated from current zones.yaml",
+      "boundary_data": [
+        {
+          "x": -1.621902585029602,
+          "y": -4.207361221313477
+        },
+        {
+          "x": -4.676772594451904,
+          "y": -0.8294640779495239
+        },
+        {
+          "x": -0.8170967102050781,
+          "y": 1.9756354093551636
+        },
+        {
+          "x": 1.9476864337921143,
+          "y": -1.336260199546814
+        }
+      ],
+      "priority": 0,
+      "restricted": false,
+      "speed_limit": null,
+      "allowed_robot": true,
+      "status": "ACTIVE"
+    },
+    {
+      "zone_id": "TEST_ZONE_SMOKE_01",
+      "map_id": "map_classroom_2",
+      "zone_name": "Test Smoke Zone 01",
+      "zone_type": "ROOM",
+      "description": "Migrated from current zones.yaml",
+      "boundary_data": [
+        {
+          "x": -2.1525790691375732,
+          "y": -2.939336061477661
+        },
+        {
+          "x": -0.9337402582168579,
+          "y": -2.144672155380249
+        },
+        {
+          "x": -2.298053503036499,
+          "y": -0.9307698607444763
+        },
+        {
+          "x": -3.208264112472534,
+          "y": -1.5818943977355957
+        }
+      ],
+      "priority": 0,
+      "restricted": false,
+      "speed_limit": null,
+      "allowed_robot": true,
+      "status": "ACTIVE"
+    }
+  ],
+  "endpoints": [
+    {
+      "endpoint_id": "EP_CLASSROOM_START",
+      "map_id": "map_classroom_2",
+      "endpoint_name": "Classroom Start",
+      "endpoint_type": "NAVIGATION",
+      "description": "Migrated from current endpoints.yaml",
+      "position_x": -2.056,
+      "position_y": -1.79,
+      "orientation": 2.757,
+      "tolerance": 0.2,
+      "status": "ACTIVE"
+    },
+    {
+      "endpoint_id": "TEST_EP_DOCK_01",
+      "map_id": "map_classroom_2",
+      "endpoint_name": "Test Dock 01",
+      "endpoint_type": "DOCK",
+      "description": "Migrated from current endpoints.yaml",
+      "position_x": -2.632,
+      "position_y": -1.759,
+      "orientation": 3.025,
+      "tolerance": 0.2,
+      "status": "ACTIVE"
+    }
+  ],
+  "endpoint_groups": [
+    {
+      "endpoint_group_id": "TEST_GROUP_CLASSROOM_01",
+      "map_id": "map_classroom_2",
+      "group_name": "Classroom Test Patrol",
+      "group_type": "PATROL",
+      "description": "Local fixture for World Model Integration",
+      "status": "ACTIVE",
+      "members": [
+        {
+          "endpoint_id": "EP_CLASSROOM_START",
+          "sequence_no": 1,
+          "required": true
+        },
+        {
+          "endpoint_id": "TEST_EP_DOCK_01",
+          "sequence_no": 2,
+          "required": true
+        }
+      ]
+    }
+  ]
+}

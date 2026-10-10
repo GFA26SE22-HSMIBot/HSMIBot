@@ -15,6 +15,7 @@ setup(
             [
                 'config/endpoints.yaml',
                 'config/zones.yaml',
+                'config/world_model.json',
             ],
         ),
     ],
