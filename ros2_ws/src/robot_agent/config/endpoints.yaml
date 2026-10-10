@@ -1,0 +1,12 @@
+map_id: map_classroom_2
+endpoints:
+  EP_CLASSROOM_START:
+    x: -2.056
+    y: -1.79
+    yaw: 2.757
+    frame_id: map
+  TEST_EP_DOCK_01:
+    x: -2.632
+    y: -1.759
+    yaw: 3.025
+    frame_id: map

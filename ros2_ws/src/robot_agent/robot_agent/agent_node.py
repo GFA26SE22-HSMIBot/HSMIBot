@@ -1,0 +1,419 @@
+from __future__ import annotations
+
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from typing import Dict, Optional
+
+import rclpy
+from ament_index_python.packages import get_package_share_directory
+from rclpy.node import Node
+from std_msgs.msg import String
+
+from robot_agent.adapters.nav2_navigation import Nav2NavigationAdapter
+from robot_agent.dispatcher import WorkflowDispatcher
+from robot_agent.models import StepRequest, StepResult, WorkflowContext
+from robot_agent.registry import StepRegistry
+from robot_agent.resolvers.endpoint import load_endpoint_resolver
+from robot_agent.resolvers.zone import load_zone_resolver
+from robot_agent.steps.navigate import NavigateStep
+
+
+class RobotAgentNode(Node):
+    """ROS 2 runtime node for executing workflow steps."""
+
+    def __init__(self) -> None:
+        """Create the workflow runtime and ROS interfaces."""
+        super().__init__("robot_agent")
+
+        self._navigation = Nav2NavigationAdapter()
+
+        package_share = get_package_share_directory(
+            "robot_agent"
+        )
+        endpoint_config = (
+            f"{package_share}/config/endpoints.yaml"
+        )
+        zone_config = (
+            f"{package_share}/config/zones.yaml"
+        )
+
+        self._endpoint_resolver = load_endpoint_resolver(
+            endpoint_config
+        )
+        self._zone_resolver = load_zone_resolver(
+            zone_config
+        )
+
+        registry = StepRegistry()
+        registry.register(
+            NavigateStep(
+                self._navigation,
+                endpoint_resolver=self._endpoint_resolver,
+                zone_resolver=self._zone_resolver,
+            )
+        )
+
+        self._dispatcher = WorkflowDispatcher(registry)
+
+        self._contexts: Dict[str, WorkflowContext] = {}
+
+        self._state_lock = threading.Lock()
+        self._active_step_id: Optional[str] = None
+        self._active_workflow_id: Optional[str] = None
+        self._completed_steps: Dict[str, set[str]] = {}
+
+        # Execute only one workflow step at a time for now.
+        # This prevents overlapping navigation commands.
+        self._worker = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="robot-agent-worker",
+        )
+
+        self._result_publisher = self.create_publisher(
+            String,
+            "/robot_agent/step_result",
+            10,
+        )
+
+        self._request_subscription = self.create_subscription(
+            String,
+            "/robot_agent/step_request",
+            self._request_callback,
+            10,
+        )
+
+        self._cancel_result_publisher = self.create_publisher(
+            String,
+            "/robot_agent/cancel_result",
+            10,
+        )
+
+        self._cancel_subscription = self.create_subscription(
+            String,
+            "/robot_agent/cancel_request",
+            self._cancel_callback,
+            10,
+        )
+
+        self.get_logger().info(
+            "Robot agent ready: listening on "
+            "/robot_agent/step_request"
+        )
+
+    def close(self) -> None:
+        """Stop workflow workers and release navigation resources."""
+        self._worker.shutdown(
+            wait=True,
+            cancel_futures=True,
+        )
+        self._navigation.close()
+
+    def _request_callback(self, message: String) -> None:
+        try:
+            payload = json.loads(message.data)
+
+            if not isinstance(payload, dict):
+                raise ValueError(
+                    "Workflow request must be a JSON object"
+                )
+
+            workflow_id = payload.get(
+                "workflow_id",
+                "default",
+            )
+
+            if (
+                not isinstance(workflow_id, str)
+                or not workflow_id.strip()
+            ):
+                raise ValueError(
+                    "workflow_id must be a non-empty string"
+                )
+
+            request = StepRequest.from_dict(payload)
+            workflow_id = workflow_id.strip()
+
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            self.get_logger().error(
+                f"Invalid workflow request: {exc}"
+            )
+            self._publish_error(
+                error=str(exc),
+            )
+            return
+
+        duplicate = False
+        active_step_id = None
+
+        with self._state_lock:
+            completed_step_ids = self._completed_steps.get(
+                workflow_id,
+                set(),
+            )
+
+            if request.step_id in completed_step_ids:
+                duplicate = True
+            elif self._active_step_id is not None:
+                active_step_id = self._active_step_id
+            else:
+                self._active_step_id = request.step_id
+                self._active_workflow_id = workflow_id
+
+        if duplicate:
+            result = StepResult.failure(
+                step_id=request.step_id,
+                error=(
+                    f"Step '{request.step_id}' has already completed "
+                    f"in workflow '{workflow_id}'"
+                ),
+            )
+
+            self._publish_result(
+                workflow_id=workflow_id,
+                result=result,
+            )
+
+            self.get_logger().warning(
+                f"Rejected duplicate step '{request.step_id}' "
+                f"for workflow '{workflow_id}'"
+            )
+            return
+
+        if active_step_id is not None:
+            result = StepResult.failure(
+                step_id=request.step_id,
+                error=(
+                    "Robot agent is busy executing step "
+                    f"'{active_step_id}'"
+                ),
+            )
+
+            self._publish_result(
+                workflow_id=workflow_id,
+                result=result,
+            )
+
+            self.get_logger().warning(
+                f"Rejected step '{request.step_id}': "
+                f"busy with '{active_step_id}'"
+            )
+            return
+
+        self.get_logger().info(
+            f"Accepted step '{request.step_id}' "
+            f"for workflow '{workflow_id}'"
+        )
+
+        self._worker.submit(
+            self._execute_step,
+            workflow_id,
+            request,
+        )
+
+    def _cancel_callback(self, message: String) -> None:
+        try:
+            payload = json.loads(message.data)
+
+            if not isinstance(payload, dict):
+                raise ValueError(
+                    "Cancel request must be a JSON object"
+                )
+
+            workflow_id = payload.get("workflow_id")
+            step_id = payload.get("step_id")
+
+            if (
+                not isinstance(workflow_id, str)
+                or not workflow_id.strip()
+            ):
+                raise ValueError(
+                    "workflow_id must be a non-empty string"
+                )
+
+            if not isinstance(step_id, str) or not step_id.strip():
+                raise ValueError(
+                    "step_id must be a non-empty string"
+                )
+
+            workflow_id = workflow_id.strip()
+            step_id = step_id.strip()
+
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            self._publish_cancel_result(
+                workflow_id=None,
+                step_id=None,
+                success=False,
+                message=str(exc),
+                data={},
+            )
+            return
+
+        with self._state_lock:
+            active_workflow_id = self._active_workflow_id
+            active_step_id = self._active_step_id
+
+        if active_step_id is None:
+            self._publish_cancel_result(
+                workflow_id=workflow_id,
+                step_id=step_id,
+                success=False,
+                message="Robot agent has no active step",
+                data={},
+            )
+            return
+
+        if (
+            active_workflow_id != workflow_id
+            or active_step_id != step_id
+        ):
+            self._publish_cancel_result(
+                workflow_id=workflow_id,
+                step_id=step_id,
+                success=False,
+                message=(
+                    "Cancel request does not match active step "
+                    f"'{active_workflow_id}/{active_step_id}'"
+                ),
+                data={},
+            )
+            return
+
+        result = self._navigation.cancel_current_goal()
+
+        self._publish_cancel_result(
+            workflow_id=workflow_id,
+            step_id=step_id,
+            success=result.success,
+            message=result.message,
+            data=result.data,
+        )
+
+        if result.success:
+            self.get_logger().warning(
+                f"Cancel requested for step '{step_id}'"
+            )
+
+    def _execute_step(
+        self,
+        workflow_id: str,
+        request: StepRequest,
+    ) -> None:
+        context = self._contexts.setdefault(
+            workflow_id,
+            WorkflowContext(
+                workflow_id=workflow_id,
+            ),
+        )
+
+        self.get_logger().info(
+            f"Executing step '{request.step_id}': "
+            f"{request.step_type}/{request.action}"
+        )
+
+        try:
+            result = self._dispatcher.dispatch(
+                request=request,
+                context=context,
+            )
+
+            with self._state_lock:
+                self._completed_steps.setdefault(
+                    workflow_id,
+                    set(),
+                ).add(request.step_id)
+
+            self._publish_result(
+                workflow_id=workflow_id,
+                result=result,
+            )
+
+            self.get_logger().info(
+                f"Step '{request.step_id}' finished "
+                f"with status {result.status.value}"
+            )
+        finally:
+            with self._state_lock:
+                self._active_step_id = None
+                self._active_workflow_id = None
+
+    def _publish_cancel_result(
+        self,
+        workflow_id: Optional[str],
+        step_id: Optional[str],
+        success: bool,
+        message: str,
+        data: Dict,
+    ) -> None:
+        payload = {
+            "workflow_id": workflow_id,
+            "step_id": step_id,
+            "success": success,
+            "message": message,
+            "data": data,
+        }
+
+        ros_message = String()
+        ros_message.data = json.dumps(
+            payload,
+            separators=(",", ":"),
+        )
+
+        self._cancel_result_publisher.publish(ros_message)
+
+    def _publish_result(
+        self,
+        workflow_id: str,
+        result: StepResult,
+    ) -> None:
+        payload = {
+            "workflow_id": workflow_id,
+            **result.to_dict(),
+        }
+
+        message = String()
+        message.data = json.dumps(
+            payload,
+            separators=(",", ":"),
+        )
+
+        self._result_publisher.publish(message)
+
+    def _publish_error(self, error: str) -> None:
+        payload = {
+            "workflow_id": None,
+            "step_id": None,
+            "status": "FAILED",
+            "output": {},
+            "error": error,
+        }
+
+        message = String()
+        message.data = json.dumps(
+            payload,
+            separators=(",", ":"),
+        )
+
+        self._result_publisher.publish(message)
+
+
+def main(args=None) -> None:
+    """Run the robot workflow agent node."""
+    rclpy.init(args=args)
+
+    node = RobotAgentNode()
+
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.close()
+        node.destroy_node()
+
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

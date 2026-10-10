@@ -72,7 +72,7 @@ def launch_setup(context):
         'use_namespace', default_value='false')
 
     declare_use_teb_cmd = DeclareLaunchArgument(
-        'use_teb', default_value='true')
+        'use_teb', default_value='false')
 
     if use_teb == 'true':
         controller_param = os.path.join(navigation_package_path, 'config/nav2_controller_teb.yaml')
