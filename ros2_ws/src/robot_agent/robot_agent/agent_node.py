@@ -69,6 +69,8 @@ class RobotAgentNode(Node):
                 self._navigation,
                 endpoint_resolver=self._endpoint_resolver,
                 zone_resolver=self._zone_resolver,
+                world_model_store=self._world_model_store,
+                zone_manager=self._zone_manager,
             )
         )
 
