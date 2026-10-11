@@ -10,6 +10,7 @@ from robot_agent.world_model.models import WorldPoint
 from robot_agent.world_model.models import ZoneModel
 from robot_agent.world_model.store import WorldModelStore
 from robot_agent.world_model.store import normalize_entity_id
+from robot_agent.world_model.zone_manager import ZoneManager
 
 
 __all__ = [
@@ -21,6 +22,7 @@ __all__ = [
     "WorldModelStore",
     "WorldPoint",
     "ZoneModel",
+    "ZoneManager",
     "load_world_model",
     "normalize_entity_id",
 ]
