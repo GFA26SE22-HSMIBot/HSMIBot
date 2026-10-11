@@ -16,10 +16,12 @@ from tf2_ros import TransformException
 from tf2_ros import TransformListener
 
 from robot_agent.adapters.nav2_navigation import Nav2NavigationAdapter
+from robot_agent.adapters.serial_environment import SerialEnvironmentAdapter
 from robot_agent.dispatcher import WorkflowDispatcher
 from robot_agent.models import StepRequest, StepResult, WorkflowContext
 from robot_agent.registry import StepRegistry
 from robot_agent.steps.navigate import NavigateStep
+from robot_agent.steps.sense_and_detect import SenseAndDetectStep
 from robot_agent.world_model import ZoneManager
 from robot_agent.world_model import load_world_model
 
@@ -32,6 +34,7 @@ class RobotAgentNode(Node):
         super().__init__("robot_agent")
 
         self._navigation = Nav2NavigationAdapter()
+        self._environment = SerialEnvironmentAdapter()
 
         package_share = get_package_share_directory(
             "robot_agent"
@@ -53,6 +56,12 @@ class RobotAgentNode(Node):
                 self._navigation,
                 world_model_store=self._world_model_store,
                 zone_manager=self._zone_manager,
+            )
+        )
+
+        registry.register(
+            SenseAndDetectStep(
+                self._environment
             )
         )
 
@@ -126,6 +135,7 @@ class RobotAgentNode(Node):
             wait=True,
             cancel_futures=True,
         )
+        self._environment.close()
         self._navigation.close()
 
     def _update_current_zone(self) -> None:
