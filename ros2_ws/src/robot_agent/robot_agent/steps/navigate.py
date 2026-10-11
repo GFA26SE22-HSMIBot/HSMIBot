@@ -32,6 +32,7 @@ class NavigateStep(BaseStep):
 
     MOVE_TO_POINT = "MOVE_TO_POINT"
     PATROL_ZONE = "PATROL_ZONE"
+    PATROL_ENDPOINT_GROUP = "PATROL_ENDPOINT_GROUP"
     DOCK = "DOCK"
 
     # Internal prototype planner settings.
@@ -73,6 +74,11 @@ class NavigateStep(BaseStep):
 
         if action == self.PATROL_ZONE:
             return self._patrol_zone(request)
+
+        if action == self.PATROL_ENDPOINT_GROUP:
+            return self._patrol_endpoint_group(
+                request
+            )
 
         if action == self.DOCK:
             return self._dock(request)
@@ -417,6 +423,379 @@ class NavigateStep(BaseStep):
         output["message"] = (
             "Patrol zone completed"
         )
+
+        return StepResult.success(
+            step_id=request.step_id,
+            output=output,
+        )
+
+    def _patrol_endpoint_group(
+        self,
+        request: StepRequest,
+    ) -> StepResult:
+        try:
+            if self._world_model_store is None:
+                raise ValueError(
+                    "World model store is not configured"
+                )
+
+            endpoint_group_id = (
+                self._world_model_entity_id(
+                    request.params,
+                    "endpoint_group_id",
+                )
+            )
+
+            group = (
+                self._world_model_store
+                .get_endpoint_group(
+                    endpoint_group_id
+                )
+            )
+
+            if (
+                group.group_type.strip().upper()
+                != "PATROL"
+            ):
+                raise ValueError(
+                    "Endpoint group "
+                    f"'{endpoint_group_id}' "
+                    "is not a PATROL group"
+                )
+
+            members = sorted(
+                group.members,
+                key=lambda member: (
+                    member.sequence_no
+                ),
+            )
+
+            if not members:
+                raise ValueError(
+                    "Endpoint group "
+                    f"'{endpoint_group_id}' "
+                    "has no members"
+                )
+
+            timeout_seconds = (
+                self._timeout_seconds(
+                    request.params
+                )
+            )
+
+            requested_max_speed = (
+                self._max_speed(
+                    request.params
+                )
+            )
+
+            targets = []
+
+            for member in members:
+                endpoint = (
+                    self._world_model_store
+                    .get_endpoint(
+                        member.endpoint_id
+                    )
+                )
+
+                x, y, yaw, frame_id = (
+                    self._resolve_endpoint_target(
+                        endpoint.endpoint_id
+                    )
+                )
+
+                target_zone = (
+                    self._zone_for_target(
+                        x=x,
+                        y=y,
+                        frame_id=frame_id,
+                    )
+                )
+
+                policy_error = None
+
+                try:
+                    self._validate_zone_access(
+                        target_zone
+                    )
+                except (
+                    ValueError,
+                    TypeError,
+                ) as exc:
+                    if member.required:
+                        raise ValueError(
+                            "Required endpoint "
+                            f"'{endpoint.endpoint_id}' "
+                            "is not navigable: "
+                            f"{exc}"
+                        ) from exc
+
+                    policy_error = str(exc)
+
+                effective_speed = None
+
+                if policy_error is None:
+                    effective_speed = (
+                        self._effective_max_speed(
+                            requested_max_speed,
+                            target_zone,
+                        )
+                    )
+
+                targets.append({
+                    "member": member,
+                    "endpoint": endpoint,
+                    "x": x,
+                    "y": y,
+                    "yaw": yaw,
+                    "frame_id": frame_id,
+                    "zone": target_zone,
+                    "max_speed": effective_speed,
+                    "policy_error": policy_error,
+                })
+
+        except (
+            ValueError,
+            TypeError,
+        ) as exc:
+            return StepResult.failure(
+                step_id=request.step_id,
+                error=str(exc),
+            )
+
+        started_at = time.monotonic()
+
+        output = {
+            "action": (
+                self.PATROL_ENDPOINT_GROUP
+            ),
+            "endpoint_group_id": (
+                endpoint_group_id
+            ),
+            "group_name": group.group_name,
+            "member_count": len(targets),
+            "completed_endpoints": 0,
+            "optional_failure_count": 0,
+            "member_results": [],
+        }
+
+        if timeout_seconds is not None:
+            output["timeout_seconds"] = (
+                timeout_seconds
+            )
+
+        if requested_max_speed is not None:
+            output["requested_max_speed"] = (
+                requested_max_speed
+            )
+
+        for target in targets:
+            member = target["member"]
+            endpoint = target["endpoint"]
+
+            member_result = {
+                "endpoint_id": (
+                    endpoint.endpoint_id
+                ),
+                "sequence_no": (
+                    member.sequence_no
+                ),
+                "required": member.required,
+            }
+
+            target_zone = target["zone"]
+
+            if target_zone is not None:
+                member_result["zone_id"] = (
+                    target_zone.zone_id
+                )
+
+            if target["policy_error"]:
+                member_result["status"] = (
+                    "OPTIONAL_SKIPPED"
+                )
+                member_result["error"] = (
+                    target["policy_error"]
+                )
+
+                output[
+                    "optional_failure_count"
+                ] += 1
+
+                output[
+                    "member_results"
+                ].append(
+                    member_result
+                )
+
+                continue
+
+            remaining_timeout = None
+
+            if timeout_seconds is not None:
+                elapsed = (
+                    time.monotonic()
+                    - started_at
+                )
+
+                remaining_timeout = (
+                    timeout_seconds - elapsed
+                )
+
+                if remaining_timeout <= 0:
+                    member_result["status"] = (
+                        "FAILED"
+                    )
+
+                    output[
+                        "member_results"
+                    ].append(
+                        member_result
+                    )
+
+                    output[
+                        "failed_endpoint_id"
+                    ] = endpoint.endpoint_id
+
+                    return StepResult.failure(
+                        step_id=request.step_id,
+                        error=(
+                            "PATROL_ENDPOINT_GROUP "
+                            "timed out after "
+                            f"{timeout_seconds} "
+                            "seconds"
+                        ),
+                        output=output,
+                    )
+
+            navigation_result = (
+                self._move_with_options(
+                    x=target["x"],
+                    y=target["y"],
+                    yaw=target["yaw"],
+                    frame_id=(
+                        target["frame_id"]
+                    ),
+                    timeout_seconds=(
+                        remaining_timeout
+                    ),
+                    max_speed=(
+                        target["max_speed"]
+                    ),
+                )
+            )
+
+            member_result["navigation"] = (
+                navigation_result.data
+            )
+
+            if target["max_speed"] is not None:
+                member_result["max_speed"] = (
+                    target["max_speed"]
+                )
+
+            if navigation_result.success:
+                member_result["status"] = (
+                    "SUCCEEDED"
+                )
+
+                output[
+                    "completed_endpoints"
+                ] += 1
+
+                output[
+                    "member_results"
+                ].append(
+                    member_result
+                )
+
+                continue
+
+            if navigation_result.canceled:
+                member_result["status"] = (
+                    "CANCELED"
+                )
+
+                output[
+                    "member_results"
+                ].append(
+                    member_result
+                )
+
+                output[
+                    "failed_endpoint_id"
+                ] = endpoint.endpoint_id
+
+                return StepResult.canceled(
+                    step_id=request.step_id,
+                    error=(
+                        navigation_result.message
+                        or (
+                            "Endpoint group "
+                            "patrol canceled"
+                        )
+                    ),
+                    output=output,
+                )
+
+            member_result["error"] = (
+                navigation_result.message
+                or "Navigation failed"
+            )
+
+            if member.required:
+                member_result["status"] = (
+                    "FAILED"
+                )
+
+                output[
+                    "member_results"
+                ].append(
+                    member_result
+                )
+
+                output[
+                    "failed_endpoint_id"
+                ] = endpoint.endpoint_id
+
+                return StepResult.failure(
+                    step_id=request.step_id,
+                    error=(
+                        "Required endpoint "
+                        f"'{endpoint.endpoint_id}' "
+                        "failed: "
+                        f"{member_result['error']}"
+                    ),
+                    output=output,
+                )
+
+            member_result["status"] = (
+                "OPTIONAL_FAILED"
+            )
+
+            output[
+                "optional_failure_count"
+            ] += 1
+
+            output[
+                "member_results"
+            ].append(
+                member_result
+            )
+
+        if output[
+            "optional_failure_count"
+        ]:
+            output["message"] = (
+                "Endpoint group patrol "
+                "completed with optional "
+                "endpoint failures"
+            )
+        else:
+            output["message"] = (
+                "Endpoint group patrol completed"
+            )
 
         return StepResult.success(
             step_id=request.step_id,
