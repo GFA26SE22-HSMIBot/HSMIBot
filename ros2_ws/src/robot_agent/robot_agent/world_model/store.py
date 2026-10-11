@@ -209,11 +209,11 @@ class WorldModelStore:
 
             if (
                 zone.speed_limit is not None
-                and zone.speed_limit < 0
+                and zone.speed_limit <= 0
             ):
                 raise ValueError(
                     f"Zone '{zone.zone_id}' speed_limit "
-                    "must be >= 0"
+                    "must be > 0"
                 )
 
         for endpoint in self._endpoints.values():

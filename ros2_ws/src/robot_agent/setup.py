@@ -13,8 +13,6 @@ setup(
         (
             'share/' + package_name + '/config',
             [
-                'config/endpoints.yaml',
-                'config/zones.yaml',
                 'config/world_model.json',
             ],
         ),

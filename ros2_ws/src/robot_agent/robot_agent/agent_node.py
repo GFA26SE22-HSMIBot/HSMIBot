@@ -19,8 +19,6 @@ from robot_agent.adapters.nav2_navigation import Nav2NavigationAdapter
 from robot_agent.dispatcher import WorkflowDispatcher
 from robot_agent.models import StepRequest, StepResult, WorkflowContext
 from robot_agent.registry import StepRegistry
-from robot_agent.resolvers.endpoint import load_endpoint_resolver
-from robot_agent.resolvers.zone import load_zone_resolver
 from robot_agent.steps.navigate import NavigateStep
 from robot_agent.world_model import ZoneManager
 from robot_agent.world_model import load_world_model
@@ -38,22 +36,8 @@ class RobotAgentNode(Node):
         package_share = get_package_share_directory(
             "robot_agent"
         )
-        endpoint_config = (
-            f"{package_share}/config/endpoints.yaml"
-        )
-        zone_config = (
-            f"{package_share}/config/zones.yaml"
-        )
-
         world_model_config = (
             f"{package_share}/config/world_model.json"
-        )
-
-        self._endpoint_resolver = load_endpoint_resolver(
-            endpoint_config
-        )
-        self._zone_resolver = load_zone_resolver(
-            zone_config
         )
 
         self._world_model_store = load_world_model(
@@ -67,8 +51,6 @@ class RobotAgentNode(Node):
         registry.register(
             NavigateStep(
                 self._navigation,
-                endpoint_resolver=self._endpoint_resolver,
-                zone_resolver=self._zone_resolver,
                 world_model_store=self._world_model_store,
                 zone_manager=self._zone_manager,
             )

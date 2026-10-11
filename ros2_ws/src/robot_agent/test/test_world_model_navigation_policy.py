@@ -257,20 +257,16 @@ def test_request_speed_can_be_lower_than_zone_limit():
 
 
 def test_zero_zone_speed_limit_is_rejected():
-    step, navigation = make_step(
-        speed_limit=0.0
-    )
-
-    result = execute_move(
-        step,
-        {
-            "endpoint_id": "EP_A",
-        },
-    )
-
-    assert result.status == StepStatus.FAILED
-    assert "speed_limit" in result.error
-    assert navigation.calls == []
+    try:
+        make_step(
+            speed_limit=0.0
+        )
+    except ValueError as exc:
+        assert "speed_limit" in str(exc)
+    else:
+        raise AssertionError(
+            "zero speed_limit was accepted"
+        )
 
 
 def test_direct_map_target_uses_zone_policy():
