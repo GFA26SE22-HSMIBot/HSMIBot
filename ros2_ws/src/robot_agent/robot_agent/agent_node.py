@@ -7,8 +7,13 @@ from typing import Dict, Optional
 
 import rclpy
 from ament_index_python.packages import get_package_share_directory
+from rclpy.duration import Duration
 from rclpy.node import Node
+from rclpy.time import Time
 from std_msgs.msg import String
+from tf2_ros import Buffer
+from tf2_ros import TransformException
+from tf2_ros import TransformListener
 
 from robot_agent.adapters.nav2_navigation import Nav2NavigationAdapter
 from robot_agent.dispatcher import WorkflowDispatcher
@@ -17,6 +22,8 @@ from robot_agent.registry import StepRegistry
 from robot_agent.resolvers.endpoint import load_endpoint_resolver
 from robot_agent.resolvers.zone import load_zone_resolver
 from robot_agent.steps.navigate import NavigateStep
+from robot_agent.world_model import ZoneManager
+from robot_agent.world_model import load_world_model
 
 
 class RobotAgentNode(Node):
@@ -38,11 +45,22 @@ class RobotAgentNode(Node):
             f"{package_share}/config/zones.yaml"
         )
 
+        world_model_config = (
+            f"{package_share}/config/world_model.json"
+        )
+
         self._endpoint_resolver = load_endpoint_resolver(
             endpoint_config
         )
         self._zone_resolver = load_zone_resolver(
             zone_config
+        )
+
+        self._world_model_store = load_world_model(
+            world_model_config
+        )
+        self._zone_manager = ZoneManager(
+            self._world_model_store
         )
 
         registry = StepRegistry()
@@ -96,6 +114,23 @@ class RobotAgentNode(Node):
             10,
         )
 
+        self._tf_buffer = Buffer()
+        self._tf_listener = TransformListener(
+            self._tf_buffer,
+            self,
+        )
+
+        self._current_zone_publisher = self.create_publisher(
+            String,
+            "/robot_agent/current_zone",
+            10,
+        )
+
+        self._zone_timer = self.create_timer(
+            0.5,
+            self._update_current_zone,
+        )
+
         self.get_logger().info(
             "Robot agent ready: listening on "
             "/robot_agent/step_request"
@@ -108,6 +143,58 @@ class RobotAgentNode(Node):
             cancel_futures=True,
         )
         self._navigation.close()
+
+    def _update_current_zone(self) -> None:
+        """Resolve and publish the robot semantic zone from TF."""
+        try:
+            transform = self._tf_buffer.lookup_transform(
+                self._world_model_store.map.frame_id,
+                "base_footprint",
+                Time(),
+                timeout=Duration(
+                    seconds=0.1
+                ),
+            )
+        except TransformException:
+            return
+
+        x = float(
+            transform.transform.translation.x
+        )
+        y = float(
+            transform.transform.translation.y
+        )
+
+        zone = self._zone_manager.update_pose(
+            x=x,
+            y=y,
+        )
+
+        payload = {
+            "map_id": self._world_model_store.map.map_id,
+            "zone_id": (
+                zone.zone_id
+                if zone is not None
+                else None
+            ),
+            "zone_name": (
+                zone.zone_name
+                if zone is not None
+                else None
+            ),
+            "x": x,
+            "y": y,
+        }
+
+        message = String()
+        message.data = json.dumps(
+            payload,
+            sort_keys=True,
+        )
+
+        self._current_zone_publisher.publish(
+            message
+        )
 
     def _request_callback(self, message: String) -> None:
         try:
