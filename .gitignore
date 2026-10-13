@@ -73,3 +73,11 @@ share/*
 
 # Runtime camera captures
 /ros2_ws/media/
+
+# Vision AI runtime and generated files
+/ros2_ws/vision/.venv/
+/ros2_ws/vision/benchmarks/
+/ros2_ws/vision/wheels/
+/ros2_ws/vision/scripts/*.bak
+/ros2_ws/vision/scripts/__pycache__/
+/ros2_ws/vision/models/
