@@ -17,11 +17,13 @@ from tf2_ros import TransformListener
 
 from robot_agent.adapters.nav2_navigation import Nav2NavigationAdapter
 from robot_agent.adapters.serial_environment import SerialEnvironmentAdapter
+from robot_agent.adapters.notification import UnconfiguredNotificationAdapter
 from robot_agent.dispatcher import WorkflowDispatcher
 from robot_agent.models import StepRequest, StepResult, WorkflowContext
 from robot_agent.registry import StepRegistry
 from robot_agent.steps.condition import ConditionStep
 from robot_agent.steps.navigate import NavigateStep
+from robot_agent.steps.notify import NotifyStep
 from robot_agent.steps.sense_and_detect import SenseAndDetectStep
 from robot_agent.world_model import ZoneManager
 from robot_agent.world_model import load_world_model
@@ -67,6 +69,7 @@ class RobotAgentNode(Node):
         )
 
         registry.register(ConditionStep())
+        registry.register(NotifyStep(UnconfiguredNotificationAdapter()))
 
         self._dispatcher = WorkflowDispatcher(registry)
 
