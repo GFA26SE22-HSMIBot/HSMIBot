@@ -16,7 +16,8 @@ class VisionResultAdapter:
     TOPIC = "/robot_agent/vision/person_detections"
 
     def __init__(self, node, topic=TOPIC, clock=time.monotonic,
-                 wall_clock=time.time):
+                 wall_clock=time.time, model="yolo26n_ncnn",
+                 detection_class="person", count_field="person_count"):
         """Subscribe using the existing Robot Agent ROS executor."""
         self._condition = threading.Condition()
         self._clock = clock
@@ -25,6 +26,9 @@ class VisionResultAdapter:
         self._latest_at = None
         self._closed = False
         self._topic = topic
+        self._model = model
+        self._detection_class = detection_class
+        self._count_field = count_field
         self._subscription = node.create_subscription(
             String, topic, self._on_result, 10
         )
@@ -47,7 +51,7 @@ class VisionResultAdapter:
                 return
             if data.get("status") not in ("SUCCEEDED", "FAILED"):
                 return
-            if data.get("model") not in (None, "yolo26n_ncnn"):
+            if data.get("model") not in (None, self._model):
                 return
             sent_ms = data.get("published_at_unix_ms")
             if not self._number(sent_ms, 0):
@@ -67,7 +71,7 @@ class VisionResultAdapter:
                 w, h = data.get("image_width"), data.get("image_height")
                 latency = data.get("inference_ms")
                 pipeline = data.get("pipeline_ms")
-                count = data.get("person_count")
+                count = data.get(self._count_field)
                 detections = data.get("detections")
                 if not (type(w) is int and w > 0 and type(h) is int
                         and h > 0 and self._number(latency, 0)
@@ -82,7 +86,7 @@ class VisionResultAdapter:
                         return
                     score = item.get("confidence")
                     box = item.get("bbox")
-                    if not (item.get("class") == "person"
+                    if not (item.get("class") == self._detection_class
                             and item.get("class_id") == 0
                             and self._number(score, 0, 1)
                             and isinstance(box, list) and len(box) == 4
@@ -92,15 +96,28 @@ class VisionResultAdapter:
                     if (x < 0 or y < 0 or bw <= 0 or bh <= 0
                             or x + bw > w or y + bh > h):
                         return
-                    clean.append({
-                        "class_id": 0, "class": "person",
+                    face = {
+                        "class_id": 0, "class": self._detection_class,
                         "confidence": score, "bbox": list(box),
-                    })
+                    }
+                    if self._detection_class == "face":
+                        points = item.get("landmarks")
+                        if not (isinstance(points, list)
+                                and len(points) == 5):
+                            return
+                        for point in points:
+                            if not (isinstance(point, list)
+                                    and len(point) == 2
+                                    and self._number(point[0], 0, w)
+                                    and self._number(point[1], 0, h)):
+                                return
+                        face["landmarks"] = [list(p) for p in points]
+                    clean.append(face)
                 validated = {
-                    "status": "SUCCEEDED", "model": "yolo26n_ncnn",
+                    "status": "SUCCEEDED", "model": self._model,
                     "image_width": w, "image_height": h,
                     "inference_ms": latency, "pipeline_ms": pipeline,
-                    "person_count": count, "detections": clean,
+                    self._count_field: count, "detections": clean,
                     "published_at_unix_ms": sent_ms,
                     "source_topic": self._topic,
                 }

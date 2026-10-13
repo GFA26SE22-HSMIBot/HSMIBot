@@ -38,9 +38,11 @@ class SenseAndDetectStep(BaseStep):
         environment: EnvironmentAdapter,
         sleep_fn=time.sleep,
         vision=None,
+        face=None,
     ) -> None:
         self._environment = environment
         self._vision = vision
+        self._face = face
         self._sleep = sleep_fn
 
     @property
@@ -78,8 +80,9 @@ class SenseAndDetectStep(BaseStep):
             params = request.params
             if not isinstance(params, dict):
                 raise ValueError("params must be an object")
-            if params.get("mode") != "PERSON_DETECTION":
-                raise ValueError("Only PERSON_DETECTION mode is supported")
+            mode = params.get("mode")
+            if mode not in ("PERSON_DETECTION", "FACE_DETECTION"):
+                raise ValueError("Unsupported ANALYZE_VISION mode")
             unknown = set(params) - {
                 "mode", "timeout_seconds", "min_confidence",
                 "max_age_seconds",
@@ -96,9 +99,12 @@ class SenseAndDetectStep(BaseStep):
                     and math.isfinite(confidence)
                     and 0 <= confidence <= 1):
                 raise ValueError("min_confidence must be between 0 and 1")
-            if self._vision is None:
+            vision_adapter = (
+                self._vision if mode == "PERSON_DETECTION" else self._face
+            )
+            if vision_adapter is None:
                 raise RuntimeError("Vision adapter is not configured")
-            result = self._vision.receive(
+            result = vision_adapter.receive(
                 timeout_seconds=timeout, max_age_seconds=age,
             )
             detections = [
@@ -107,8 +113,9 @@ class SenseAndDetectStep(BaseStep):
             ]
             return StepResult.success(request.step_id, {
                 "action": self.ANALYZE_VISION,
-                "mode": "PERSON_DETECTION",
-                "person_count": len(detections),
+                "mode": mode,
+                ("person_count" if mode == "PERSON_DETECTION"
+                 else "face_count"): len(detections),
                 "detections": detections,
                 "image_width": result["image_width"],
                 "image_height": result["image_height"],

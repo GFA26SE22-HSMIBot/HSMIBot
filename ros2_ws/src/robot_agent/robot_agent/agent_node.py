@@ -45,6 +45,11 @@ class RobotAgentNode(Node):
         self._environment = SerialEnvironmentAdapter()
         self._camera = RosCameraAdapter(self)
         self._vision = VisionResultAdapter(self)
+        self._face = VisionResultAdapter(
+            self, topic="/robot_agent/vision/face_detections",
+            model="scrfd_500m", detection_class="face",
+            count_field="face_count",
+        )
         self._text_command = TextCommandAdapter(self)
 
         package_share = get_package_share_directory(
@@ -74,6 +79,7 @@ class RobotAgentNode(Node):
             SenseAndDetectStep(
                 self._environment,
                 vision=self._vision,
+                face=self._face,
             )
         )
 
@@ -150,6 +156,7 @@ class RobotAgentNode(Node):
     def close(self) -> None:
         """Stop workflow workers and release navigation resources."""
         self._vision.close()
+        self._face.close()
         self._text_command.close()
         self._worker.shutdown(
             wait=True,
