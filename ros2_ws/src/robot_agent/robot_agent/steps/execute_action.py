@@ -1,0 +1,88 @@
+"""Validate and execute robot media and sound actions."""
+
+from __future__ import annotations
+
+import math
+
+from robot_agent.models import StepResult
+from robot_agent.steps.base import BaseStep
+
+
+class ExecuteActionStep(BaseStep):
+    """Execute verified hardware actions; reject unsupported modes safely."""
+
+    def __init__(self, camera):
+        """Accept an injectable camera adapter for isolation in tests."""
+        self._camera = camera
+
+    @property
+    def step_type(self):
+        """Return the workflow step type."""
+        return "EXECUTE_ACTION"
+
+    def execute(self, request, context):
+        """Validate action parameters before touching external devices."""
+        try:
+            action = request.action
+            params = request.params
+            if not isinstance(params, dict):
+                raise ValueError("params must be an object")
+            if action == "CAPTURE_MEDIA":
+                return self._capture(request.step_id, params, context.workflow_id)
+            if action == "PLAY_AUDIO":
+                self._validate_audio(params)
+                raise RuntimeError("PLAY_AUDIO backend is not configured")
+            raise ValueError(f"Unsupported EXECUTE_ACTION action: {action}")
+        except Exception as exc:
+            return StepResult.failure(request.step_id, str(exc))
+
+    @staticmethod
+    def _positive_number(value, name):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{name} must be a positive number")
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{name} must be a positive number")
+
+    def _capture(self, step_id, params, workflow_id):
+        mode = params.get("mode")
+        if mode not in ("SNAPSHOT", "VIDEO", "STREAM"):
+            raise ValueError("mode must be SNAPSHOT, VIDEO, or STREAM")
+        if "storage_required" in params and not isinstance(
+            params["storage_required"], bool
+        ):
+            raise ValueError("storage_required must be boolean")
+        if "resolution" in params:
+            raise ValueError("Custom camera resolution is not supported yet")
+        if mode == "VIDEO":
+            self._positive_number(params.get("duration_seconds"), "duration_seconds")
+            raise RuntimeError("VIDEO capture backend is not configured")
+        if "duration_seconds" in params:
+            raise ValueError("duration_seconds is only permitted for VIDEO")
+        if mode == "STREAM":
+            raise RuntimeError("STREAM backend is not configured")
+        if params.get("storage_required") is False:
+            raise RuntimeError("SNAPSHOT without storage is not supported")
+        result = self._camera.snapshot(
+            workflow_id=workflow_id,
+            step_id=step_id,
+        )
+        return StepResult.success(step_id, {"action": "CAPTURE_MEDIA", "mode": mode, **result})
+
+    @staticmethod
+    def _validate_audio(params):
+        mode = params.get("mode")
+        if mode not in ("SIREN", "TTS"):
+            raise ValueError("mode must be SIREN or TTS")
+        if mode == "TTS":
+            if not isinstance(params.get("content"), str) or not params["content"].strip():
+                raise ValueError("content is required for TTS")
+        elif "content" in params:
+            raise ValueError("content is only permitted for TTS")
+        if "volume" in params:
+            volume = params["volume"]
+            if type(volume) is not int or not 0 <= volume <= 100:
+                raise ValueError("volume must be an integer from 0 to 100")
+        if "duration_seconds" in params:
+            duration = params["duration_seconds"]
+            if type(duration) is not int or duration <= 0:
+                raise ValueError("duration_seconds must be a positive integer")

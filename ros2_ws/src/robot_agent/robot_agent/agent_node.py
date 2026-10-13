@@ -17,11 +17,13 @@ from tf2_ros import TransformListener
 
 from robot_agent.adapters.nav2_navigation import Nav2NavigationAdapter
 from robot_agent.adapters.serial_environment import SerialEnvironmentAdapter
+from robot_agent.adapters.ros_camera import RosCameraAdapter
 from robot_agent.adapters.notification import UnconfiguredNotificationAdapter
 from robot_agent.dispatcher import WorkflowDispatcher
 from robot_agent.models import StepRequest, StepResult, WorkflowContext
 from robot_agent.registry import StepRegistry
 from robot_agent.steps.condition import ConditionStep
+from robot_agent.steps.execute_action import ExecuteActionStep
 from robot_agent.steps.navigate import NavigateStep
 from robot_agent.steps.notify import NotifyStep
 from robot_agent.steps.sense_and_detect import SenseAndDetectStep
@@ -38,6 +40,7 @@ class RobotAgentNode(Node):
 
         self._navigation = Nav2NavigationAdapter()
         self._environment = SerialEnvironmentAdapter()
+        self._camera = RosCameraAdapter(self)
 
         package_share = get_package_share_directory(
             "robot_agent"
@@ -69,6 +72,7 @@ class RobotAgentNode(Node):
         )
 
         registry.register(ConditionStep())
+        registry.register(ExecuteActionStep(self._camera))
         registry.register(NotifyStep(UnconfiguredNotificationAdapter()))
 
         self._dispatcher = WorkflowDispatcher(registry)
@@ -142,6 +146,7 @@ class RobotAgentNode(Node):
             cancel_futures=True,
         )
         self._environment.close()
+        self._camera.close()
         self._navigation.close()
 
     def _update_current_zone(self) -> None:

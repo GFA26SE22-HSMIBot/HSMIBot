@@ -70,3 +70,6 @@ share/*
 # Linux core dumps
 /ros2_ws/core
 /ros2_ws/core.*
+
+# Runtime camera captures
+/ros2_ws/media/
