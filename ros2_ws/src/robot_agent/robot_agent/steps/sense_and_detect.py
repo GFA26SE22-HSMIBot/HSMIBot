@@ -22,6 +22,7 @@ class SenseAndDetectStep(BaseStep):
     """Execute sensing and detection workflow actions."""
 
     READ_ENVIRONMENT = "READ_ENVIRONMENT"
+    ANALYZE_VISION = "ANALYZE_VISION"
 
     SUPPORTED_ENVIRONMENT_SENSORS = {
         "SMOKE",
@@ -36,8 +37,10 @@ class SenseAndDetectStep(BaseStep):
         self,
         environment: EnvironmentAdapter,
         sleep_fn=time.sleep,
+        vision=None,
     ) -> None:
         self._environment = environment
+        self._vision = vision
         self._sleep = sleep_fn
 
     @property
@@ -58,6 +61,9 @@ class SenseAndDetectStep(BaseStep):
                 request
             )
 
+        if action == self.ANALYZE_VISION:
+            return self._analyze_vision(request)
+
         return StepResult.failure(
             step_id=request.step_id,
             error=(
@@ -65,6 +71,55 @@ class SenseAndDetectStep(BaseStep):
                 f"'{request.action}'"
             ),
         )
+
+    def _analyze_vision(self, request: StepRequest) -> StepResult:
+        """Read a recent person detection result from the Vision Worker."""
+        try:
+            params = request.params
+            if not isinstance(params, dict):
+                raise ValueError("params must be an object")
+            if params.get("mode") != "PERSON_DETECTION":
+                raise ValueError("Only PERSON_DETECTION mode is supported")
+            unknown = set(params) - {
+                "mode", "timeout_seconds", "min_confidence",
+                "max_age_seconds",
+            }
+            if unknown:
+                raise ValueError(
+                    "Unsupported ANALYZE_VISION params: "
+                    + ", ".join(sorted(unknown))
+                )
+            timeout = params.get("timeout_seconds", 5)
+            age = params.get("max_age_seconds", 1)
+            confidence = params.get("min_confidence", 0.35)
+            if not (type(confidence) in (int, float)
+                    and math.isfinite(confidence)
+                    and 0 <= confidence <= 1):
+                raise ValueError("min_confidence must be between 0 and 1")
+            if self._vision is None:
+                raise RuntimeError("Vision adapter is not configured")
+            result = self._vision.receive(
+                timeout_seconds=timeout, max_age_seconds=age,
+            )
+            detections = [
+                d for d in result["detections"]
+                if d["confidence"] >= confidence
+            ]
+            return StepResult.success(request.step_id, {
+                "action": self.ANALYZE_VISION,
+                "mode": "PERSON_DETECTION",
+                "person_count": len(detections),
+                "detections": detections,
+                "image_width": result["image_width"],
+                "image_height": result["image_height"],
+                "model": result["model"],
+                "source_topic": result["source_topic"],
+                "published_at_unix_ms": result["published_at_unix_ms"],
+                "inference_ms": result["inference_ms"],
+                "pipeline_ms": result["pipeline_ms"],
+            })
+        except (ValueError, TypeError, RuntimeError, TimeoutError) as exc:
+            return StepResult.failure(request.step_id, str(exc))
 
     def _read_environment(
         self,

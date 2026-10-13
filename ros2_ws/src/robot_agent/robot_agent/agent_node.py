@@ -18,6 +18,7 @@ from tf2_ros import TransformListener
 from robot_agent.adapters.nav2_navigation import Nav2NavigationAdapter
 from robot_agent.adapters.serial_environment import SerialEnvironmentAdapter
 from robot_agent.adapters.ros_camera import RosCameraAdapter
+from robot_agent.adapters.vision_result import VisionResultAdapter
 from robot_agent.adapters.text_command import TextCommandAdapter
 from robot_agent.adapters.notification import UnconfiguredNotificationAdapter
 from robot_agent.dispatcher import WorkflowDispatcher
@@ -43,6 +44,7 @@ class RobotAgentNode(Node):
         self._navigation = Nav2NavigationAdapter()
         self._environment = SerialEnvironmentAdapter()
         self._camera = RosCameraAdapter(self)
+        self._vision = VisionResultAdapter(self)
         self._text_command = TextCommandAdapter(self)
 
         package_share = get_package_share_directory(
@@ -70,7 +72,8 @@ class RobotAgentNode(Node):
 
         registry.register(
             SenseAndDetectStep(
-                self._environment
+                self._environment,
+                vision=self._vision,
             )
         )
 
@@ -146,6 +149,7 @@ class RobotAgentNode(Node):
 
     def close(self) -> None:
         """Stop workflow workers and release navigation resources."""
+        self._vision.close()
         self._text_command.close()
         self._worker.shutdown(
             wait=True,
