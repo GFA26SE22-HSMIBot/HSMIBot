@@ -71,7 +71,12 @@ class ExecuteActionStep(BaseStep):
         if "duration_seconds" in params:
             raise ValueError("duration_seconds is only permitted for VIDEO")
         if mode == "STREAM":
-            raise RuntimeError("STREAM backend is not configured")
+            if params.get("storage_required") is True:
+                raise ValueError("STREAM does not write files; storage_required must be false")
+            result = self._camera.start_stream()
+            return StepResult.success(
+                step_id, {"action": "CAPTURE_MEDIA", "mode": mode, **result}
+            )
         if params.get("storage_required") is False:
             raise RuntimeError("SNAPSHOT without storage is not supported")
         result = self._camera.snapshot(

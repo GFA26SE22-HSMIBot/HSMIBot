@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import tempfile
@@ -12,6 +13,8 @@ from pathlib import Path
 import cv2
 from cv_bridge import CvBridge
 from sensor_msgs.msg import Image
+
+from robot_agent.adapters.mjpeg_stream import MjpegStreamServer
 
 
 class RosCameraAdapter:
@@ -24,6 +27,7 @@ class RosCameraAdapter:
         self._latest_message = None
         self._sequence = 0
         self._closed = False
+        self._stream_server = None
         self._topic = topic
         self._storage_dir = Path(
             storage_dir or os.environ.get(
@@ -215,8 +219,54 @@ class RosCameraAdapter:
                 pass
             raise
 
+    def start_stream(self, timeout_seconds=5.0):
+        """Start a tailnet-only MJPEG server after receiving a fresh frame."""
+        host = os.environ.get("HSMIBOT_STREAM_HOST", "").strip()
+        if not host:
+            raise RuntimeError("Set HSMIBOT_STREAM_HOST to the Pi Tailscale IPv4")
+        address = ipaddress.ip_address(host)
+        if address not in ipaddress.ip_network("100.64.0.0/10"):
+            raise ValueError("HSMIBOT_STREAM_HOST must be a Tailscale IPv4")
+        port = int(os.environ.get("HSMIBOT_STREAM_PORT", "8081"))
+        if not 1024 <= port <= 65535:
+            raise ValueError("HSMIBOT_STREAM_PORT must be 1024..65535")
+        with self._condition:
+            if self._closed:
+                raise RuntimeError("Camera adapter is closed")
+            sequence = self._sequence
+            deadline = time.monotonic() + timeout_seconds
+            while self._sequence == sequence and not self._closed:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Camera RGB frame timeout before STREAM")
+                self._condition.wait(remaining)
+            if self._closed:
+                raise RuntimeError("Camera adapter is closed")
+            message = self._latest_message
+        frame = self._bridge.imgmsg_to_cv2(message, desired_encoding="bgr8")
+        if frame is None or frame.size == 0:
+            raise RuntimeError("Camera returned an empty STREAM frame")
+        if self._stream_server is None:
+            server = MjpegStreamServer(self, host, port)
+            try:
+                server.start()
+            except Exception:
+                server.stop()
+                raise
+            self._stream_server = server
+        return {
+            "stream_url": f"http://{host}:{port}/stream",
+            "protocol": "MJPEG",
+            "topic": self._topic,
+            "width": int(frame.shape[1]),
+            "height": int(frame.shape[0]),
+        }
+
     def close(self):
-        """Wake blocked capture requests during agent shutdown."""
+        """Wake capture requests and stop the streaming HTTP listener."""
         with self._condition:
             self._closed = True
             self._condition.notify_all()
+        if self._stream_server is not None:
+            self._stream_server.stop()
+            self._stream_server = None

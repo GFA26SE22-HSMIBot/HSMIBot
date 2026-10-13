@@ -52,7 +52,6 @@ def test_bad_modes_and_params():
 def test_unconfigured_modes_fail():
     """Do not pretend unsupported media and audio actions succeeded."""
     for action, params in (
-        ("CAPTURE_MEDIA", {"mode": "STREAM"}),
         ("PLAY_AUDIO", {"mode": "SIREN"}),
         ("PLAY_AUDIO", {"mode": "TTS", "content": "hello"}),
     ):
