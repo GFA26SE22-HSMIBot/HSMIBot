@@ -54,8 +54,20 @@ class ExecuteActionStep(BaseStep):
         if "resolution" in params:
             raise ValueError("Custom camera resolution is not supported yet")
         if mode == "VIDEO":
-            self._positive_number(params.get("duration_seconds"), "duration_seconds")
-            raise RuntimeError("VIDEO capture backend is not configured")
+            duration = params.get("duration_seconds")
+            self._positive_number(duration, "duration_seconds")
+            if duration > 60:
+                raise ValueError("duration_seconds must not exceed 60")
+            if params.get("storage_required") is False:
+                raise RuntimeError("VIDEO without storage is not supported")
+            result = self._camera.record_video(
+                workflow_id=workflow_id,
+                step_id=step_id,
+                duration_seconds=duration,
+            )
+            return StepResult.success(
+                step_id, {"action": "CAPTURE_MEDIA", "mode": mode, **result}
+            )
         if "duration_seconds" in params:
             raise ValueError("duration_seconds is only permitted for VIDEO")
         if mode == "STREAM":

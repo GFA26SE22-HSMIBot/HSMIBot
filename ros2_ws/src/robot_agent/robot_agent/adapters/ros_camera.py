@@ -98,6 +98,123 @@ class RosCameraAdapter:
             "topic": self._topic,
         }
 
+    def record_video(self, workflow_id, step_id, duration_seconds,
+                     timeout_seconds=3.0, fps=15.0):
+        """Write fresh camera frames to a verified MP4, cleaning failures."""
+        if isinstance(duration_seconds, bool) or not isinstance(
+            duration_seconds, (int, float)
+        ) or not 0 < duration_seconds <= 60:
+            raise ValueError("duration_seconds must be > 0 and <= 60")
+        if timeout_seconds <= 0 or fps <= 0:
+            raise ValueError("Camera timing settings must be positive")
+
+        def safe_part(value):
+            return re.sub(r"[^A-Za-z0-9_-]", "_", str(value))[:50]
+
+        self._storage_dir.mkdir(parents=True, exist_ok=True)
+        prefix = f"{safe_part(workflow_id)}_{safe_part(step_id)}_"
+        descriptor, file_path = tempfile.mkstemp(
+            prefix=prefix, suffix=".mp4", dir=str(self._storage_dir)
+        )
+        os.close(descriptor)
+        writer = None
+        frames = 0
+        width = height = None
+        started = None
+        deadline = time.monotonic() + timeout_seconds
+
+        try:
+            with self._condition:
+                last_sequence = self._sequence
+
+            while True:
+                with self._condition:
+                    while self._sequence == last_sequence and not self._closed:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError("Camera RGB frame timeout during VIDEO")
+                        self._condition.wait(remaining)
+                    if self._closed:
+                        raise RuntimeError("Camera adapter is closed")
+                    last_sequence = self._sequence
+                    message = self._latest_message
+
+                now = time.monotonic()
+                frame = self._bridge.imgmsg_to_cv2(
+                    message, desired_encoding="bgr8"
+                )
+                if frame is None or frame.size == 0:
+                    raise RuntimeError("Camera returned an empty VIDEO frame")
+
+                if writer is None:
+                    height, width = map(int, frame.shape[:2])
+                    writer = cv2.VideoWriter(
+                        file_path, cv2.VideoWriter_fourcc(*"mp4v"),
+                        fps, (width, height)
+                    )
+                    if not writer.isOpened():
+                        raise RuntimeError("MP4 video writer could not be opened")
+                    started = now
+                elif frame.shape[0] != height or frame.shape[1] != width:
+                    raise RuntimeError("Camera resolution changed during VIDEO")
+
+                if now - started >= duration_seconds:
+                    break
+
+                writer.write(frame)
+                frames += 1
+                deadline = now + timeout_seconds
+
+            writer.release()
+            writer = None
+            if frames < 2:
+                raise RuntimeError("VIDEO capture produced too few frames")
+            if not os.path.isfile(file_path) or os.path.getsize(file_path) == 0:
+                raise RuntimeError("VIDEO file is missing or empty")
+
+            capture = cv2.VideoCapture(file_path)
+            try:
+                if not capture.isOpened():
+                    raise RuntimeError("Recorded VIDEO cannot be opened")
+                ok, decoded_frame = capture.read()
+                count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+                encoded_fps = float(capture.get(cv2.CAP_PROP_FPS))
+                if not ok or decoded_frame is None or count < 2:
+                    raise RuntimeError("Recorded VIDEO is not decodable")
+            finally:
+                capture.release()
+
+            encoded_duration = count / encoded_fps if encoded_fps > 0 else 0
+            if abs(encoded_duration - duration_seconds) > max(
+                0.5, duration_seconds * 0.2
+            ):
+                raise RuntimeError(
+                    "Recorded VIDEO duration differs from requested duration"
+                )
+
+            return {
+                "file_path": file_path,
+                "media_id": Path(file_path).stem,
+                "width": width,
+                "height": height,
+                "size_bytes": os.path.getsize(file_path),
+                "encoding": "mp4v",
+                "container": "mp4",
+                "topic": self._topic,
+                "frames": count,
+                "fps": encoded_fps,
+                "duration_seconds": encoded_duration,
+                "requested_duration_seconds": duration_seconds,
+            }
+        except Exception:
+            if writer is not None:
+                writer.release()
+            try:
+                os.unlink(file_path)
+            except OSError:
+                pass
+            raise
+
     def close(self):
         """Wake blocked capture requests during agent shutdown."""
         with self._condition:
