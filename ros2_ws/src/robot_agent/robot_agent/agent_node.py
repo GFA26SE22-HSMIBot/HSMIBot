@@ -18,11 +18,13 @@ from tf2_ros import TransformListener
 from robot_agent.adapters.nav2_navigation import Nav2NavigationAdapter
 from robot_agent.adapters.serial_environment import SerialEnvironmentAdapter
 from robot_agent.adapters.ros_camera import RosCameraAdapter
+from robot_agent.adapters.text_command import TextCommandAdapter
 from robot_agent.adapters.notification import UnconfiguredNotificationAdapter
 from robot_agent.dispatcher import WorkflowDispatcher
 from robot_agent.models import StepRequest, StepResult, WorkflowContext
 from robot_agent.registry import StepRegistry
 from robot_agent.steps.condition import ConditionStep
+from robot_agent.steps.communicate import CommunicateStep
 from robot_agent.steps.execute_action import ExecuteActionStep
 from robot_agent.steps.navigate import NavigateStep
 from robot_agent.steps.notify import NotifyStep
@@ -41,6 +43,7 @@ class RobotAgentNode(Node):
         self._navigation = Nav2NavigationAdapter()
         self._environment = SerialEnvironmentAdapter()
         self._camera = RosCameraAdapter(self)
+        self._text_command = TextCommandAdapter(self)
 
         package_share = get_package_share_directory(
             "robot_agent"
@@ -72,6 +75,7 @@ class RobotAgentNode(Node):
         )
 
         registry.register(ConditionStep())
+        registry.register(CommunicateStep(self._text_command))
         registry.register(ExecuteActionStep(self._camera))
         registry.register(NotifyStep(UnconfiguredNotificationAdapter()))
 
@@ -82,6 +86,7 @@ class RobotAgentNode(Node):
         self._state_lock = threading.Lock()
         self._active_step_id: Optional[str] = None
         self._active_workflow_id: Optional[str] = None
+        self._active_step_type: Optional[str] = None
         self._completed_steps: Dict[str, set[str]] = {}
 
         # Execute only one workflow step at a time for now.
@@ -141,6 +146,7 @@ class RobotAgentNode(Node):
 
     def close(self) -> None:
         """Stop workflow workers and release navigation resources."""
+        self._text_command.close()
         self._worker.shutdown(
             wait=True,
             cancel_futures=True,
@@ -251,6 +257,7 @@ class RobotAgentNode(Node):
             else:
                 self._active_step_id = request.step_id
                 self._active_workflow_id = workflow_id
+                self._active_step_type = request.step_type
 
         if duplicate:
             result = StepResult.failure(
@@ -296,6 +303,9 @@ class RobotAgentNode(Node):
             f"Accepted step '{request.step_id}' "
             f"for workflow '{workflow_id}'"
         )
+
+        if request.step_type == "COMMUNICATE":
+            self._text_command.prepare()
 
         self._worker.submit(
             self._execute_step,
@@ -344,6 +354,7 @@ class RobotAgentNode(Node):
         with self._state_lock:
             active_workflow_id = self._active_workflow_id
             active_step_id = self._active_step_id
+            active_step_type = self._active_step_type
 
         if active_step_id is None:
             self._publish_cancel_result(
@@ -367,6 +378,26 @@ class RobotAgentNode(Node):
                     "Cancel request does not match active step "
                     f"'{active_workflow_id}/{active_step_id}'"
                 ),
+                data={},
+            )
+            return
+
+        if active_step_type == "COMMUNICATE":
+            accepted = self._text_command.cancel_pending()
+            self._publish_cancel_result(
+                workflow_id=workflow_id, step_id=step_id,
+                success=accepted,
+                message=("TEXT command cancellation requested" if accepted
+                         else "No pending TEXT command to cancel"),
+                data={},
+            )
+            return
+
+        if active_step_type not in (None, "NAVIGATE"):
+            self._publish_cancel_result(
+                workflow_id=workflow_id, step_id=step_id,
+                success=False,
+                message="Cancellation is not supported for this step type",
                 data={},
             )
             return
@@ -416,6 +447,7 @@ class RobotAgentNode(Node):
                 ).add(request.step_id)
                 self._active_step_id = None
                 self._active_workflow_id = None
+                self._active_step_type = None
 
             self._publish_result(
                 workflow_id=workflow_id,
@@ -434,6 +466,7 @@ class RobotAgentNode(Node):
                 ):
                     self._active_step_id = None
                     self._active_workflow_id = None
+                    self._active_step_type = None
 
     def _publish_cancel_result(
         self,
