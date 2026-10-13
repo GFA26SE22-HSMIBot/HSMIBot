@@ -254,3 +254,92 @@ def test_invalid_duration_is_rejected():
     assert result.status == StepStatus.FAILED
     assert "duration_seconds" in result.error
     assert adapter.calls == 0
+
+
+def test_humidity_sensor():
+    adapter = FakeEnvironmentAdapter([
+        make_sample(humidity=76.8)
+    ])
+
+    result = execute(
+        adapter,
+        {"sensors": ["HUMIDITY"]},
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+    assert result.output["humidity"] == 76.8
+
+
+def test_air_quality_sensor():
+    adapter = FakeEnvironmentAdapter([
+        make_sample(mq135=143)
+    ])
+
+    result = execute(
+        adapter,
+        {"sensors": ["AIR_QUALITY"]},
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+    assert result.output["air_quality_raw"] == 143
+
+
+def test_all_environment_sensors():
+    adapter = FakeEnvironmentAdapter([
+        make_sample(
+            mq2=42,
+            mq135=141,
+            temperature=30.9,
+            humidity=76.7,
+        )
+    ])
+
+    result = execute(
+        adapter,
+        {
+            "sensors": [
+                "SMOKE",
+                "TEMPERATURE",
+                "HUMIDITY",
+                "AIR_QUALITY",
+            ],
+        },
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+    assert result.output["smoke"] == 42
+    assert result.output["temperature"] == 30.9
+    assert result.output["humidity"] == 76.7
+    assert result.output["air_quality_raw"] == 141
+
+
+def test_humidity_unavailable_fails():
+    adapter = FakeEnvironmentAdapter([
+        make_sample(humidity=None)
+    ])
+
+    result = execute(
+        adapter,
+        {"sensors": ["HUMIDITY"]},
+    )
+
+    assert result.status == StepStatus.FAILED
+    assert "DHT22 humidity" in result.error
+
+
+def test_smoke_still_works_without_dht():
+    adapter = FakeEnvironmentAdapter([
+        make_sample(
+            mq2=350,
+            temperature=None,
+            humidity=None,
+        )
+    ])
+
+    result = execute(
+        adapter,
+        {"sensors": ["SMOKE"]},
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+    assert result.output["smoke"] == 350

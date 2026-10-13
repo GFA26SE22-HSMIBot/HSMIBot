@@ -403,6 +403,8 @@ class RobotAgentNode(Node):
                     workflow_id,
                     set(),
                 ).add(request.step_id)
+                self._active_step_id = None
+                self._active_workflow_id = None
 
             self._publish_result(
                 workflow_id=workflow_id,
@@ -415,8 +417,12 @@ class RobotAgentNode(Node):
             )
         finally:
             with self._state_lock:
-                self._active_step_id = None
-                self._active_workflow_id = None
+                if (
+                    self._active_workflow_id == workflow_id
+                    and self._active_step_id == request.step_id
+                ):
+                    self._active_step_id = None
+                    self._active_workflow_id = None
 
     def _publish_cancel_result(
         self,

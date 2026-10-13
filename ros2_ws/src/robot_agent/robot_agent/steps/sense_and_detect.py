@@ -26,6 +26,8 @@ class SenseAndDetectStep(BaseStep):
     SUPPORTED_ENVIRONMENT_SENSORS = {
         "SMOKE",
         "TEMPERATURE",
+        "HUMIDITY",
+        "AIR_QUALITY",
     }
 
     DEFAULT_SAMPLE_INTERVAL_MS = 500
@@ -201,6 +203,11 @@ class SenseAndDetectStep(BaseStep):
             for sample in samples
             if sample.humidity_pct is not None
         ]
+
+        if "HUMIDITY" in sensors and not humidity_values:
+            raise RuntimeError(
+                "DHT22 humidity data is unavailable"
+            )
 
         if humidity_values:
             output["humidity"] = max(
