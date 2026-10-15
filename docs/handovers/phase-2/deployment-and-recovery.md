@@ -1,0 +1,136 @@
+# Deployment, security and recovery
+
+Status: IMPLEMENTED tooling; production deployment DEFERRED pending Gate C review.
+
+## Configuration and process
+
+The existing ROS container is preferred: verified UID 1000 and workspace/share
+binds allow source and default media access with no Docker changes. Gateway is
+an independent process, never another Robot Agent. It subscribes only to results.
+Humble must be sourced; noninteractive Python without sourcing did not find rclpy.
+
+The shipped `config/gateway.yaml` disables uploads. Set upload_url only after
+Backend confirms the proposed protocol. Use a deployment copy of config, not a
+secret-bearing tracked YAML. Example process commands for AFTER approval:
+
+```bash
+source /opt/ros/humble/setup.bash
+source /path/to/approved/gateway-install/setup.bash
+ros2 run robot_gateway robot_gateway_node --config /path/to/deployment/gateway.yaml
+```
+
+Or `ros2 launch robot_gateway gateway.launch.py config:=/path/to/deployment/gateway.yaml`.
+Do not run those on the production ROS domain as part of development testing.
+
+Default producer_media_root and media_root are `/home/ubuntu/ros2_ws/media` INSIDE
+the ROS container. If running in a different namespace, set producer_media_root
+to the exact emitted path root and media_root to its verified local equivalent.
+Never copy the container path blindly into host configuration. Confirm actual
+Agent process configuration; container Env alone does not establish overrides.
+
+Default state_dir `/home/ubuntu/share/robot_gateway/state` lies on the verified
+host share bind, already ignored by root Git rules. Queue survives container
+recreation as long as that host storage is preserved. Keep it separate from media.
+Directory must be owner-only (0700), owned by the gateway UID; files owner-only.
+Do not put the queue under tracked package source or commit state/media/tokens.
+Directory creation traverses descriptors without following symlinks; SQLite opens
+through the pinned directory's Linux `/proc/self/fd` path. Initialization failures
+close descriptors/connections. Gateway journal migration preserves file jobs,
+attempts and keys while moving legacy STREAM rows into `announcements` atomically.
+
+HTTPS uses system trust or explicit ca_file; no insecure TLS option exists. Token
+file must be a regular non-symlink, single-link, owner-only file owned by the
+gateway UID. Supply a scoped robot credential out of band and rotate by replacing
+that file safely. Tokens are reread per attempt. Do not print process secrets.
+
+## Resource controls
+
+Defaults: 256 MiB max file, 32 KiB JSON input, 10,000 total jobs/orphan records,
+64 MiB state high-water mark, 64 MiB required free space, one upload worker
+(plus at most one short-lived deadline watchdog),
+64 KiB upload/hash blocks, six attempts, 5-second connect and 15-second I/O timeout,
+120-second transfer deadline, exponential backoff 2..300 seconds with jitter.
+No entire MP4 is buffered. SQLite FULL/WAL writes persist event acceptance.
+Journal/checkpoint and SQLite page limits complement the state admission check.
+The high-water mark is an admission threshold, not an exact filesystem quota;
+transaction/WAL overhead can briefly exceed it. Use an OS filesystem quota if a
+hard byte ceiling is required. DNS resolution is subject to the OS resolver's
+timeout policy; socket/transfer deadlines do not preempt getaddrinfo. The bounded
+watchdog interrupts stalled sockets, including slow response headers.
+
+Completed jobs are retained as deduplication tombstones and count toward limits.
+STREAM announcements are stored separately and also count toward admission limits.
+No automatic pruning exists; plan operator-reviewed retention before capacity.
+Reject/health logs are rate-limited by event category and contain no raw event,
+file path, stream URL, token, or server response body. Configure process/container
+log rotation operationally; no production logger settings were changed here.
+
+Media root traversal opens every directory with O_NOFOLLOW, then pins the file
+descriptor. Reject traversal/outside roots, symlinks, nonregular files, hardlinks,
+wrong owner, group/world writable files, extension/media_id mismatch, missing/
+empty/oversized files, declared-size mismatch, and wrong JPEG/MP4 signatures.
+Descriptor metadata is compared after hashing and after transfer; checksum is
+pinned across attempts. In-place changes after Backend commit are flagged for
+reconciliation, never silently declared uploaded. Backend checksum validation is
+still required. Signature checks are not a full decoder; sandbox Backend decoding.
+
+## Independent states and recovery
+
+On accepted events, SQLite saves the normalized source evidence. Duplicates keep
+the same key/budget. Worker claims one job and increments attempts before I/O.
+Read/check/write operations use BEGIN IMMEDIATE before reads, rather than relying
+on implicit transactions starting at INSERT/UPDATE. Capacity, duplicate ingestion,
+claiming, checksum pinning and orphan resolution are atomic across connections.
+Discovery uses an indexed source-path check within the same transaction as orphan
+insertion. Network/file hashing never holds the DB transaction or ingestion lock.
+The callback still performs synchronous durable journaling and can wait up to the
+one-second SQLite busy timeout, plus filesystem latency; it is not hard realtime.
+Only a validated Backend receipt establishes UPLOADED. Graceful shutdown stops
+intake, finishes the bounded current transfer, and joins the single worker.
+Unexpected worker/persistence errors stop the worker; health exposes
+worker_alive=false. Operator repair/restart performs interrupted-job recovery.
+
+On restart, UPLOADING becomes RETRY_WAIT unless its attempt budget is exhausted,
+then FAILED. A lost HTTP response may therefore repeat the same request; Backend
+idempotency must return the original asset. No exactly-once promise is made.
+SQLite is not a replacement for storage backups or actual power-loss testing.
+
+## Reconciliation tools
+
+```bash
+ros2 run robot_gateway robot_gateway_queue --config /path/to/config.yaml
+ros2 run robot_gateway robot_gateway_queue --config /path/to/config.yaml --discover
+ros2 run robot_gateway robot_gateway_queue --config /path/to/config.yaml --event-file /path/to/genuine-saved-result.json
+ros2 run robot_gateway robot_gateway_queue --config /path/to/config.yaml --retry-key <existing-key>
+```
+
+Default CLI prints counts. --discover records flat-directory regular JPEG/MP4
+candidates as RECONCILIATION_REQUIRED, without reading image/video content or
+uploading them. Symlinks and known paths are skipped. Discovery is explicitly
+operator-triggered, not a startup scan racing active camera writes.
+
+A genuine saved event can resolve the matching orphan record, including at row
+capacity, and enter normal validation. No metadata is inferred from filenames:
+Agent truncates/sanitizes workflow/step names. If evidence cannot be recovered,
+retain the candidate for manual reconciliation; never attach it to a guessed run.
+Known missing/unsafe files need repair; explicit --retry-key preserves checksum
+and attempts. Exhausted budgets cannot be reset by this tool. A changed checksum
+requires Backend/operator investigation rather than a new identity generated here.
+
+Ordinary volatile ROS delivery cannot replay results emitted during downtime.
+There is also a crash window before SQLite acceptance, and rejection on full
+storage has no publisher acknowledgment. Saved Backend event evidence can be
+replayed through the CLI; without evidence, discovery only identifies candidates.
+A durable end-to-end event source requires separately approved integration work.
+
+## Test data and commit hygiene
+
+Synthetic JPEG/MP4 bytes are source-encoded in test/media_fixtures.py and decoded
+only into pytest temporary directories. No `.jpg`, `.mp4`, user media, runtime DB,
+credential, cache, or build output belongs in the proposed commit. The initial
+binary synthetic fixtures were removed during Gate C to meet this requirement.
+
+Rollback: stop only the separately started Gateway process and disable its
+supervision. Preserve queue and captures. No Phase 1 code or Docker settings need
+reverting; Agent functionality continues independently. Never stop robot processes
+or delete user data as an automated rollback step.

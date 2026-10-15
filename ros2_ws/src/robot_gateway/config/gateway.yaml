@@ -1,0 +1,22 @@
+# Upload disabled until Backend contract, credentials and deployment are confirmed.
+robot_id: hsmibot
+producer_media_root: /home/ubuntu/ros2_ws/media
+media_root: /home/ubuntu/ros2_ws/media
+# Verified persistent bind mount, already excluded by the root Git ignore rules.
+state_dir: /home/ubuntu/share/robot_gateway/state
+upload_enabled: false
+upload_url: ''
+token_file: ''
+ca_file: ''
+max_file_bytes: 268435456
+max_event_bytes: 32768
+max_jobs: 10000
+max_state_bytes: 67108864
+min_free_bytes: 67108864
+max_attempts: 6
+connect_timeout: 5.0
+io_timeout: 15.0
+total_timeout: 120.0
+backoff_base: 2.0
+backoff_cap: 300.0
+poll_seconds: 0.5
