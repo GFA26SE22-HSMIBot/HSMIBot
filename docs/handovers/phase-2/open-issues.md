@@ -12,7 +12,13 @@
 | PROPOSED | Durable callback journaling can wait for SQLite locks (one-second busy timeout) and disk sync. File/network upload runs outside the ingestion lock; hard realtime callback latency is not promised. |
 | DEFERRED | Hardware regression, live upload and actual Backend/FE browser E2E require credentials, confirmed contracts, deployment review and explicit hardware approval. |
 | DEFERRED | Media decoder validation/thumbnail/transcoding and private storage belong to Backend. Robot-side signature checks are not full media validation. |
-| DEFERRED | M4 persistent WSS bridge, requests/results/cancellation/zone transport. Separate branch and milestone approval required. |
+| IMPLEMENTED / MOCK INTEGRATION TESTED / ROS INTEGRATION TESTED | M4 WSS client, durable delivery journal, requests/results/cancellation/current-zone transport. See realtime-gateway-contract.md and test-evidence.md. |
+| BLOCKED for production | Backend must agree the PROPOSED hsmibot.gateway.v1 schema and implement WSS authentication/session ownership, durable ACK/cursor, deduplication and DELIVERY_UNCERTAIN reconciliation. No actual endpoint/token supplied. |
+| PROPOSED | Deployment must provision pinned optional Python dependencies; only a disposable /tmp test venv was changed. Establish initial Agent idle state and sole request-topic ownership before commands_enabled=true. |
+| PROPOSED | Realtime inbox/execution tombstones need reviewed archival before capacity. Explicit ACK-prefix pruning exists; no unsafe automatic command tombstone eviction or uncertainty reset. |
+| KNOWN LIMITATION | Frozen volatile ROS topics have no producer ACK or durable replay. Results missed before journal acceptance cannot be recovered; full disk disarms commands but can lose new evidence. |
+| KNOWN LIMITATION | Agent acceptance/readiness is UNKNOWN; ROS publish success does not prove execution. Link loss does not stop an active step. A successful cancel receipt is not terminal step evidence. |
+| DEFERRED | Hardware/production Backend validation of M4, resource coexistence, actual power-loss and deployment supervision require separate approval. |
 | DEFERRED | M5 maps/pose/path/zones, M6 mapping sessions, M7 enrollment/recognition synchronization, M8 natural voice. No code or detailed contracts authorized now. |
 
 Exactly one robot is supported. Existing WonderEcho preset behavior is unchanged;

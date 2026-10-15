@@ -6,7 +6,8 @@ Status: IMPLEMENTED tooling; production deployment DEFERRED pending Gate C revie
 
 The existing ROS container is preferred: verified UID 1000 and workspace/share
 binds allow source and default media access with no Docker changes. Gateway is
-an independent process, never another Robot Agent. It subscribes only to results.
+an independent process, never another Robot Agent. Media v1 subscribes only to
+StepResults; optional M4 also bridges cancellation and current-zone topics.
 Humble must be sourced; noninteractive Python without sourcing did not find rclpy.
 
 The shipped `config/gateway.yaml` disables uploads. Set upload_url only after
@@ -121,7 +122,98 @@ Ordinary volatile ROS delivery cannot replay results emitted during downtime.
 There is also a crash window before SQLite acceptance, and rejection on full
 storage has no publisher acknowledgment. Saved Backend event evidence can be
 replayed through the CLI; without evidence, discovery only identifies candidates.
-A durable end-to-end event source requires separately approved integration work.
+A durable end-to-end event source still requires producer-side support. M4 can
+replay events accepted into its journal, but cannot recover ROS events missed
+before acceptance or emitted while the Gateway is down.
+
+## M4 optional runtime and configuration
+
+The shipped switches are `realtime_enabled: false` and `commands_enabled: false`.
+`realtime_url`, `realtime_token_file` and `realtime_ca_file` are empty. No socket
+or request publisher is created when Realtime is disabled. Enabling commands
+requires enabled Realtime, a verified WSS endpoint/private credential, authenticated
+session and successful resume. No production URL has been selected.
+
+The existing Docker image/interpreter was not changed. WSS/JSON Schema are optional;
+tests use `/tmp/robot-gateway-m4-venv` inside the existing container. Exact optional
+pins and transitive dependencies are in `requirements-realtime.txt`. A future
+approved deployment must provision that dependency closure with Python 3.10+ and
+the matching ROS environment. Installing the ROS package with colcon alone does
+not install Python optional extras. Missing/wrong dependencies report controlled
+Realtime unavailability and leave Media running. Never install them globally or
+restart production services as an implicit test step.
+
+For development only (already performed inside Docker):
+
+```bash
+python3 -m venv --system-site-packages /tmp/robot-gateway-m4-venv
+/tmp/robot-gateway-m4-venv/bin/python -m pip install -r /home/ubuntu/ros2_ws/src/robot_gateway/requirements-realtime.txt
+```
+
+These instructions are not production deployment approval. Continue sourcing
+Humble and invoke the venv Python explicitly for build/tests, preserving sourced
+PYTHONPATH. Test/build/install/log paths are exclusively under container `/tmp`.
+
+WSS verifies certificates and hostname, rejects every HTTP redirect, disables
+automatic proxies and compression, and never places tokens in URLs. Credentials
+use the same private no-follow file reader as Media; no tokens/raw frames/server
+bodies are logged. Rotation is detected within the poll interval (default 1 s)
+and reconnects; auth failures block retries of the same credential until it changes.
+Configuration/certificate/protocol faults can require repair and process restart.
+Token expiry is supplied by authenticated Backend negotiation; validate clock
+synchronization operationally. No enrollment or token-issuing API is implemented.
+
+## M4 limits, delivery and recovery
+
+Defaults: 64 KiB WSS messages, 32 KiB original ROS event input, depth 16 / 4,096
+JSON nodes, 64 journal work items, two publication queue slots, one reliable event
+in flight, 16 received WSS frames, 32 KiB transport write high-water mark, two
+heartbeat misses, 10 s heartbeat/ACK/connect timeouts, 5 s close timeout, 1..60 s
+reconnect with jitter, five event sends per connection, 30 s command TTL/skew.
+Zone intake coalesces before journaling and persists/sends at most once per second.
+There are two dedicated Realtime threads and at most one DNS executor thread.
+OS DNS/filesystem stalls are not preemptible hard deadlines; clean shutdown drains
+accepted journal work and may wait for OS I/O. No hard realtime promise is made.
+
+`realtime.sqlite3` resides in the existing persistent state_dir alongside Media's
+independent DB. WAL/FULL, explicit immediate transactions, owner-only no-symlink
+paths and `realtime.lock` protect durability and one managed Realtime publisher.
+Startup recovers RECEIVED to NOT_PUBLISHED, and intent/published to
+DELIVERY_UNCERTAIN, without enqueueing any ROS publication. Results accepted
+durably may replay with the same stream/sequence/event ID; Backend must commit
+before ACK and return its actual contiguous cursor. A new state directory creates
+a new stream and loses local dedup evidence: never erase/replace it as recovery.
+
+Admission defaults: 10,000 inbox+outbox rows, 32 MiB realtime DB/WAL high-water mark,
+64 MiB required free space. New command admission reserves room for state events.
+These are admission limits, not a hard filesystem quota. Disk-full or work-queue
+overflow disarms commands and reports degraded health. ROS lacks producer ACK;
+events not accepted durably can be lost. Do not claim lossless end-to-end delivery.
+
+Queue CLI additions (no connection or ROS publication):
+
+```bash
+ros2 run robot_gateway robot_gateway_queue --config /path/to/config.yaml --realtime-status
+ros2 run robot_gateway robot_gateway_queue --config /path/to/config.yaml --realtime-prune-acked
+```
+
+Pruning requires exclusive realtime.lock and removes only the contiguous ACKed
+prefix older than `realtime_ack_retention` (default one day). It preserves inbox
+and execution tombstones, does not vacuum, and makes Backend rewind below the
+pruned cursor a RESUME_GAP requiring investigation. Status opens the journal but
+does not recover/dispatch commands. No automatic tombstone deletion or uncertain
+command reset exists. Plan reviewed archival before capacity; stop the independent
+Gateway under approved supervision before maintenance. Inspecting status may
+initialize an empty journal in the chosen state_dir; use the correct deployment
+configuration rather than a temporary replacement path.
+
+Before command arming, establish Agent idle state and sole ownership of request
+topics operationally. The frozen Agent has no durable acceptance/query contract.
+Other ROS writers, Agent RAM dedup loss on restart, and stale results cannot be
+solved by the Gateway journal alone. Backend must serialize commands and reconcile
+DELIVERY_UNCERTAIN; it must never silently reissue an uncertain physical operation.
+Disconnect/shutdown intentionally does not stop a running Agent step. A successful
+CancelResult is request-handling evidence, not proof of step termination.
 
 ## Test data and commit hygiene
 

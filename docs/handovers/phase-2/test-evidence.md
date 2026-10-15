@@ -1,7 +1,10 @@
-# Test evidence — Media v1
+# Test evidence — Media v1 and Realtime v1
 
-Date: 2026-10-16 (Asia/Ho_Chi_Minh). Baseline revision ae06747 on
+Historical Media v1 evidence: 2026-10-16 (Asia/Ho_Chi_Minh). Baseline revision ae06747 on
 feat/robot-gateway-media. New Gateway changes are uncommitted.
+
+That baseline was subsequently committed as `d64f8d5`. The separate M4 evidence
+at the end of this document describes the current realtime branch and changes.
 
 ## Initial implementation results (before Gate C)
 
@@ -160,3 +163,115 @@ checked every candidate path/content for binary data, runtime/cache extensions,
 unexpected files and common private-key/token patterns, supplemented by source
 review; no real credentials were found. Git remains uncommitted on
 feat/robot-gateway-media, with only the 24 Gateway and nine handover text files.
+
+## M4 Gate C — final implementation evidence
+
+Date: 2026-10-16, Asia/Ho_Chi_Minh. Branch `feat/robot-gateway-realtime`, baseline
+`d64f8d5`. IMPLEMENTED / UNIT TESTED / MOCK INTEGRATION TESTED / ROS INTEGRATION
+TESTED. **READY TO REVIEW**; no production deployment, real Backend/browser or
+HARDWARE E2E PASS is claimed. Backend WSS endpoint/protocol remains PROPOSED.
+
+| Final check | Observed result |
+|---|---|
+| Full rebuilt package suite | **248 passed**, 0 failed/errors/skipped, 24.35 s |
+| colcon test-result | **248 tests, 0 errors, 0 failures, 0 skipped** |
+| Media v1 regression | **143 passed**, all six original modules unchanged |
+| New M4 coverage | **105 passed** across five modules |
+| Final package build | **1 package finished**, exit 0, 1.52 s |
+| Installed schema/examples | Included in site-packages; all complete examples validate |
+| Installed config and Config defaults | realtime_enabled=false, commands_enabled=false, upload_enabled=false; URLs/token paths empty |
+| Installed discovery/CLI | Both existing executables found; --help exit 0, two additive realtime flags |
+| Dependency isolation | Pinned closure only in /tmp venv; global production Python 3.10.12 still has no websockets |
+| Source boundary | No diff to robot_agent or Phase 1; no existing Media test or implementation module changed except additive node/config/CLI/packaging wiring |
+| Commit hygiene | Candidate UTF-8 text only; no media, DB, caches, build output or real credentials; nothing staged |
+| Unrelated file | Root `tructure"` unchanged; SHA-256 matches implementation-log.md; excluded from M4 scope |
+
+The only build warnings were deliberately disabled byte-compilation due to
+PYTHONDONTWRITEBYTECODE=1. No production process, container, image, Python
+environment or runtime setting was restarted/reconfigured. Tests instantiate
+Gateway and Fake Agent only, never import or start Robot Agent or operate devices.
+
+| Module | Passed | Evidence |
+|---|---:|---|
+| test_events_config | 41 | existing Media unit |
+| test_gate_c_audit | 30 | existing Media regression |
+| test_https_integration | 28 | existing loopback HTTPS |
+| test_media_paths | 19 | existing Media filesystem |
+| test_ros_ingestion | 1 | existing isolated ROS ingestion |
+| test_store_worker | 24 | existing Media persistence/worker |
+| test_realtime_protocol | 48 | schema, bounds, Unicode, deadlines, disabled defaults |
+| test_realtime_store | 23 | durability, transactions, business dedup, recovery, maintenance lock |
+| test_realtime_session | 9 | lifecycle, bounded worker, error isolation, shutdown and backoff |
+| test_realtime_wss | 20 | actual loopback TLS mock sessions |
+| test_realtime_ros | 5 | actual isolated ROS + WSS + Fake Agent |
+| Total | **248** | **143 Media + 105 M4** |
+
+Intermediate results: source suite 237 passed before final boundary cases; first
+rebuilt suite 243 passed. Final review added four trailing-newline identifier
+cases and one maintenance-lock regression, producing the final 248. An early
+collection attempt lost sourced ROS PYTHONPATH and failed importing std_msgs;
+preserving it corrected the test invocation. No unresolved test failure remains.
+
+### Exact final build and test commands
+
+Executed inside the already running ROS container via narrow approved Docker exec:
+
+```bash
+docker exec -e PYTHONDONTWRITEBYTECODE=1 gfa26se22-hsmibot-ros bash -c 'source /opt/ros/humble/setup.bash && /tmp/robot-gateway-m4-venv/bin/python /usr/bin/colcon --log-base /tmp/robot-gateway-m4-build/log build --base-paths /home/ubuntu/ros2_ws/src/robot_gateway --packages-select robot_gateway --build-base /tmp/robot-gateway-m4-build/build --install-base /tmp/robot-gateway-m4-build/install --event-handlers console_cohesion+'
+
+docker exec -e PYTHONDONTWRITEBYTECODE=1 -e ROS_DOMAIN_ID=199 -e ROS_LOCALHOST_ONLY=1 -e ROBOT_GATEWAY_ISOLATED_TEST=1 -e ROS_LOG_DIR=/tmp/robot-gateway-m4-build/ros-log gfa26se22-hsmibot-ros bash -c 'source /opt/ros/humble/setup.bash && source /tmp/robot-gateway-m4-build/install/setup.bash && /tmp/robot-gateway-m4-venv/bin/python /usr/bin/colcon --log-base /tmp/robot-gateway-m4-build/log test --base-paths /home/ubuntu/ros2_ws/src/robot_gateway --packages-select robot_gateway --build-base /tmp/robot-gateway-m4-build/build --install-base /tmp/robot-gateway-m4-build/install --event-handlers console_direct+ --return-code-on-test-failure --pytest-args -q -p no:cacheprovider'
+
+docker exec -e PYTHONDONTWRITEBYTECODE=1 gfa26se22-hsmibot-ros bash -c 'source /opt/ros/humble/setup.bash && source /tmp/robot-gateway-m4-build/install/setup.bash && /tmp/robot-gateway-m4-venv/bin/python /usr/bin/colcon test-result --test-result-base /tmp/robot-gateway-m4-build/build --verbose && ros2 pkg executables robot_gateway && /tmp/robot-gateway-m4-venv/bin/python /tmp/robot-gateway-m4-build/install/robot_gateway/lib/robot_gateway/robot_gateway_queue --help'
+
+git --no-optional-locks status --short --untracked-files=all
+git diff --stat
+git diff --check
+git diff HEAD -- ros2_ws/src/robot_agent/
+```
+
+Final XML: `/tmp/robot-gateway-m4-build/build/robot_gateway/pytest.xml` inside Docker.
+Logs: `/tmp/robot-gateway-m4-build/log`. These are disposable development artifacts,
+not repository files or a permanent evidence archive. Additional read-only Python
+checks verified installed Config/YAML defaults, packaged schema/examples, optional
+dependency versions and XML module counts. AST/JSON/whitespace and Git-scope audits
+passed; the unrelated file hash was rechecked without printing its contents again.
+
+### Reliability and security evidence
+
+Store tests cover crash recovery at RECEIVED, PUBLISH_INTENT and PUBLISHED;
+no recovery path queues publication. Received-only becomes NOT_PUBLISHED;
+possibly published becomes DELIVERY_UNCERTAIN. Same ID duplicates return the
+stored decision, changed content is ID_CONFLICT, and fresh IDs cannot reuse an
+attempted business execution. Atomic trigger failure rolls intent back without
+authorizing publish. Independent SQLite connections cannot both claim intent.
+Late publish observations never downgrade terminal/uncertain state.
+
+ACK-loss tests resend the same event ID/sequence; mock commit-before-disconnect
+returns its committed resume cursor. Wrong/future/pruned cursors fail closed.
+Retry count per connection and reconnect delays are bounded. Capacity/low-disk
+and synthetic SQLite failures roll back and disarm; queue overflow and shutdown
+submission are bounded. Exclusive lock prevents concurrent managed Gateway
+publication and concurrent CLI pruning. Correlated late conflicting results are
+preserved as evidence without resetting RESULT_OBSERVED.
+
+WSS tests cover authentication rejection, expired token, rotation, TLS trust and
+hostname failures, redirect refusal without contacting the target, wrong protocol,
+stale/expired/conflicting commands, heartbeat loss, ACK exhaustion and retryable
+versus permanent Backend errors. Large astral-Unicode result forwarding verifies
+UTF-8 wire-size handling. Parsing rejects binary/oversized/deep/duplicate-key JSON,
+invalid Unicode/numbers and control identifiers with trailing newlines. No token,
+raw message body or arbitrary server exception text is logged.
+
+The five guarded ROS cases verify exact StepRequest publication and original
+SUCCEEDED/FAILED/CANCELED result payload forwarding (three cases); cancellation
+followed by terminal result and reconnect without duplicate publication; and
+NOTIFY rejection plus coalesced current zone. Tests assert one StepResult
+subscription and use localhost domain 199 with explicit opt-in. CancelResult
+does not mark the parent step complete. Nullable/unmatched result IDs are covered
+by protocol/store tests and remain explicitly uncorrelated.
+
+Mocks cannot prove actual Backend durable ACKs, Agent acceptance, production DNS/
+latency/load, hard power-loss guarantees, Nav2/camera coexistence or hardware safety.
+The frozen volatile ROS interface has a pre-journal loss window. Backend must
+implement the PROPOSED contract and uncertain-delivery reconciliation before
+production arming. Hardware and production E2E remain DEFERRED.

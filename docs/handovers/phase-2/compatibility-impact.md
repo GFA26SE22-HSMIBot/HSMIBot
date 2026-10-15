@@ -2,9 +2,10 @@
 
 ## Changes Since Phase 1
 
-All changes are confined to NEW `ros2_ws/src/robot_gateway/` and
-`docs/handovers/phase-2/` files. No existing source, tests, Dockerfile, launch file,
-Git ignore file, or startup script was modified.
+All Phase 2 changes are confined to `ros2_ws/src/robot_gateway/` and
+`docs/handovers/phase-2/`. M0–M3 added those files; M4 extends the same package.
+No Phase 1 source/tests, Dockerfile, existing robot launch file, Git ignore file,
+or startup script was modified.
 
 | Existing behavior | Phase 2 behavior | Impact / migration |
 |---|---|---|
@@ -45,6 +46,29 @@ not newly reproduced evidence.
 
 No old contract exception, Phase 1 migration, motor command, production restart,
 container runtime change, commit, push, or merge is part of this delivery.
+
+## M4 additive compatibility impact
+
+| Area | M4 behavior / impact |
+|---|---|
+| Defaults | upload_enabled=false, realtime_enabled=false, commands_enabled=false; no endpoint or credentials |
+| Existing result subscription | Same topic/type/QoS; callback independently fans out to Media and optional Realtime |
+| Phase 1 request publication | Only with explicit realtime+commands enablement, authenticated/resumed session and fresh authorized command |
+| ROS contracts | Exact existing step/cancel request/result and current_zone JSON; no Agent source import or change |
+| Media journal/uploader | Unchanged files, tables, statuses, idempotency and upload filtering; separate realtime.sqlite3 |
+| Realtime recovery | No automatic robot command replay; possible publication becomes DELIVERY_UNCERTAIN |
+| Shutdown / disconnect | Does not cancel or stop an Agent step |
+| Dependencies | Optional pinned websockets 16.1.1 and jsonschema 4.25.1; full closure in requirements-realtime.txt |
+| Deployment | Dependencies installed only in disposable /tmp test venv; production interpreter/image unchanged |
+| Resources | One I/O thread, one journal thread, at most one DNS executor thread; bounded queues/message sizes; extra SQLite syncs and WSS bandwidth when enabled |
+
+Realtime initialization failure is isolated from Media ingestion. Media's existing
+durable callback and the new publication timer share the ROS executor; storage
+latency can delay callbacks. Resource coexistence with Nav2/camera remains a later
+authorized hardware/deployment check. Existing ROS publishers are trusted: no
+SROS2/firewall change or cryptographic ROS source authentication is introduced.
+The Backend contract is PROPOSED, not a change to Phase 1. Test evidence separates
+105 M4 cases from the unchanged 143-test Media regression suite.
 
 The new Gateway journal has a transactional migration for the initial uncommitted
 schema: legacy STREAM rows move out of jobs; a source-path index supports safe

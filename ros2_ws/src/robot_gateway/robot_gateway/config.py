@@ -30,6 +30,28 @@ class Config:
     backoff_base: float = 2.0
     backoff_cap: float = 300.0
     poll_seconds: float = 0.5
+    realtime_enabled: bool = False
+    commands_enabled: bool = False
+    realtime_url: str = ''
+    realtime_token_file: str = ''
+    realtime_ca_file: str = ''
+    realtime_max_message_bytes: int = 65536
+    realtime_max_records: int = 10000
+    realtime_max_state_bytes: int = 32 * 1024 * 1024
+    realtime_work_queue: int = 64
+    realtime_heartbeat_interval: float = 10.0
+    realtime_ack_timeout: float = 10.0
+    realtime_heartbeat_misses: int = 2
+    realtime_connect_timeout: float = 10.0
+    realtime_close_timeout: float = 5.0
+    realtime_backoff_base: float = 1.0
+    realtime_backoff_cap: float = 60.0
+    realtime_stable_seconds: float = 60.0
+    realtime_event_attempts: int = 5
+    realtime_token_poll: float = 1.0
+    realtime_command_ttl: float = 30.0
+    realtime_clock_skew: float = 30.0
+    realtime_ack_retention: float = 86400.0
 
     def __post_init__(self):
         if (not isinstance(self.robot_id, str) or not self.robot_id.strip()
@@ -78,6 +100,51 @@ class Config:
             _ = u.port
         if self.upload_enabled and (not self.upload_url or not self.token_file):
             raise ValueError('enabled upload requires URL and token_file')
+        self._validate_realtime()
+
+    def _validate_realtime(self):
+        for name in ('realtime_enabled', 'commands_enabled'):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(name + ' must be boolean')
+        for name in ('realtime_url', 'realtime_token_file', 'realtime_ca_file'):
+            value = getattr(self, name)
+            if not isinstance(value, str) or any(ord(c) <= 32 or ord(c) == 127 for c in value):
+                raise ValueError(name + ' must be text without whitespace/control characters')
+            try:
+                value.encode('utf-8')
+            except UnicodeError as exc:
+                raise ValueError(name + ' must be UTF-8') from exc
+        for name in ('realtime_token_file', 'realtime_ca_file'):
+            value = getattr(self, name)
+            if value and (not Path(value).is_absolute() or '..' in Path(value).parts):
+                raise ValueError(name + ' must be absolute without traversal')
+        if self.realtime_url:
+            u = urlsplit(self.realtime_url)
+            if (u.scheme != 'wss' or not u.hostname or u.username or u.password
+                    or u.query or u.fragment or not self.realtime_url.isascii()
+                    or (u.port is not None and not 1 <= u.port <= 65535)):
+                raise ValueError('realtime_url must be credential-free WSS')
+        if self.realtime_enabled and (not self.realtime_url or not self.realtime_token_file):
+            raise ValueError('enabled realtime requires URL and credential file')
+        if self.commands_enabled and not self.realtime_enabled:
+            raise ValueError('commands require enabled realtime')
+        for name in ('realtime_max_message_bytes', 'realtime_max_records',
+                     'realtime_max_state_bytes', 'realtime_work_queue',
+                     'realtime_heartbeat_misses', 'realtime_event_attempts'):
+            if type(getattr(self, name)) is not int or getattr(self, name) <= 0:
+                raise ValueError(name + ' must be a positive integer')
+        for name in ('realtime_heartbeat_interval', 'realtime_ack_timeout',
+                     'realtime_connect_timeout', 'realtime_close_timeout',
+                     'realtime_backoff_base', 'realtime_backoff_cap',
+                     'realtime_stable_seconds', 'realtime_token_poll',
+                     'realtime_command_ttl', 'realtime_clock_skew',
+                     'realtime_ack_retention'):
+            value = getattr(self, name)
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not 0 < value <= 10**9 or not math.isfinite(value)):
+                raise ValueError(name + ' must be finite and positive')
+        if self.realtime_max_message_bytes > 65536 or self.realtime_work_queue > 256:
+            raise ValueError('realtime wire/queue hard limits exceeded')
 
 
 def load_config(path):

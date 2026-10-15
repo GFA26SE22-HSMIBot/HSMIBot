@@ -18,8 +18,23 @@ def main(args=None):
                        help='Journal a genuine saved StepResult; no identifier inference')
     group.add_argument('--retry-key',
                        help='Explicit retry after repair; preserves checksum and attempt budget')
+    group.add_argument('--realtime-status', action='store_true',
+                       help='Read realtime journal counts; never connect or publish')
+    group.add_argument('--realtime-prune-acked', action='store_true',
+                       help='Prune only the acknowledged event prefix older than retention')
     options = parser.parse_args(args)
     config = load_config(options.config)
+    if options.realtime_status or options.realtime_prune_acked:
+        from robot_gateway.realtime_store import RealtimeStore
+        realtime = RealtimeStore(config)
+        try:
+            if options.realtime_prune_acked:
+                realtime.acquire()
+                print(json.dumps({'pruned_through_seq': realtime.prune()}))
+            print(json.dumps({'realtime': realtime.summary()}, sort_keys=True))
+        finally:
+            realtime.close()
+        return 0
     store = Store(config)
     try:
         if options.discover:

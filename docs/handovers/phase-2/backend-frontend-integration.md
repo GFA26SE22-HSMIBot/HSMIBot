@@ -3,6 +3,26 @@
 Status: PROPOSED APIs; MOCK INTEGRATION TESTED against loopback HTTPS only.
 Production Backend/browser and live relay integration remain unverified.
 
+## M4 Realtime v1 — PROPOSED Backend contract
+
+Implement [realtime-gateway-contract.md](realtime-gateway-contract.md), including
+its machine-readable schema and examples. The Gateway client is IMPLEMENTED and
+MOCK INTEGRATION TESTED; the actual Backend WSS service is not implemented here.
+
+Backend authenticates the single robot, owns one live session, persists reliable
+events before ACK, maintains a per-stream committed cursor and reconciles uncertain
+commands before authorizing more work. Backend owns Workflow Executor, business
+validation, persistent workflow state, LOG_EVENT and PUSH_ALERT. Never dispatch
+NOTIFY to ROS, equate transport ACK with execution success, or retry an uncertain
+step under new identifiers to bypass deduplication.
+
+FE obtains online/offline/DEGRADED state, step/cancel evidence and current-zone
+snapshots through Backend's existing application transport. Backend's presence
+timeout determines offline state. No FE-to-ROS or FE-to-robot WSS path is added.
+Show DELIVERY_UNCERTAIN as requiring reconciliation, and show successful cancel
+receipt separately from a terminal StepResult. Media availability remains a
+separate pipeline from StepResult delivery. M4 does not relay MJPEG or binary media.
+
 ## Backend media pipeline
 
 Implement the upload contract in [media-contract.md](media-contract.md). Authenticate

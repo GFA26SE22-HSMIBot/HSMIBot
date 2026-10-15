@@ -59,5 +59,40 @@ fixtures were replaced by source-encoded synthetic data decoded only under /tmp.
 Documentation distinguishes MOCK INTEGRATION TESTED from real Backend/browser or
 hardware E2E. Exact final commands/counts are in test-evidence.md.
 
-Stop after Media v1 report for user review. Commit/push/merge and M4–M8 remain
-unauthorized. Production Backend/browser/hardware E2E is not claimed.
+Media v1 stopped at Gate C for review. That historical delivery did not authorize
+M4. Production Backend/browser/hardware E2E was not claimed.
+
+## 2026-10-16 — M4 approved implementation
+
+User separately approved M4 on `feat/robot-gateway-realtime`, verified baseline
+`d64f8d5`. Initial tracked tree was clean. Unrelated untracked root file
+`tructure"` was inspected safely: 1,562 bytes listing 33 Media source/doc paths,
+mode 0644 UID 1000, SHA-256
+`a3d4df27ccadbd4b6f2ef8c56a15f65e1606ee2197b14f7c42ef4a260e9babbd`.
+It conflicts with no M4 path and is preserved unchanged, excluded from staging.
+
+IMPLEMENTED: strict versioned schema/examples, optional pinned WSS transport,
+TLS/hostname verification, redirect refusal, private-file auth/rotation,
+heartbeat, bounded reconnect, durable separate realtime SQLite inbox/outbox and
+execution guard, intent-before-publish, no command replay, result/cancel forwarding,
+coalesced current-zone snapshots, ACK/resume and controlled status diagnostics.
+Existing GatewayNode owns publication and retains its single result subscriber.
+Backend-owned NOTIFY actions are rejected. Media files/schema/tests are preserved.
+
+Review tightened publication deadline checks, atomic rollback, monotonic result
+state, business-ID reuse, one cancel attempt per execution, negotiation errors,
+UTF-8 wire-size handling, bounded journal shutdown submission and DNS concurrency.
+Tests reproduce uncertain intent/publication restart windows and require fresh
+authorization even for proven NOT_PUBLISHED commands. No command is automatically
+queued on reconnect/restart.
+
+Dependencies were installed only in container `/tmp/robot-gateway-m4-venv` with
+system ROS packages visible. Initial source suite passed 237 tests before final
+boundary additions; final build/package evidence is recorded in test-evidence.md.
+All WSS connections are loopback mocks. ROS tests use domain 199, localhost and
+the explicit isolation guard, with a Fake Agent and no Robot Agent/hardware import.
+
+The Backend protocol is PROPOSED; no production endpoint or credential is created.
+Realtime and commands remain disabled by default; Media upload remains disabled.
+M4 stops at Gate C for review. No commit/push/merge, M5, production service restart,
+image change, actual Backend/browser E2E or hardware E2E is included.

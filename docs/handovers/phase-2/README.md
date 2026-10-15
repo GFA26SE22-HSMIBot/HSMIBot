@@ -1,7 +1,7 @@
-# Phase 2 handover — Robot Gateway Media v1
+# Phase 2 handover — Media v1 and Realtime v1
 
-Scope: M0–M3 on `feat/robot-gateway-media`. M4–M8 are DEFERRED and require
-separate approval and branch confirmation. This directory supersedes the earlier
+Scope: committed M0–M3 Media v1 and approved M4 Realtime v1 on
+`feat/robot-gateway-realtime`, baseline `d64f8d5`. M5–M8 are DEFERRED. This directory supersedes the earlier
 proposed `docs/phase2/` location.
 
 Status vocabulary: PROPOSED, IMPLEMENTED, UNIT TESTED, MOCK INTEGRATION TESTED,
@@ -17,23 +17,32 @@ or production Backend/browser E2E success.
 - STREAM announcements are journaled as DEFERRED; the MJPEG server is unchanged.
 - No Phase 1 source, tests, topics, request/result fields, or lifecycle changes.
 - Upload is disabled in the shipped example. No production URL or token exists.
+- M4 adds outbound authenticated WSS, a separate durable command/event journal,
+  executor-owned ROS publication, heartbeat, resume and uncertainty reporting.
+- Realtime and command publication are independently disabled by default. The
+  existing result subscriber feeds Media and Realtime independently.
 
 Start with [architecture](architecture.md), then [media contract](media-contract.md),
 [Backend/Frontend integration](backend-frontend-integration.md),
 [operations](deployment-and-recovery.md), [test evidence](test-evidence.md),
 [compatibility](compatibility-impact.md), and [open issues](open-issues.md).
+The complete **PROPOSED** Backend WSS contract is in
+[realtime-gateway-contract](realtime-gateway-contract.md), with linked versioned
+JSON Schema and validated examples. No production Backend endpoint is implemented
+or confirmed by this repository.
 
 Media development uses synthetic fixtures and a mock HTTPS Backend. Backend and
 Frontend changes described here are PROPOSED and owned by those teams, not
 implemented in their separate repositories.
 
-M0 inspection is complete. M1–M3 are IMPLEMENTED, UNIT TESTED, MOCK INTEGRATION
+M0 inspection is complete. M1–M3 and M4 are IMPLEMENTED, UNIT TESTED, MOCK INTEGRATION
 TESTED, and ROS INTEGRATION TESTED. Exact Gate C commands/counts are in test evidence;
-the final audit run passed 143 tests with no failures, errors or skips.
+the committed Media baseline was 143 tests. M4 evidence is recorded separately
+from historical Media evidence.
 Production Backend/FE integration is BLOCKED pending confirmed contracts and
 reachability; hardware E2E is DEFERRED. See test evidence for precise boundaries.
 
-## New file inventory
+## Committed Media v1 file inventory
 
 | Paths under ros2_ws/src/robot_gateway | Purpose |
 |---|---|
@@ -49,10 +58,26 @@ reachability; hardware E2E is DEFERRED. See test evidence for precise boundaries
 | test/test_gate_c_audit.py | concurrency, migration, callback and validation regressions |
 | test/media_fixtures.py | source-encoded synthetic test data, decoded only into temporary directories |
 
-Nine new documents in this directory: README, architecture, media-contract,
+Nine documents in the Media v1 baseline: README, architecture, media-contract,
 backend-frontend-integration, deployment-and-recovery, compatibility-impact,
-implementation-log, test-evidence and open-issues. Total new files: 33.
+implementation-log, test-evidence and open-issues. Baseline total: 33 files.
+
+## M4 additions
+
+| Paths under ros2_ws/src/robot_gateway | Purpose |
+|---|---|
+| requirements-realtime.txt | Python 3.10-compatible pinned optional dependency closure |
+| robot_gateway/realtime_protocol.py, protocol/*.json | strict parsing, versioned schema and complete examples |
+| robot_gateway/realtime_store.py, realtime_journal.py | independent SQLite inbox/outbox and bounded persistence worker |
+| robot_gateway/realtime_transport.py, realtime_session.py | TLS/authentication, lifecycle, heartbeat, ACK and resume |
+| robot_gateway/ros_bridge.py | existing-node integration, durable intent, command publication and zone coalescing |
+| test/realtime_helpers.py, mock_realtime_backend.py | temporary test state and loopback TLS Backend |
+| test/test_realtime_{protocol,store,session,wss,ros}.py | focused unit, mock WSS and Fake Agent ROS tests |
+
+Existing config.py, config/gateway.yaml, node.py, cli.py and setup.py receive
+additive changes. Existing Media implementation/tests/schema remain intact.
+The tenth handover document is realtime-gateway-contract.md.
 
 No commits, pushes, merges, production deployment, hardware tests, or runtime
-configuration changes are authorized by this delivery. Gate C requires review
-before committing or starting another phase.
+configuration changes are authorized by this delivery. M4 stops at Gate C,
+READY TO REVIEW; committing or starting M5 requires further approval.

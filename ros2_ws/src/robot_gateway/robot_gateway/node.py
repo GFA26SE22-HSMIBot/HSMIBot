@@ -17,10 +17,12 @@ from robot_gateway.worker import Worker
 
 
 class GatewayNode(Node):
-    def __init__(self, config, transport=None):
+    def __init__(self, config, transport=None, realtime_transport=None):
         super().__init__('robot_gateway')
         self._last_log = {}
         self.config = config
+        self.realtime = None
+        self.realtime_failure = False
         self.store = Store(config)
         self.ingestor = Ingestor(config, self.store, self.log)
         self.worker = Worker(config, self.store, transport or HttpsUploader(config), self.log)
@@ -31,8 +33,15 @@ class GatewayNode(Node):
                              durability=DurabilityPolicy.VOLATILE)
             self.subscription = self.create_subscription(
                 String, '/robot_agent/step_result',
-                lambda msg: self.ingestor.accept(msg.data), qos)
+                self.on_step_result, qos)
             self.health_timer = self.create_timer(30.0, self.health)
+            if config.realtime_enabled:
+                try:
+                    from robot_gateway.ros_bridge import RealtimeBridge
+                    self.realtime = RealtimeBridge(self, config, realtime_transport)
+                except Exception:
+                    self.realtime_failure = True
+                    self.log(event='realtime_unavailable', code='INITIALIZATION_FAILED')
         except BaseException:
             self.worker.close()
             self.store.close()
@@ -40,9 +49,20 @@ class GatewayNode(Node):
             raise
         self.log(event='gateway_started', upload_enabled=config.upload_enabled)
 
+    def on_step_result(self, message):
+        try:
+            self.ingestor.accept(message.data)
+        except Exception:
+            self.log(event='media_ingestion_error', code='HANDLER_FAILED')
+        finally:
+            if self.realtime is not None:
+                self.realtime.observe('step.result', message.data)
+
     def log(self, **fields):
         # Bound repetitive input/duplicate/error logs without retaining event IDs.
         category = fields.get('event', 'unknown')
+        if category == 'realtime_state':
+            category += ':' + fields.get('state', 'unknown')
         now = time.monotonic()
         if category != 'gateway_health' and now - self._last_log.get(category, -1e9) < 1:
             return
@@ -53,9 +73,14 @@ class GatewayNode(Node):
         self.log(event='gateway_health', queue=self.store.summary(),
                  rejected_events=self.ingestor.rejected,
                  worker_alive=self.worker.thread.is_alive())
+        if self.config.realtime_enabled:
+            self.log(event='realtime_health', **(self.realtime.health() if self.realtime else
+                     dict(state='DEGRADED', code='INITIALIZATION_FAILED')))
 
     def close(self):
         self.destroy_subscription(self.subscription)
+        if self.realtime is not None:
+            self.realtime.close()
         self.worker.close()
         self.store.close()
 

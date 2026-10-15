@@ -73,8 +73,8 @@ slow/full storage can delay ingestion or cause an explicit rejected event. Healt
 logs expose rejected counts. There is no ROS acknowledgment back to Agent.
 
 SQLite stores integration delivery state; Backend remains the source of truth for
-workflow/business state. No fleet entities, command transport, business workflow
-executor, or new Step Type exists.
+workflow/business state. Media v1 introduced no command transport. M4 adds the
+transport described below; no fleet entity, workflow executor or new Step Type exists.
 
 File captures are rows in `jobs`. STREAM events live exclusively in
 `announcements`, summarized as DEFERRED; they are never upload jobs. Admission
@@ -91,5 +91,51 @@ Production HTTPS API/auth, storage, FE auth, and Backend tailnet reachability ar
 unconfirmed. No Backend credentials or arbitrary upstream URLs are inferred.
 The gateway has no production endpoint by default. Actual resource contention,
 power-loss durability, browser playback, and hardware compatibility require later
-authorized operational validation. M4–M8 remain DEFERRED, including WSS control,
-map/zone synchronization, mapping lifecycle, enrollment, and natural voice.
+authorized operational validation. M5–M8 remain DEFERRED: map/zone synchronization,
+mapping lifecycle, enrollment, and natural voice.
+
+## M4 implemented architecture
+
+Baseline `d64f8d5`, branch `feat/robot-gateway-realtime`. No Backend service or
+confirmed WSS endpoint exists in this repository. The client implements the
+[PROPOSED protocol](realtime-gateway-contract.md) against a loopback mock.
+
+```text
+Backend Workflow Executor / durable state / NOTIFY
+       ^                         | outbound robot-initiated authenticated WSS
+       | reliable events + ACK   v
+RealtimeSession (one asyncio I/O thread)
+       <-> JournalWorker (one bounded queue and one SQLite thread)
+       <-> realtime.sqlite3: inbox / executions / outbox / latest zone
+       -> bounded publication queue -> existing GatewayNode executor timer
+       -> commit PUBLISH_INTENT -> unchanged ROS step_request/cancel_request
+existing Agent -> existing single step_result subscription
+       -> Media v1 ingestion (unchanged journal/uploader)
+       -> independent Realtime journal submission
+existing cancel_result/current_zone -> Realtime (latest zone coalesced)
+```
+
+Realtime is lazy and optional. Initialization failure reports DEGRADED while
+Media continues. WSS/auth/TLS failures do not modify Media states. New reliable
+events and commands use a separate DB and lock in the persistent state directory.
+There is no second Gateway node or duplicate StepResult subscription.
+
+The ROS executor never waits for WSS or Realtime SQLite work. It consumes a
+completed intent future, rechecks session/arming/deadline under a short publication
+gate, publishes the original request and queues the publication observation.
+Media's existing synchronous callback journal remains unchanged and can delay
+the shared executor on slow storage; hard realtime latency is not claimed.
+
+Transport receipt, publication intent, successful ROS publish and actual Agent
+result are distinct facts. Restart/disconnect never republishes an inbox command.
+RECEIVED becomes NOT_PUBLISHED; intent/published records become DELIVERY_UNCERTAIN.
+Backend must reconcile uncertain execution. Global single-step admission and
+per-execution tombstones prevent a fresh transport ID bypassing the guard.
+Agent acceptance/readiness remains UNKNOWN: its frozen interface has no durable
+acceptance ACK or queryable execution journal.
+
+All original StepResults, including failure/cancellation and nullable identifiers,
+are forwarded without invented fields. Only the outer envelope adds correlation;
+unmatched evidence has correlation_id=null. CancelResult changes the cancellation
+record, never declares the underlying step terminated. Current zone is a bounded
+latest snapshot, not a reliable event history. FE communicates with Backend only.

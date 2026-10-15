@@ -20,3 +20,27 @@ total_timeout: 120.0
 backoff_base: 2.0
 backoff_cap: 300.0
 poll_seconds: 0.5
+
+# M4 is opt-in. No Backend hostname or credential is shipped.
+realtime_enabled: false
+commands_enabled: false
+realtime_url: ''
+realtime_token_file: ''
+realtime_ca_file: ''
+realtime_max_message_bytes: 65536
+realtime_max_records: 10000
+realtime_max_state_bytes: 33554432
+realtime_work_queue: 64
+realtime_heartbeat_interval: 10.0
+realtime_ack_timeout: 10.0
+realtime_heartbeat_misses: 2
+realtime_connect_timeout: 10.0
+realtime_close_timeout: 5.0
+realtime_backoff_base: 1.0
+realtime_backoff_cap: 60.0
+realtime_stable_seconds: 60.0
+realtime_event_attempts: 5
+realtime_token_poll: 1.0
+realtime_command_ttl: 30.0
+realtime_clock_skew: 30.0
+realtime_ack_retention: 86400.0
