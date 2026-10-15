@@ -1,5 +1,10 @@
 # Open issues and deferred work
 
+BE/FE implementation decisions D01–D14, blocking scope and ownership are tracked in
+[integration-handover.md](integration-handover.md). Existing issues below remain
+open until their owners record actual agreement/evidence. Committed Gateway code
+does not confirm production Backend endpoints or completed FE integration.
+
 | Status | Issue / next owner |
 |---|---|
 | BLOCKED | Production upload: Backend must confirm endpoint, proposed receipt/idempotency semantics, authentication provisioning, limits and retention. Mock development is complete independently. |
@@ -18,6 +23,8 @@
 | PROPOSED | Realtime inbox/execution tombstones need reviewed archival before capacity. Explicit ACK-prefix pruning exists; no unsafe automatic command tombstone eviction or uncertainty reset. |
 | KNOWN LIMITATION | Frozen volatile ROS topics have no producer ACK or durable replay. Results missed before journal acceptance cannot be recovered; full disk disarms commands but can lose new evidence. |
 | KNOWN LIMITATION | Agent acceptance/readiness is UNKNOWN; ROS publish success does not prove execution. Link loss does not stop an active step. A successful cancel receipt is not terminal step evidence. |
+| KNOWN LIMITATION | No reconcile/reset API clears a locally uncertain dispatch. Without genuine terminal evidence, continued command execution is blocked pending separately reviewed recovery capability (D07). |
+| KNOWN LIMITATION | Media upload queue/status/failure is not forwarded over WSS. BE/FE cannot infer robot upload progress from heartbeat or asset absence (D13). |
 | DEFERRED | Hardware/production Backend validation of M4, resource coexistence, actual power-loss and deployment supervision require separate approval. |
 | DEFERRED | M5 maps/pose/path/zones, M6 mapping sessions, M7 enrollment/recognition synchronization, M8 natural voice. No code or detailed contracts authorized now. |
 

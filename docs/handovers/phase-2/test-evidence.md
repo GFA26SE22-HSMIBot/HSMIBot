@@ -275,3 +275,73 @@ latency/load, hard power-loss guarantees, Nav2/camera coexistence or hardware sa
 The frozen volatile ROS interface has a pre-journal loss window. Backend must
 implement the PROPOSED contract and uncertain-delivery reconciliation before
 production arming. Hardware and production E2E remain DEFERRED.
+
+## BE/FE handover preparation — offline documentation validation
+
+Inspected commit `a9f6f31`, 2026-10-16. **Documentation validation only**: the
+historical 248 package tests/build above were not rerun in this task. No dependency
+installation, ROS initialization, network connection, Docker operation, runtime
+database, media file or hardware action was required. Existing host Python
+jsonschema/YAML libraries and PYTHONDONTWRITEBYTECODE=1 were used.
+
+| Offline check | Actual result |
+|---|---|
+| examples/realtime.json | 21 complete envelopes pass unchanged runtime schema + validate(); all 13 message types covered |
+| Committed fixture comparison | First 15 messages exactly equal the committed protocol examples |
+| BE message direction/session and command policy | Applicable examples pass parse(); command deadlines/actions pass at their illustrative timestamp |
+| Original result/cancel/zone payloads | Applicable examples pass runtime ros_payload() without rewriting |
+| examples/media.json | Two metadata objects + four 200/201 receipts pass documentation schema; exact source fixture sizes/hashes/keys match |
+| Actual upload serialization | Two passes through HttpsUploader with in-memory HTTPSConnection/token adapters; multipart metadata, binary bytes, filenames, MIME, length, key and parsed receipt match examples |
+| Unicode idempotency vector | Compact ASCII-escaped identity bytes and SHA-256 match |
+| STREAM example | Normalizer yields media_id=null; output has no file_path, binary upload example or fabricated media_id |
+| examples/frontend.json | 24 proposed response bodies, one cancel request body and six application events pass documentation schema |
+| FE privacy boundary | Examples contain no file_path/stream_url; two negative schema checks reject these fields in result_summary.output; raw result remains a separate private BE audit object |
+| Schema self-validation | Existing realtime schema and new integration.schema.json pass Draft202012Validator.check_schema |
+| Source defaults | Config and shipped YAML both keep upload/realtime/commands false, with URLs/token paths empty |
+
+The upload adapter captures bytes in memory and returns a fixture receipt; it
+does not send HTTP or retest TLS. FE schema validation proves internal consistency
+of a PROPOSED application model, not BE acceptance or implementation. Equality,
+checksums and transport/session rules were checked separately because JSON Schema
+alone cannot establish those semantics. Runtime/source/config/tests remain unchanged.
+
+Minimal schema/payload recheck from the repository root, using existing approved
+Python libraries (do not install missing dependencies implicitly):
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ros2_ws/src/robot_gateway python3 - <<'PY'
+import json
+from pathlib import Path
+from jsonschema import Draft202012Validator, FormatChecker
+from robot_gateway.realtime_protocol import validate
+
+root = Path('docs/handovers/phase-2/examples')
+schema = json.loads((root / 'integration.schema.json').read_text())
+Draft202012Validator.check_schema(schema)
+def check(name, value):
+    Draft202012Validator(
+        {'$ref': '#/$defs/' + name, '$defs': schema['$defs']},
+        format_checker=FormatChecker()).validate(value)
+for message in json.loads((root / 'realtime.json').read_text())['messages']:
+    validate(message)
+for case in json.loads((root / 'media.json').read_text())['cases']:
+    check('uploadMetadata', case['request']['metadata'])
+    for response in ('new_response', 'duplicate_response'):
+        check('uploadReceipt', case[response]['body'])
+frontend = json.loads((root / 'frontend.json').read_text())
+for case in frontend['cases']:
+    check(case['response_schema'], case['response'])
+    if 'request_schema' in case:
+        check(case['request_schema'], case['request']['body'])
+for event in frontend['application_events']:
+    check('applicationEvent', event)
+print('Documentation schema examples: PASS')
+PY
+```
+
+Source/content verification additionally decoded existing synthetic fixtures into
+memory, called parse_result, compared exact SHA-256/keys, and intercepted actual
+uploader serialization with unittest.mock.patch. No generated binary fixture was
+written. Relative documentation links, JSON syntax, whitespace and Git scope were
+also checked. Full real BE/FE acceptance remains the NOT RUN stages in
+[integration-acceptance.md](integration-acceptance.md).

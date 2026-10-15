@@ -1,6 +1,8 @@
 # Deployment, security and recovery
 
-Status: IMPLEMENTED tooling; production deployment DEFERRED pending Gate C review.
+Status: M0–M4 tooling committed; production deployment remains unverified and requires
+separate approval. The [integration kit](integration-handover.md) lists deployment
+inputs and staged feature gates; this documentation task installs nothing.
 
 ## Configuration and process
 

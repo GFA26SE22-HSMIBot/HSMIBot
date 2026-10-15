@@ -1,7 +1,7 @@
 # Phase 2 handover — Media v1 and Realtime v1
 
-Scope: committed M0–M3 Media v1 and approved M4 Realtime v1 on
-`feat/robot-gateway-realtime`, baseline `d64f8d5`. M5–M8 are DEFERRED. This directory supersedes the earlier
+Scope: committed M0–M3 Media v1 (`d64f8d5`) and M4 Realtime v1 (`a9f6f31`) on
+`feat/robot-gateway-realtime`. M5–M8 are DEFERRED. This directory supersedes the earlier
 proposed `docs/phase2/` location.
 
 Status vocabulary: PROPOSED, IMPLEMENTED, UNIT TESTED, MOCK INTEGRATION TESTED,
@@ -22,7 +22,12 @@ or production Backend/browser E2E success.
 - Realtime and command publication are independently disabled by default. The
   existing result subscriber feeds Media and Realtime independently.
 
-Start with [architecture](architecture.md), then [media contract](media-contract.md),
+**BE/FE developers: start with the [implementation handover kit](integration-handover.md).**
+It links dedicated Backend realtime/media guides, Frontend requirements, complete
+validated JSON examples, deployment inputs, ownership/decision tables and a staged
+E2E acceptance plan. BE-facing and FE-facing APIs remain PROPOSED until team agreement.
+
+For implementation background read [architecture](architecture.md), then [media contract](media-contract.md),
 [Backend/Frontend integration](backend-frontend-integration.md),
 [operations](deployment-and-recovery.md), [test evidence](test-evidence.md),
 [compatibility](compatibility-impact.md), and [open issues](open-issues.md).
@@ -76,8 +81,11 @@ implementation-log, test-evidence and open-issues. Baseline total: 33 files.
 
 Existing config.py, config/gateway.yaml, node.py, cli.py and setup.py receive
 additive changes. Existing Media implementation/tests/schema remain intact.
-The tenth handover document is realtime-gateway-contract.md.
+M4 added the tenth handover document, realtime-gateway-contract.md. The BE/FE kit
+adds the dedicated guides and example/schema directory linked above.
 
-No commits, pushes, merges, production deployment, hardware tests, or runtime
-configuration changes are authorized by this delivery. M4 stops at Gate C,
-READY TO REVIEW; committing or starting M5 requires further approval.
+M0–M4 are now committed; the user reports they were pushed. Historical Gate C
+records below retain their original evidence/context. This handover-preparation
+task changes Phase 2 documentation only and stops for review, with no commit,
+push, merge, dependency installation, deployment, service restart or hardware action.
+Integration guides/example schemas do not implement Backend/Frontend services or M5.

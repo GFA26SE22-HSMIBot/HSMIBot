@@ -74,3 +74,11 @@ The new Gateway journal has a transactional migration for the initial uncommitte
 schema: legacy STREAM rows move out of jobs; a source-path index supports safe
 discovery. Original keys, file jobs and attempt counts are preserved. This does
 not modify Robot Agent storage or business contracts.
+
+## BE/FE handover preparation at a9f6f31
+
+Documentation-only guides, JSON examples and a documentation schema clarify the
+committed implementation and proposed BE/FE contracts. No Robot Agent/Gateway
+runtime, tests, config, ROS interface, feature default, dependency or Docker file is
+changed. Documentation schemas are not installed or used by Gateway runtime.
+Original results remain unchanged; application projections belong to Backend.

@@ -2,6 +2,12 @@
 
 Status: existing ROS contract VERIFIED; new HTTPS/FE APIs PROPOSED.
 
+The [Backend media implementation guide](backend-media-integration.md) specifies
+durable storage/concurrency and secure FE access requirements. Complete exact
+synthetic JPEG/MP4 metadata, receipts, keys and hashes are in
+[examples/media.json](examples/media.json). Its documentation-only schema does not
+change Gateway runtime validation. Application API examples remain PROPOSED.
+
 ## Existing input: unchanged
 
 Topic `/robot_agent/step_result`, std_msgs/msg/String with JSON:
@@ -95,8 +101,9 @@ so replaced files cannot silently create a second asset under the same identity.
 408/429/5xx and network failures are retryable within six attempts. 429 respects
 bounded Retry-After. Other non-200/201 statuses, including redirects and 4xx, fail.
 401/403 require credential repair plus explicit operator retry within the original
-budget; no retry storm or automatic credential acquisition. Malformed receipts
-are retryable with the same key. Response bodies and Authorization are not logged.
+budget; no retry storm or automatic credential acquisition. Malformed JSON or
+mismatching receipts are retryable with the same key. Responses above 16 KiB are
+permanent response_too_large failures. Response bodies and Authorization are not logged.
 
 ## Gateway states
 

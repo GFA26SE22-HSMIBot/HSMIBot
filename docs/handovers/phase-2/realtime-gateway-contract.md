@@ -4,6 +4,12 @@ Status: implementation in this repository; protocol and endpoint remain PROPOSED
 until Backend agrees. Tests use a mock WSS service and a Fake Agent. Production
 Backend, browser, hardware and operational deployment are not verified.
 
+Backend implementation algorithms and current recovery limits are detailed in
+[backend-realtime-integration.md](backend-realtime-integration.md). Complete
+additional envelope cases are in [examples/realtime.json](examples/realtime.json),
+checked against the unchanged runtime schema/parser. See the
+[handover kit](integration-handover.md) for ownership and decisions requiring agreement.
+
 ## Ownership and endpoint
 
 Exactly one robot. Backend owns Workflow Executor, durable workflow/business state,
@@ -262,6 +268,13 @@ rule, or await Agent evidence. Never interpret disconnect, missing result, timeo
 or publish return as proof that execution did not happen. No API can atomically
 commit SQLite and ROS publication or reconstruct a missed volatile ROS event.
 Agent restart also loses its in-memory workflow context; no rehydration is claimed.
+
+There is no implemented reconcile/reset message or CLI. Without genuine terminal
+Agent evidence, a local DELIVERY_UNCERTAIN dispatch keeps the global step guard
+blocked; Backend-only state changes or allow_new_steps=true do not clear it.
+Escalate missing-evidence recovery for separate design/review. Terminal result
+ingestion sends the original result event and updates the local command record;
+it does not emit an additional RESULT_OBSERVED command.status event.
 
 ## Errors and Backend obligations
 

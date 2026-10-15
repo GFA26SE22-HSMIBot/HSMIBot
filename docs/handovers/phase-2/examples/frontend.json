@@ -1,0 +1,547 @@
+{
+  "status": "PROPOSED",
+  "note": "Unimplemented application route/projection examples, same-origin session auth; paths and event transport require BE/FE agreement.",
+  "cases": [
+    {
+      "name": "robot-online",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/robot/status"
+      },
+      "http_status": 200,
+      "response_schema": "robotStatus",
+      "response": {
+        "schema_version": 1,
+        "robot_id": "hsmibot",
+        "connection_status": "ONLINE",
+        "last_seen_at": "2026-10-16T08:00:10Z",
+        "commands_ready": false,
+        "agent_readiness": "UNKNOWN",
+        "zone": {
+          "map_id": "map_classroom_2",
+          "zone_id": null,
+          "zone_name": null,
+          "x": 1.2,
+          "y": 2.4
+        },
+        "zone_observed_at": "2026-10-16T08:00:00Z"
+      }
+    },
+    {
+      "name": "robot-offline",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/robot/status"
+      },
+      "http_status": 200,
+      "response_schema": "robotStatus",
+      "response": {
+        "schema_version": 1,
+        "robot_id": "hsmibot",
+        "connection_status": "OFFLINE",
+        "last_seen_at": "2026-10-16T08:00:10Z",
+        "commands_ready": false,
+        "agent_readiness": "UNKNOWN",
+        "zone": {
+          "map_id": "map_classroom_2",
+          "zone_id": null,
+          "zone_name": null,
+          "x": 1.2,
+          "y": 2.4
+        },
+        "zone_observed_at": "2026-10-16T08:00:00Z"
+      }
+    },
+    {
+      "name": "robot-degraded",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/robot/status"
+      },
+      "http_status": 200,
+      "response_schema": "robotStatus",
+      "response": {
+        "schema_version": 1,
+        "robot_id": "hsmibot",
+        "connection_status": "DEGRADED",
+        "last_seen_at": "2026-10-16T08:00:10Z",
+        "commands_ready": false,
+        "agent_readiness": "UNKNOWN",
+        "zone": {
+          "map_id": "map_classroom_2",
+          "zone_id": null,
+          "zone_name": null,
+          "x": 1.2,
+          "y": 2.4
+        },
+        "zone_observed_at": "2026-10-16T08:00:00Z"
+      }
+    },
+    {
+      "name": "workflow-step-success",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workflows/wf-test/steps/step-test"
+      },
+      "http_status": 200,
+      "response_schema": "workflowStep",
+      "response": {
+        "workflow_id": "wf-test",
+        "step_id": "step-test",
+        "command_id": "command-001",
+        "delivery_state": "RESULT_OBSERVED",
+        "execution_status": "SUCCEEDED",
+        "cancel_state": "NONE",
+        "media_assets": [
+          "asset-video"
+        ],
+        "result_summary": {
+          "workflow_id": "wf-test",
+          "step_id": "step-test",
+          "status": "SUCCEEDED",
+          "output": {
+            "action": "CAPTURE_MEDIA",
+            "mode": "VIDEO",
+            "width": 32,
+            "height": 32,
+            "topic": "/aurora/rgb/image_raw",
+            "media_id": "sample",
+            "size_bytes": 1022,
+            "encoding": "mp4v",
+            "container": "mp4",
+            "frames": 10,
+            "fps": 10.0,
+            "duration_seconds": 1.0,
+            "requested_duration_seconds": 1.0
+          },
+          "error": null
+        }
+      }
+    },
+    {
+      "name": "workflow-step-uncertain",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/workflows/wf-test/steps/step-test"
+      },
+      "http_status": 200,
+      "response_schema": "workflowStep",
+      "response": {
+        "workflow_id": "wf-test",
+        "step_id": "step-test",
+        "command_id": "command-001",
+        "delivery_state": "DELIVERY_UNCERTAIN",
+        "execution_status": "UNKNOWN",
+        "cancel_state": "UNCERTAIN",
+        "media_assets": [],
+        "result_summary": null
+      }
+    },
+    {
+      "name": "cancel-request",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/workflows/wf-test/steps/step-test/cancel",
+        "body": {
+          "request_id": "ui-cancel-001"
+        }
+      },
+      "http_status": 202,
+      "response_schema": "cancelAccepted",
+      "response": {
+        "request_id": "ui-cancel-001",
+        "command_id": "cancel-001",
+        "status": "REQUESTED"
+      },
+      "request_schema": "cancelRequest"
+    },
+    {
+      "name": "gallery",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media?workflow_id=wf-test&step_id=step-test"
+      },
+      "http_status": 200,
+      "response_schema": "gallery",
+      "response": {
+        "items": [
+          {
+            "asset_id": "asset-video",
+            "workflow_id": "wf-test",
+            "step_id": "step-test",
+            "source_media_id": "sample",
+            "mode": "VIDEO",
+            "mime_type": "video/mp4",
+            "size_bytes": 1022,
+            "sha256": "c1f57beb3d3033deb71c881714665b3c1d9e5751179ecd2ae4775f6ac94d619c",
+            "processing_status": "READY",
+            "original_url": "/api/v1/media/asset-video/original",
+            "thumbnail_url": null,
+            "poster_url": "/api/v1/media/asset-video/poster",
+            "playback_url": "/api/v1/media/asset-video/playback",
+            "urls_expire_at": null
+          },
+          {
+            "asset_id": "asset-snapshot",
+            "workflow_id": "wf-test",
+            "step_id": "step-test",
+            "source_media_id": "sample",
+            "mode": "SNAPSHOT",
+            "mime_type": "image/jpeg",
+            "size_bytes": 647,
+            "sha256": "f9dc49bbe7b9827b9da334080ef5284c92ab5bdcf126ef2ce2da9eb8e7bebd6b",
+            "processing_status": "READY",
+            "original_url": "/api/v1/media/asset-snapshot/original",
+            "thumbnail_url": "/api/v1/media/asset-snapshot/thumbnail",
+            "poster_url": null,
+            "playback_url": null,
+            "urls_expire_at": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "video-asset",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/asset-video"
+      },
+      "http_status": 200,
+      "response_schema": "mediaAsset",
+      "response": {
+        "asset_id": "asset-video",
+        "workflow_id": "wf-test",
+        "step_id": "step-test",
+        "source_media_id": "sample",
+        "mode": "VIDEO",
+        "mime_type": "video/mp4",
+        "size_bytes": 1022,
+        "sha256": "c1f57beb3d3033deb71c881714665b3c1d9e5751179ecd2ae4775f6ac94d619c",
+        "processing_status": "READY",
+        "original_url": "/api/v1/media/asset-video/original",
+        "thumbnail_url": null,
+        "poster_url": "/api/v1/media/asset-video/poster",
+        "playback_url": "/api/v1/media/asset-video/playback",
+        "urls_expire_at": null
+      }
+    },
+    {
+      "name": "asset-stored",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/asset-video"
+      },
+      "http_status": 200,
+      "response_schema": "mediaAsset",
+      "response": {
+        "asset_id": "asset-video",
+        "workflow_id": "wf-test",
+        "step_id": "step-test",
+        "source_media_id": "sample",
+        "mode": "VIDEO",
+        "mime_type": "video/mp4",
+        "size_bytes": 1022,
+        "sha256": "c1f57beb3d3033deb71c881714665b3c1d9e5751179ecd2ae4775f6ac94d619c",
+        "processing_status": "STORED",
+        "original_url": "/api/v1/media/asset-video/original",
+        "thumbnail_url": null,
+        "poster_url": null,
+        "playback_url": null,
+        "urls_expire_at": null
+      }
+    },
+    {
+      "name": "asset-processing",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/asset-video"
+      },
+      "http_status": 200,
+      "response_schema": "mediaAsset",
+      "response": {
+        "asset_id": "asset-video",
+        "workflow_id": "wf-test",
+        "step_id": "step-test",
+        "source_media_id": "sample",
+        "mode": "VIDEO",
+        "mime_type": "video/mp4",
+        "size_bytes": 1022,
+        "sha256": "c1f57beb3d3033deb71c881714665b3c1d9e5751179ecd2ae4775f6ac94d619c",
+        "processing_status": "PROCESSING",
+        "original_url": "/api/v1/media/asset-video/original",
+        "thumbnail_url": null,
+        "poster_url": null,
+        "playback_url": null,
+        "urls_expire_at": null
+      }
+    },
+    {
+      "name": "asset-failed",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/asset-video"
+      },
+      "http_status": 200,
+      "response_schema": "mediaAsset",
+      "response": {
+        "asset_id": "asset-video",
+        "workflow_id": "wf-test",
+        "step_id": "step-test",
+        "source_media_id": "sample",
+        "mode": "VIDEO",
+        "mime_type": "video/mp4",
+        "size_bytes": 1022,
+        "sha256": "c1f57beb3d3033deb71c881714665b3c1d9e5751179ecd2ae4775f6ac94d619c",
+        "processing_status": "FAILED",
+        "original_url": "/api/v1/media/asset-video/original",
+        "thumbnail_url": null,
+        "poster_url": null,
+        "playback_url": null,
+        "urls_expire_at": null
+      }
+    },
+    {
+      "name": "live-not_configured",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/camera/live/status"
+      },
+      "http_status": 200,
+      "response_schema": "liveStatus",
+      "response": {
+        "status": "NOT_CONFIGURED",
+        "viewer_url": null,
+        "last_frame_at": null,
+        "reason_code": "SOURCE_NOT_CONFIGURED"
+      }
+    },
+    {
+      "name": "live-unavailable",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/camera/live/status"
+      },
+      "http_status": 200,
+      "response_schema": "liveStatus",
+      "response": {
+        "status": "UNAVAILABLE",
+        "viewer_url": null,
+        "last_frame_at": null,
+        "reason_code": "SOURCE_UNAVAILABLE"
+      }
+    },
+    {
+      "name": "live-starting",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/camera/live/status"
+      },
+      "http_status": 200,
+      "response_schema": "liveStatus",
+      "response": {
+        "status": "STARTING",
+        "viewer_url": null,
+        "last_frame_at": null,
+        "reason_code": "SOURCE_STARTING"
+      }
+    },
+    {
+      "name": "live-live",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/camera/live/status"
+      },
+      "http_status": 200,
+      "response_schema": "liveStatus",
+      "response": {
+        "status": "LIVE",
+        "viewer_url": "/api/v1/camera/live",
+        "last_frame_at": "2026-10-16T08:00:00Z",
+        "reason_code": null
+      }
+    },
+    {
+      "name": "live-stale",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/camera/live/status"
+      },
+      "http_status": 200,
+      "response_schema": "liveStatus",
+      "response": {
+        "status": "STALE",
+        "viewer_url": null,
+        "last_frame_at": "2026-10-16T08:00:00Z",
+        "reason_code": "SOURCE_STALE"
+      }
+    },
+    {
+      "name": "application-error-401",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/asset-video"
+      },
+      "http_status": 401,
+      "response_schema": "applicationError",
+      "response": {
+        "code": "AUTH_REQUIRED",
+        "message": "Illustrative controlled application error",
+        "retryable": false
+      }
+    },
+    {
+      "name": "application-error-403",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/asset-video"
+      },
+      "http_status": 403,
+      "response_schema": "applicationError",
+      "response": {
+        "code": "ACCESS_DENIED",
+        "message": "Illustrative controlled application error",
+        "retryable": false
+      }
+    },
+    {
+      "name": "application-error-404",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/asset-video"
+      },
+      "http_status": 404,
+      "response_schema": "applicationError",
+      "response": {
+        "code": "ASSET_NOT_FOUND",
+        "message": "Illustrative controlled application error",
+        "retryable": false
+      }
+    },
+    {
+      "name": "application-error-410",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/asset-video"
+      },
+      "http_status": 410,
+      "response_schema": "applicationError",
+      "response": {
+        "code": "ASSET_DELETED",
+        "message": "Illustrative controlled application error",
+        "retryable": false
+      }
+    },
+    {
+      "name": "application-error-409",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/asset-video"
+      },
+      "http_status": 409,
+      "response_schema": "applicationError",
+      "response": {
+        "code": "EXECUTION_UNCERTAIN",
+        "message": "Illustrative controlled application error",
+        "retryable": false
+      }
+    },
+    {
+      "name": "application-error-429",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/asset-video"
+      },
+      "http_status": 429,
+      "response_schema": "applicationError",
+      "response": {
+        "code": "RATE_LIMITED",
+        "message": "Illustrative controlled application error",
+        "retryable": true
+      }
+    },
+    {
+      "name": "application-error-503",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/asset-video"
+      },
+      "http_status": 503,
+      "response_schema": "applicationError",
+      "response": {
+        "code": "SERVICE_UNAVAILABLE",
+        "message": "Illustrative controlled application error",
+        "retryable": true
+      }
+    },
+    {
+      "name": "jpeg-asset",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/asset-snapshot"
+      },
+      "http_status": 200,
+      "response_schema": "mediaAsset",
+      "response": {
+        "asset_id": "asset-snapshot",
+        "workflow_id": "wf-test",
+        "step_id": "step-test",
+        "source_media_id": "sample",
+        "mode": "SNAPSHOT",
+        "mime_type": "image/jpeg",
+        "size_bytes": 647,
+        "sha256": "f9dc49bbe7b9827b9da334080ef5284c92ab5bdcf126ef2ce2da9eb8e7bebd6b",
+        "processing_status": "READY",
+        "original_url": "/api/v1/media/asset-snapshot/original",
+        "thumbnail_url": "/api/v1/media/asset-snapshot/thumbnail",
+        "poster_url": null,
+        "playback_url": null,
+        "urls_expire_at": null
+      }
+    }
+  ],
+  "application_events": [
+    {
+      "schema_version": 1,
+      "event_id": "app-event-1",
+      "type": "robot.status_changed",
+      "occurred_at": "2026-10-16T08:00:10Z",
+      "resource_id": "hsmibot"
+    },
+    {
+      "schema_version": 1,
+      "event_id": "app-event-2",
+      "type": "workflow.step_updated",
+      "occurred_at": "2026-10-16T08:00:10Z",
+      "resource_id": "wf-test/step-test"
+    },
+    {
+      "schema_version": 1,
+      "event_id": "app-event-3",
+      "type": "media.available",
+      "occurred_at": "2026-10-16T08:00:10Z",
+      "resource_id": "asset-video"
+    },
+    {
+      "schema_version": 1,
+      "event_id": "app-event-4",
+      "type": "media.processing_failed",
+      "occurred_at": "2026-10-16T08:00:10Z",
+      "resource_id": "asset-video"
+    },
+    {
+      "schema_version": 1,
+      "event_id": "app-event-5",
+      "type": "media.deleted",
+      "occurred_at": "2026-10-16T08:00:10Z",
+      "resource_id": "asset-video"
+    },
+    {
+      "schema_version": 1,
+      "event_id": "app-event-6",
+      "type": "camera.status_changed",
+      "occurred_at": "2026-10-16T08:00:10Z",
+      "resource_id": "hsmibot"
+    }
+  ]
+}

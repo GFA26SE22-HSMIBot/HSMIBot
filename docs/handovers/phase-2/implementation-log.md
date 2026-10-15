@@ -96,3 +96,20 @@ The Backend protocol is PROPOSED; no production endpoint or credential is create
 Realtime and commands remain disabled by default; Media upload remains disabled.
 M4 stops at Gate C for review. No commit/push/merge, M5, production service restart,
 image change, actual Backend/browser E2E or hardware E2E is included.
+
+## 2026-10-16 — BE/FE handover preparation
+
+Verified local branch feat/robot-gateway-realtime and committed M4 a9f6f31; user
+reports M0–M4 pushed. Initial tracked tree clean; unrelated root `tructure"`
+remains untouched. Inspected actual Gateway implementation/config/schema, mock
+WSS/HTTPS fixtures and existing handovers. Created dedicated integration,
+Backend realtime/media, Frontend and staged acceptance guides plus complete JSON
+examples/documentation schema. Runtime schemas/code/tests were not changed.
+
+Clarified two concrete limitations: no local uncertain-command reset contract,
+and no Media upload-state channel to BE/FE. Added source-accurate receipt-size,
+resume, terminal-result and application projection requirements. New APIs remain
+PROPOSED; existing robot behavior is CONFIRMED from source, not Backend agreement.
+Offline documentation validation evidence is recorded in test-evidence.md.
+No dependency install, Docker/service operation, hardware, commit, push or merge
+was performed. Stop for documentation review.

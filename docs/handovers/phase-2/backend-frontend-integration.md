@@ -1,7 +1,14 @@
 # Backend and Frontend handover
 
-Status: PROPOSED APIs; MOCK INTEGRATION TESTED against loopback HTTPS only.
+Status: PROPOSED APIs; Gateway MOCK INTEGRATION TESTED against loopback HTTPS/WSS.
 Production Backend/browser and live relay integration remain unverified.
+
+Implementation-ready kit: [handover and ownership/decisions](integration-handover.md),
+[Backend realtime guide](backend-realtime-integration.md),
+[Backend media guide](backend-media-integration.md),
+[Frontend guide](frontend-integration.md), and [acceptance plan](integration-acceptance.md).
+Complete examples and their validation boundaries are linked from those guides.
+This document remains the cross-cutting media/relay overview.
 
 ## M4 Realtime v1 — PROPOSED Backend contract
 
