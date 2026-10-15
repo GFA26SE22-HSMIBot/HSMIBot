@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from robot_agent.adapters.text_command import TextCommandCanceled
+from robot_agent.adapters.voice_command import VoiceCommandCanceled
 from robot_agent.models import StepResult
 from robot_agent.steps.base import BaseStep
 
@@ -10,9 +11,10 @@ from robot_agent.steps.base import BaseStep
 class CommunicateStep(BaseStep):
     """Wait for a command from a supported physical or external input."""
 
-    def __init__(self, text_adapter):
-        """Inject the ROS text adapter for unit testing."""
+    def __init__(self, text_adapter, voice_adapter=None):
+        """Inject the TEXT and optional WonderEcho VOICE adapters."""
         self._text_adapter = text_adapter
+        self._voice_adapter = voice_adapter
 
     @property
     def step_type(self):
@@ -27,8 +29,11 @@ class CommunicateStep(BaseStep):
             params = request.params
             if not isinstance(params, dict):
                 raise ValueError("params must be an object")
-            if params.get("input_type") != "TEXT":
-                raise RuntimeError("Only TEXT input is configured; VOICE is unavailable")
+            input_type = params.get("input_type")
+            if input_type not in ("TEXT", "VOICE"):
+                raise ValueError("input_type must be TEXT or VOICE")
+            if input_type == "VOICE" and self._voice_adapter is None:
+                raise RuntimeError("VOICE backend is not configured")
             source_type = params.get("source_type")
             if source_type is not None and source_type not in (
                     "MEMBER", "STRANGER"):
@@ -42,13 +47,17 @@ class CommunicateStep(BaseStep):
             }
             if unknown:
                 raise ValueError("Unsupported COMMUNICATE params: " + ", ".join(sorted(unknown)))
-            received = self._text_adapter.receive(
+            if input_type == "VOICE":
+                adapter = self._voice_adapter
+            else:
+                adapter = self._text_adapter
+            received = adapter.receive(
                 timeout_seconds=timeout_seconds, source_type=source_type
             )
             return StepResult.success(request.step_id, {
                 "action": "RECEIVE_COMMAND", **received
             })
-        except TextCommandCanceled as exc:
+        except (TextCommandCanceled, VoiceCommandCanceled) as exc:
             return StepResult.canceled(request.step_id, error=str(exc))
         except Exception as exc:
             return StepResult.failure(request.step_id, str(exc))

@@ -22,6 +22,9 @@ from robot_agent.adapters.vision_result import VisionResultAdapter
 from robot_agent.adapters.face_recognition_result import FaceRecognitionResultAdapter
 from robot_agent.adapters.motion_result import MotionResultAdapter
 from robot_agent.adapters.text_command import TextCommandAdapter
+from robot_agent.adapters.voice_command import WonderEchoVoiceAdapter
+from robot_agent.adapters.wonderecho_preset_audio import WonderEchoPresetAudioAdapter
+from robot_agent.adapters.espeak_dynamic_tts import EspeakDynamicTTSAdapter
 from robot_agent.adapters.notification import UnconfiguredNotificationAdapter
 from robot_agent.dispatcher import WorkflowDispatcher
 from robot_agent.models import StepRequest, StepResult, WorkflowContext
@@ -55,6 +58,16 @@ class RobotAgentNode(Node):
         self._recognition = FaceRecognitionResultAdapter(self)
         self._motion = MotionResultAdapter(self)
         self._text_command = TextCommandAdapter(self)
+        # Lazy import lets TEXT continue to work without optional I2C libs.
+        try:
+            from robot_agent.adapters.wonderecho_i2c import WonderEchoI2C
+            self._wonderecho = WonderEchoI2C()
+        except (ImportError, OSError) as exc:
+            self.get_logger().warning(
+                f"WonderEcho backend unavailable: {exc}"
+            )
+            self._wonderecho = None
+        self._voice_command = WonderEchoVoiceAdapter(self._wonderecho)
 
         package_share = get_package_share_directory(
             "robot_agent"
@@ -90,8 +103,15 @@ class RobotAgentNode(Node):
         )
 
         registry.register(ConditionStep())
-        registry.register(CommunicateStep(self._text_command))
-        registry.register(ExecuteActionStep(self._camera))
+        registry.register(CommunicateStep(
+            self._text_command, voice_adapter=self._voice_command
+        ))
+        registry.register(ExecuteActionStep(
+            self._camera,
+            audio_adapter=WonderEchoPresetAudioAdapter(
+                self._wonderecho, dynamic_tts=EspeakDynamicTTSAdapter(),
+            ),
+        ))
         registry.register(NotifyStep(UnconfiguredNotificationAdapter()))
 
         self._dispatcher = WorkflowDispatcher(registry)
@@ -102,6 +122,7 @@ class RobotAgentNode(Node):
         self._active_step_id: Optional[str] = None
         self._active_workflow_id: Optional[str] = None
         self._active_step_type: Optional[str] = None
+        self._active_communicate_input_type: Optional[str] = None
         self._completed_steps: Dict[str, set[str]] = {}
 
         # Execute only one workflow step at a time for now.
@@ -166,6 +187,7 @@ class RobotAgentNode(Node):
         self._recognition.close()
         self._motion.close()
         self._text_command.close()
+        self._voice_command.close()
         self._worker.shutdown(
             wait=True,
             cancel_futures=True,
@@ -277,6 +299,11 @@ class RobotAgentNode(Node):
                 self._active_step_id = request.step_id
                 self._active_workflow_id = workflow_id
                 self._active_step_type = request.step_type
+                self._active_communicate_input_type = (
+                    request.params.get("input_type")
+                    if request.step_type == "COMMUNICATE"
+                    and isinstance(request.params, dict) else None
+                )
 
         if duplicate:
             result = StepResult.failure(
@@ -324,7 +351,12 @@ class RobotAgentNode(Node):
         )
 
         if request.step_type == "COMMUNICATE":
-            self._text_command.prepare()
+            input_type = (request.params.get("input_type")
+                          if isinstance(request.params, dict) else None)
+            if input_type == "TEXT":
+                self._text_command.prepare()
+            elif input_type == "VOICE":
+                self._voice_command.prepare()
 
         self._worker.submit(
             self._execute_step,
@@ -374,6 +406,7 @@ class RobotAgentNode(Node):
             active_workflow_id = self._active_workflow_id
             active_step_id = self._active_step_id
             active_step_type = self._active_step_type
+            active_input_type = self._active_communicate_input_type
 
         if active_step_id is None:
             self._publish_cancel_result(
@@ -402,12 +435,15 @@ class RobotAgentNode(Node):
             return
 
         if active_step_type == "COMMUNICATE":
-            accepted = self._text_command.cancel_pending()
+            adapter = (self._voice_command if active_input_type == "VOICE"
+                       else self._text_command)
+            accepted = adapter.cancel_pending()
+            modality = "VOICE" if active_input_type == "VOICE" else "TEXT"
             self._publish_cancel_result(
                 workflow_id=workflow_id, step_id=step_id,
                 success=accepted,
-                message=("TEXT command cancellation requested" if accepted
-                         else "No pending TEXT command to cancel"),
+                message=(f"{modality} command cancellation requested" if accepted
+                         else f"No pending {modality} command to cancel"),
                 data={},
             )
             return
@@ -459,6 +495,10 @@ class RobotAgentNode(Node):
                 context=context,
             )
 
+            if request.step_type == "COMMUNICATE":
+                self._text_command.finish_pending()
+                self._voice_command.finish_pending()
+
             with self._state_lock:
                 self._completed_steps.setdefault(
                     workflow_id,
@@ -467,6 +507,7 @@ class RobotAgentNode(Node):
                 self._active_step_id = None
                 self._active_workflow_id = None
                 self._active_step_type = None
+                self._active_communicate_input_type = None
 
             self._publish_result(
                 workflow_id=workflow_id,
@@ -483,9 +524,13 @@ class RobotAgentNode(Node):
                     self._active_workflow_id == workflow_id
                     and self._active_step_id == request.step_id
                 ):
+                    if request.step_type == "COMMUNICATE":
+                        self._text_command.finish_pending()
+                        self._voice_command.finish_pending()
                     self._active_step_id = None
                     self._active_workflow_id = None
                     self._active_step_type = None
+                    self._active_communicate_input_type = None
 
     def _publish_cancel_result(
         self,

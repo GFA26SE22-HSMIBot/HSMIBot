@@ -11,9 +11,10 @@ from robot_agent.steps.base import BaseStep
 class ExecuteActionStep(BaseStep):
     """Execute verified hardware actions; reject unsupported modes safely."""
 
-    def __init__(self, camera):
+    def __init__(self, camera, audio_adapter=None):
         """Accept an injectable camera adapter for isolation in tests."""
         self._camera = camera
+        self._audio = audio_adapter
 
     @property
     def step_type(self):
@@ -31,7 +32,7 @@ class ExecuteActionStep(BaseStep):
                 return self._capture(request.step_id, params, context.workflow_id)
             if action == "PLAY_AUDIO":
                 self._validate_audio(params)
-                raise RuntimeError("PLAY_AUDIO backend is not configured")
+                return self._play_audio(request.step_id, params)
             raise ValueError(f"Unsupported EXECUTE_ACTION action: {action}")
         except Exception as exc:
             return StepResult.failure(request.step_id, str(exc))
@@ -84,6 +85,23 @@ class ExecuteActionStep(BaseStep):
             step_id=step_id,
         )
         return StepResult.success(step_id, {"action": "CAPTURE_MEDIA", "mode": mode, **result})
+
+    def _play_audio(self, step_id, params):
+        """Request supported preset playback without claiming completion."""
+        if "volume" in params:
+            raise ValueError("volume control is unavailable for WonderEcho presets")
+        if "duration_seconds" in params:
+            raise ValueError("duration_seconds is unavailable for WonderEcho presets")
+        if self._audio is None:
+            raise RuntimeError("PLAY_AUDIO backend is not configured")
+
+        playback = self._audio.play(
+            mode=params["mode"], content=params.get("content")
+        )
+        return StepResult.success(
+            step_id,
+            {"action": "PLAY_AUDIO", "mode": params["mode"], **playback},
+        )
 
     @staticmethod
     def _validate_audio(params):
