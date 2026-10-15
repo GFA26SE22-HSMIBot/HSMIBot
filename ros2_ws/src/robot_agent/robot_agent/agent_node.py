@@ -19,6 +19,8 @@ from robot_agent.adapters.nav2_navigation import Nav2NavigationAdapter
 from robot_agent.adapters.serial_environment import SerialEnvironmentAdapter
 from robot_agent.adapters.ros_camera import RosCameraAdapter
 from robot_agent.adapters.vision_result import VisionResultAdapter
+from robot_agent.adapters.face_recognition_result import FaceRecognitionResultAdapter
+from robot_agent.adapters.motion_result import MotionResultAdapter
 from robot_agent.adapters.text_command import TextCommandAdapter
 from robot_agent.adapters.notification import UnconfiguredNotificationAdapter
 from robot_agent.dispatcher import WorkflowDispatcher
@@ -50,6 +52,8 @@ class RobotAgentNode(Node):
             model="scrfd_500m", detection_class="face",
             count_field="face_count",
         )
+        self._recognition = FaceRecognitionResultAdapter(self)
+        self._motion = MotionResultAdapter(self)
         self._text_command = TextCommandAdapter(self)
 
         package_share = get_package_share_directory(
@@ -80,6 +84,8 @@ class RobotAgentNode(Node):
                 self._environment,
                 vision=self._vision,
                 face=self._face,
+                recognition=self._recognition,
+                motion=self._motion,
             )
         )
 
@@ -157,6 +163,8 @@ class RobotAgentNode(Node):
         """Stop workflow workers and release navigation resources."""
         self._vision.close()
         self._face.close()
+        self._recognition.close()
+        self._motion.close()
         self._text_command.close()
         self._worker.shutdown(
             wait=True,

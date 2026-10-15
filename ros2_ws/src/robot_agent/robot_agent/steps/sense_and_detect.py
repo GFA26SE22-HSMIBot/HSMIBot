@@ -39,10 +39,14 @@ class SenseAndDetectStep(BaseStep):
         sleep_fn=time.sleep,
         vision=None,
         face=None,
+        recognition=None,
+        motion=None,
     ) -> None:
         self._environment = environment
         self._vision = vision
         self._face = face
+        self._recognition = recognition
+        self._motion = motion
         self._sleep = sleep_fn
 
     @property
@@ -81,7 +85,7 @@ class SenseAndDetectStep(BaseStep):
             if not isinstance(params, dict):
                 raise ValueError("params must be an object")
             mode = params.get("mode")
-            if mode not in ("PERSON_DETECTION", "FACE_DETECTION"):
+            if mode not in ("PERSON_DETECTION", "FACE_DETECTION", "FACE_RECOGNITION", "MOTION"):
                 raise ValueError("Unsupported ANALYZE_VISION mode")
             unknown = set(params) - {
                 "mode", "timeout_seconds", "min_confidence",
@@ -99,6 +103,39 @@ class SenseAndDetectStep(BaseStep):
                     and math.isfinite(confidence)
                     and 0 <= confidence <= 1):
                 raise ValueError("min_confidence must be between 0 and 1")
+            if mode == 'FACE_RECOGNITION':
+                if 'min_confidence' in params:
+                    raise ValueError('FACE_RECOGNITION uses the worker quality gate')
+                if self._recognition is None:
+                    raise RuntimeError('Face Recognition adapter is not configured')
+                recognition = self._recognition.receive(
+                    timeout_seconds=timeout,
+                    max_age_seconds=(age if 'max_age_seconds' in params else 3),
+                )
+                output = {'action': self.ANALYZE_VISION, 'mode': mode,
+                          **recognition}
+                output.pop('status', None)
+                output['unknown_person_detected'] = (
+                    recognition['recognition_status'] == 'UNKNOWN'
+                    and recognition['experimental_decisions'])
+                return StepResult.success(request.step_id, output)
+            if mode == 'MOTION':
+                if 'min_confidence' in params:
+                    raise ValueError('MOTION does not provide confidence probabilities')
+                if self._motion is None:
+                    raise RuntimeError('Motion adapter is not configured')
+                observation = self._motion.receive(
+                    timeout_seconds=timeout,
+                    max_age_seconds=age if 'max_age_seconds' in params else 2,
+                )
+                output = {'action': self.ANALYZE_VISION, 'mode': mode,
+                          **observation}
+                output.pop('status', None)
+                # A warm-up frame is explicitly inconclusive, not "no motion".
+                output['motion_detected'] = (
+                    observation['motion_detected'] if observation['analysis_ready']
+                    else None)
+                return StepResult.success(request.step_id, output)
             vision_adapter = (
                 self._vision if mode == "PERSON_DETECTION" else self._face
             )

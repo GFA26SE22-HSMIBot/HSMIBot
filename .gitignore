@@ -81,3 +81,6 @@ share/*
 /ros2_ws/vision/scripts/*.bak
 /ros2_ws/vision/scripts/__pycache__/
 /ros2_ws/vision/models/
+
+# Private biometric enrollment data
+/ros2_ws/vision/private/
