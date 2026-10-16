@@ -1348,3 +1348,231 @@ def test_patrol_zone_rejects_invalid_coverage_required():
         assert result.status == StepStatus.FAILED
         assert "coverage_required" in result.error
         assert adapter.calls == []
+
+
+def test_patrol_zone_wall_following_full_coverage():
+    from robot_agent.resolvers.zone import (
+        PatrolZone,
+        ZonePoint,
+        ZoneResolver,
+    )
+
+    adapter = FakeNavigationAdapter()
+
+    resolver = ZoneResolver({
+        "TEST_ZONE_WALL_FULL": PatrolZone(
+            polygon=(
+                ZonePoint(x=0.0, y=0.0),
+                ZonePoint(x=4.0, y=0.0),
+                ZonePoint(x=4.0, y=3.0),
+                ZonePoint(x=0.0, y=3.0),
+            ),
+        ),
+    })
+
+    step = NavigateStep(
+        adapter,
+        zone_resolver=resolver,
+    )
+
+    request = StepRequest(
+        step_id="step-wall-full",
+        step_type="NAVIGATE",
+        action="PATROL_ZONE",
+        params={
+            "zone_id": "TEST_ZONE_WALL_FULL",
+            "path_pattern": "WALL_FOLLOWING",
+            "coverage_required": 100,
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-wall-full"
+        ),
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+
+    assert result.output["path_pattern"] == "WALL_FOLLOWING"
+    assert result.output["coverage_required"] == 100.0
+
+    # Four inset polygon vertices + repeated first point.
+    assert result.output["full_waypoint_count"] == 5
+    assert result.output["waypoint_count"] == 5
+    assert result.output["completed_waypoints"] == 5
+
+    # spacing_m belongs only to ZIGZAG.
+    assert "spacing_m" not in result.output
+
+    assert len(adapter.calls) == 5
+
+
+def test_patrol_zone_wall_following_half_coverage():
+    from robot_agent.resolvers.zone import (
+        PatrolZone,
+        ZonePoint,
+        ZoneResolver,
+    )
+
+    adapter = FakeNavigationAdapter()
+
+    resolver = ZoneResolver({
+        "TEST_ZONE_WALL_HALF": PatrolZone(
+            polygon=(
+                ZonePoint(x=0.0, y=0.0),
+                ZonePoint(x=4.0, y=0.0),
+                ZonePoint(x=4.0, y=3.0),
+                ZonePoint(x=0.0, y=3.0),
+            ),
+        ),
+    })
+
+    step = NavigateStep(
+        adapter,
+        zone_resolver=resolver,
+    )
+
+    request = StepRequest(
+        step_id="step-wall-half",
+        step_type="NAVIGATE",
+        action="PATROL_ZONE",
+        params={
+            "zone_id": "TEST_ZONE_WALL_HALF",
+            "path_pattern": "WALL_FOLLOWING",
+            "coverage_required": 50,
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-wall-half"
+        ),
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+
+    assert result.output["coverage_required"] == 50.0
+    assert result.output["full_waypoint_count"] == 5
+
+    # Inset perimeter is 11.6 m.
+    # 50% = 5.8 m = first 3.4 m edge + second 2.4 m edge.
+    assert result.output["waypoint_count"] == 3
+    assert result.output["completed_waypoints"] == 3
+
+    assert len(adapter.calls) == 3
+
+
+def test_patrol_zone_wall_following_zero_coverage_does_not_navigate():
+    from robot_agent.resolvers.zone import (
+        PatrolZone,
+        ZonePoint,
+        ZoneResolver,
+    )
+
+    adapter = FakeNavigationAdapter()
+
+    resolver = ZoneResolver({
+        "TEST_ZONE_WALL_ZERO": PatrolZone(
+            polygon=(
+                ZonePoint(x=0.0, y=0.0),
+                ZonePoint(x=4.0, y=0.0),
+                ZonePoint(x=4.0, y=3.0),
+                ZonePoint(x=0.0, y=3.0),
+            ),
+        ),
+    })
+
+    step = NavigateStep(
+        adapter,
+        zone_resolver=resolver,
+    )
+
+    request = StepRequest(
+        step_id="step-wall-zero",
+        step_type="NAVIGATE",
+        action="PATROL_ZONE",
+        params={
+            "zone_id": "TEST_ZONE_WALL_ZERO",
+            "path_pattern": "WALL_FOLLOWING",
+            "coverage_required": 0,
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-wall-zero"
+        ),
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+
+    assert result.output["coverage_required"] == 0.0
+    assert result.output["full_waypoint_count"] == 5
+    assert result.output["waypoint_count"] == 0
+    assert result.output["completed_waypoints"] == 0
+
+    assert adapter.calls == []
+
+
+def test_patrol_zone_wall_following_forwards_runtime_options():
+    from robot_agent.resolvers.zone import (
+        PatrolZone,
+        ZonePoint,
+        ZoneResolver,
+    )
+
+    adapter = FakeNavigationAdapter()
+
+    resolver = ZoneResolver({
+        "TEST_ZONE_WALL_OPTIONS": PatrolZone(
+            polygon=(
+                ZonePoint(x=0.0, y=0.0),
+                ZonePoint(x=4.0, y=0.0),
+                ZonePoint(x=4.0, y=3.0),
+                ZonePoint(x=0.0, y=3.0),
+            ),
+        ),
+    })
+
+    step = NavigateStep(
+        adapter,
+        zone_resolver=resolver,
+    )
+
+    request = StepRequest(
+        step_id="step-wall-options",
+        step_type="NAVIGATE",
+        action="PATROL_ZONE",
+        params={
+            "zone_id": "TEST_ZONE_WALL_OPTIONS",
+            "path_pattern": "WALL_FOLLOWING",
+            "coverage_required": 50,
+            "max_speed": 0.10,
+            "timeout_seconds": 60,
+        },
+    )
+
+    result = step.execute(
+        request,
+        WorkflowContext(
+            workflow_id="workflow-wall-options"
+        ),
+    )
+
+    assert result.status == StepStatus.SUCCEEDED
+
+    assert result.output["max_speed"] == 0.10
+    assert result.output["timeout_seconds"] == 60
+
+    assert len(adapter.calls) == 3
+
+    for call in adapter.calls:
+        assert call["max_speed"] == 0.10
+
+        # PATROL timeout is a total deadline, so each waypoint
+        # receives only the remaining time.
+        assert 0 < call["timeout_seconds"] <= 60

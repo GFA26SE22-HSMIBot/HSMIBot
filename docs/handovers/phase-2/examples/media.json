@@ -1,0 +1,192 @@
+{
+  "status": "PROPOSED",
+  "source_commit": "a9f6f31",
+  "note": "Multipart descriptions; no binary/base64 data or real credentials. Exact synthetic bytes are existing test/media_fixtures.py constants.",
+  "cases": [
+    {
+      "name": "SNAPSHOT",
+      "original_step_result": {
+        "workflow_id": "wf-test",
+        "step_id": "step-test",
+        "status": "SUCCEEDED",
+        "output": {
+          "action": "CAPTURE_MEDIA",
+          "mode": "SNAPSHOT",
+          "width": 32,
+          "height": 32,
+          "topic": "/aurora/rgb/image_raw",
+          "media_id": "sample",
+          "file_path": "/home/ubuntu/ros2_ws/media/sample.jpg",
+          "size_bytes": 647,
+          "encoding": "jpeg"
+        },
+        "error": null
+      },
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/robot/media",
+        "headers": {
+          "Authorization": "Bearer <private-file-credential>",
+          "Idempotency-Key": "0e79ce64f8f7d7080a211b7f990128eb25ee8f4dd8534228cb82bb7274881cea",
+          "Content-Type": "multipart/form-data; boundary=<generated-boundary>",
+          "Content-Length": "<computed-multipart-byte-length>"
+        },
+        "metadata": {
+          "schema_version": 1,
+          "robot_id": "hsmibot",
+          "workflow_id": "wf-test",
+          "step_id": "step-test",
+          "media_id": "sample",
+          "mode": "SNAPSHOT",
+          "capture": {
+            "width": 32,
+            "height": 32,
+            "topic": "/aurora/rgb/image_raw",
+            "media_id": "sample",
+            "size_bytes": 647,
+            "encoding": "jpeg"
+          },
+          "sha256": "f9dc49bbe7b9827b9da334080ef5284c92ab5bdcf126ef2ce2da9eb8e7bebd6b",
+          "size_bytes": 647,
+          "mime_type": "image/jpeg"
+        },
+        "file_part": {
+          "name": "file",
+          "filename": "capture.jpg",
+          "content_type": "image/jpeg",
+          "size_bytes": 647,
+          "sha256": "f9dc49bbe7b9827b9da334080ef5284c92ab5bdcf126ef2ce2da9eb8e7bebd6b"
+        }
+      },
+      "new_response": {
+        "http_status": 201,
+        "body": {
+          "backend_media_id": "asset-snapshot",
+          "source_media_id": "sample",
+          "sha256": "f9dc49bbe7b9827b9da334080ef5284c92ab5bdcf126ef2ce2da9eb8e7bebd6b",
+          "processing_status": "STORED"
+        }
+      },
+      "duplicate_response": {
+        "http_status": 200,
+        "body": {
+          "backend_media_id": "asset-snapshot",
+          "source_media_id": "sample",
+          "sha256": "f9dc49bbe7b9827b9da334080ef5284c92ab5bdcf126ef2ce2da9eb8e7bebd6b",
+          "processing_status": "STORED"
+        }
+      }
+    },
+    {
+      "name": "VIDEO",
+      "original_step_result": {
+        "workflow_id": "wf-test",
+        "step_id": "step-test",
+        "status": "SUCCEEDED",
+        "output": {
+          "action": "CAPTURE_MEDIA",
+          "mode": "VIDEO",
+          "width": 32,
+          "height": 32,
+          "topic": "/aurora/rgb/image_raw",
+          "media_id": "sample",
+          "file_path": "/home/ubuntu/ros2_ws/media/sample.mp4",
+          "size_bytes": 1022,
+          "encoding": "mp4v",
+          "container": "mp4",
+          "frames": 10,
+          "fps": 10.0,
+          "duration_seconds": 1.0,
+          "requested_duration_seconds": 1.0
+        },
+        "error": null
+      },
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/robot/media",
+        "headers": {
+          "Authorization": "Bearer <private-file-credential>",
+          "Idempotency-Key": "f3fa07784f5d53015596fd90737e77117bc971ed871427542eba4376892b62bb",
+          "Content-Type": "multipart/form-data; boundary=<generated-boundary>",
+          "Content-Length": "<computed-multipart-byte-length>"
+        },
+        "metadata": {
+          "schema_version": 1,
+          "robot_id": "hsmibot",
+          "workflow_id": "wf-test",
+          "step_id": "step-test",
+          "media_id": "sample",
+          "mode": "VIDEO",
+          "capture": {
+            "width": 32,
+            "height": 32,
+            "topic": "/aurora/rgb/image_raw",
+            "media_id": "sample",
+            "size_bytes": 1022,
+            "frames": 10,
+            "fps": 10.0,
+            "duration_seconds": 1.0,
+            "requested_duration_seconds": 1.0,
+            "encoding": "mp4v",
+            "container": "mp4"
+          },
+          "sha256": "c1f57beb3d3033deb71c881714665b3c1d9e5751179ecd2ae4775f6ac94d619c",
+          "size_bytes": 1022,
+          "mime_type": "video/mp4"
+        },
+        "file_part": {
+          "name": "file",
+          "filename": "capture.mp4",
+          "content_type": "video/mp4",
+          "size_bytes": 1022,
+          "sha256": "c1f57beb3d3033deb71c881714665b3c1d9e5751179ecd2ae4775f6ac94d619c"
+        }
+      },
+      "new_response": {
+        "http_status": 201,
+        "body": {
+          "backend_media_id": "asset-video",
+          "source_media_id": "sample",
+          "sha256": "c1f57beb3d3033deb71c881714665b3c1d9e5751179ecd2ae4775f6ac94d619c",
+          "processing_status": "STORED"
+        }
+      },
+      "duplicate_response": {
+        "http_status": 200,
+        "body": {
+          "backend_media_id": "asset-video",
+          "source_media_id": "sample",
+          "sha256": "c1f57beb3d3033deb71c881714665b3c1d9e5751179ecd2ae4775f6ac94d619c",
+          "processing_status": "STORED"
+        }
+      }
+    }
+  ],
+  "unicode_idempotency_vector": {
+    "identity": [
+      "v1",
+      "hsmibot",
+      "lượt-001",
+      "ảnh-001",
+      "sample",
+      "SNAPSHOT"
+    ],
+    "ascii_json": "[\"v1\",\"hsmibot\",\"l\\u01b0\\u1ee3t-001\",\"\\u1ea3nh-001\",\"sample\",\"SNAPSHOT\"]",
+    "sha256": "0a1324fc17b675db13a6c0839fb29fda1faab15f69e505f670d2071465c8e92e"
+  },
+  "stream_step_result": {
+    "workflow_id": "wf-test",
+    "step_id": "stream-test",
+    "status": "SUCCEEDED",
+    "output": {
+      "action": "CAPTURE_MEDIA",
+      "mode": "STREAM",
+      "stream_url": "http://100.100.100.100:8081/stream",
+      "protocol": "MJPEG",
+      "width": 32,
+      "height": 32,
+      "topic": "/aurora/rgb/image_raw"
+    },
+    "error": null
+  }
+}

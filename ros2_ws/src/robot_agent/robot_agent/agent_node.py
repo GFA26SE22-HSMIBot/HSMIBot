@@ -7,16 +7,36 @@ from typing import Dict, Optional
 
 import rclpy
 from ament_index_python.packages import get_package_share_directory
+from rclpy.duration import Duration
 from rclpy.node import Node
+from rclpy.time import Time
 from std_msgs.msg import String
+from tf2_ros import Buffer
+from tf2_ros import TransformException
+from tf2_ros import TransformListener
 
 from robot_agent.adapters.nav2_navigation import Nav2NavigationAdapter
+from robot_agent.adapters.serial_environment import SerialEnvironmentAdapter
+from robot_agent.adapters.ros_camera import RosCameraAdapter
+from robot_agent.adapters.vision_result import VisionResultAdapter
+from robot_agent.adapters.face_recognition_result import FaceRecognitionResultAdapter
+from robot_agent.adapters.motion_result import MotionResultAdapter
+from robot_agent.adapters.text_command import TextCommandAdapter
+from robot_agent.adapters.voice_command import WonderEchoVoiceAdapter
+from robot_agent.adapters.wonderecho_preset_audio import WonderEchoPresetAudioAdapter
+from robot_agent.adapters.espeak_dynamic_tts import EspeakDynamicTTSAdapter
+from robot_agent.adapters.notification import UnconfiguredNotificationAdapter
 from robot_agent.dispatcher import WorkflowDispatcher
 from robot_agent.models import StepRequest, StepResult, WorkflowContext
 from robot_agent.registry import StepRegistry
-from robot_agent.resolvers.endpoint import load_endpoint_resolver
-from robot_agent.resolvers.zone import load_zone_resolver
+from robot_agent.steps.condition import ConditionStep
+from robot_agent.steps.communicate import CommunicateStep
+from robot_agent.steps.execute_action import ExecuteActionStep
 from robot_agent.steps.navigate import NavigateStep
+from robot_agent.steps.notify import NotifyStep
+from robot_agent.steps.sense_and_detect import SenseAndDetectStep
+from robot_agent.world_model import ZoneManager
+from robot_agent.world_model import load_world_model
 
 
 class RobotAgentNode(Node):
@@ -27,32 +47,72 @@ class RobotAgentNode(Node):
         super().__init__("robot_agent")
 
         self._navigation = Nav2NavigationAdapter()
+        self._environment = SerialEnvironmentAdapter()
+        self._camera = RosCameraAdapter(self)
+        self._vision = VisionResultAdapter(self)
+        self._face = VisionResultAdapter(
+            self, topic="/robot_agent/vision/face_detections",
+            model="scrfd_500m", detection_class="face",
+            count_field="face_count",
+        )
+        self._recognition = FaceRecognitionResultAdapter(self)
+        self._motion = MotionResultAdapter(self)
+        self._text_command = TextCommandAdapter(self)
+        # Lazy import lets TEXT continue to work without optional I2C libs.
+        try:
+            from robot_agent.adapters.wonderecho_i2c import WonderEchoI2C
+            self._wonderecho = WonderEchoI2C()
+        except (ImportError, OSError) as exc:
+            self.get_logger().warning(
+                f"WonderEcho backend unavailable: {exc}"
+            )
+            self._wonderecho = None
+        self._voice_command = WonderEchoVoiceAdapter(self._wonderecho)
 
         package_share = get_package_share_directory(
             "robot_agent"
         )
-        endpoint_config = (
-            f"{package_share}/config/endpoints.yaml"
-        )
-        zone_config = (
-            f"{package_share}/config/zones.yaml"
+        world_model_config = (
+            f"{package_share}/config/world_model.json"
         )
 
-        self._endpoint_resolver = load_endpoint_resolver(
-            endpoint_config
+        self._world_model_store = load_world_model(
+            world_model_config
         )
-        self._zone_resolver = load_zone_resolver(
-            zone_config
+        self._zone_manager = ZoneManager(
+            self._world_model_store
         )
 
         registry = StepRegistry()
         registry.register(
             NavigateStep(
                 self._navigation,
-                endpoint_resolver=self._endpoint_resolver,
-                zone_resolver=self._zone_resolver,
+                world_model_store=self._world_model_store,
+                zone_manager=self._zone_manager,
             )
         )
+
+        registry.register(
+            SenseAndDetectStep(
+                self._environment,
+                vision=self._vision,
+                face=self._face,
+                recognition=self._recognition,
+                motion=self._motion,
+            )
+        )
+
+        registry.register(ConditionStep())
+        registry.register(CommunicateStep(
+            self._text_command, voice_adapter=self._voice_command
+        ))
+        registry.register(ExecuteActionStep(
+            self._camera,
+            audio_adapter=WonderEchoPresetAudioAdapter(
+                self._wonderecho, dynamic_tts=EspeakDynamicTTSAdapter(),
+            ),
+        ))
+        registry.register(NotifyStep(UnconfiguredNotificationAdapter()))
 
         self._dispatcher = WorkflowDispatcher(registry)
 
@@ -61,6 +121,8 @@ class RobotAgentNode(Node):
         self._state_lock = threading.Lock()
         self._active_step_id: Optional[str] = None
         self._active_workflow_id: Optional[str] = None
+        self._active_step_type: Optional[str] = None
+        self._active_communicate_input_type: Optional[str] = None
         self._completed_steps: Dict[str, set[str]] = {}
 
         # Execute only one workflow step at a time for now.
@@ -96,6 +158,23 @@ class RobotAgentNode(Node):
             10,
         )
 
+        self._tf_buffer = Buffer()
+        self._tf_listener = TransformListener(
+            self._tf_buffer,
+            self,
+        )
+
+        self._current_zone_publisher = self.create_publisher(
+            String,
+            "/robot_agent/current_zone",
+            10,
+        )
+
+        self._zone_timer = self.create_timer(
+            0.5,
+            self._update_current_zone,
+        )
+
         self.get_logger().info(
             "Robot agent ready: listening on "
             "/robot_agent/step_request"
@@ -103,11 +182,71 @@ class RobotAgentNode(Node):
 
     def close(self) -> None:
         """Stop workflow workers and release navigation resources."""
+        self._vision.close()
+        self._face.close()
+        self._recognition.close()
+        self._motion.close()
+        self._text_command.close()
+        self._voice_command.close()
         self._worker.shutdown(
             wait=True,
             cancel_futures=True,
         )
+        self._environment.close()
+        self._camera.close()
         self._navigation.close()
+
+    def _update_current_zone(self) -> None:
+        """Resolve and publish the robot semantic zone from TF."""
+        try:
+            transform = self._tf_buffer.lookup_transform(
+                self._world_model_store.map.frame_id,
+                "base_footprint",
+                Time(),
+                timeout=Duration(
+                    seconds=0.1
+                ),
+            )
+        except TransformException:
+            return
+
+        x = float(
+            transform.transform.translation.x
+        )
+        y = float(
+            transform.transform.translation.y
+        )
+
+        zone = self._zone_manager.update_pose(
+            x=x,
+            y=y,
+        )
+
+        payload = {
+            "map_id": self._world_model_store.map.map_id,
+            "zone_id": (
+                zone.zone_id
+                if zone is not None
+                else None
+            ),
+            "zone_name": (
+                zone.zone_name
+                if zone is not None
+                else None
+            ),
+            "x": x,
+            "y": y,
+        }
+
+        message = String()
+        message.data = json.dumps(
+            payload,
+            sort_keys=True,
+        )
+
+        self._current_zone_publisher.publish(
+            message
+        )
 
     def _request_callback(self, message: String) -> None:
         try:
@@ -159,6 +298,12 @@ class RobotAgentNode(Node):
             else:
                 self._active_step_id = request.step_id
                 self._active_workflow_id = workflow_id
+                self._active_step_type = request.step_type
+                self._active_communicate_input_type = (
+                    request.params.get("input_type")
+                    if request.step_type == "COMMUNICATE"
+                    and isinstance(request.params, dict) else None
+                )
 
         if duplicate:
             result = StepResult.failure(
@@ -204,6 +349,14 @@ class RobotAgentNode(Node):
             f"Accepted step '{request.step_id}' "
             f"for workflow '{workflow_id}'"
         )
+
+        if request.step_type == "COMMUNICATE":
+            input_type = (request.params.get("input_type")
+                          if isinstance(request.params, dict) else None)
+            if input_type == "TEXT":
+                self._text_command.prepare()
+            elif input_type == "VOICE":
+                self._voice_command.prepare()
 
         self._worker.submit(
             self._execute_step,
@@ -252,6 +405,8 @@ class RobotAgentNode(Node):
         with self._state_lock:
             active_workflow_id = self._active_workflow_id
             active_step_id = self._active_step_id
+            active_step_type = self._active_step_type
+            active_input_type = self._active_communicate_input_type
 
         if active_step_id is None:
             self._publish_cancel_result(
@@ -275,6 +430,29 @@ class RobotAgentNode(Node):
                     "Cancel request does not match active step "
                     f"'{active_workflow_id}/{active_step_id}'"
                 ),
+                data={},
+            )
+            return
+
+        if active_step_type == "COMMUNICATE":
+            adapter = (self._voice_command if active_input_type == "VOICE"
+                       else self._text_command)
+            accepted = adapter.cancel_pending()
+            modality = "VOICE" if active_input_type == "VOICE" else "TEXT"
+            self._publish_cancel_result(
+                workflow_id=workflow_id, step_id=step_id,
+                success=accepted,
+                message=(f"{modality} command cancellation requested" if accepted
+                         else f"No pending {modality} command to cancel"),
+                data={},
+            )
+            return
+
+        if active_step_type not in (None, "NAVIGATE"):
+            self._publish_cancel_result(
+                workflow_id=workflow_id, step_id=step_id,
+                success=False,
+                message="Cancellation is not supported for this step type",
                 data={},
             )
             return
@@ -317,11 +495,19 @@ class RobotAgentNode(Node):
                 context=context,
             )
 
+            if request.step_type == "COMMUNICATE":
+                self._text_command.finish_pending()
+                self._voice_command.finish_pending()
+
             with self._state_lock:
                 self._completed_steps.setdefault(
                     workflow_id,
                     set(),
                 ).add(request.step_id)
+                self._active_step_id = None
+                self._active_workflow_id = None
+                self._active_step_type = None
+                self._active_communicate_input_type = None
 
             self._publish_result(
                 workflow_id=workflow_id,
@@ -334,8 +520,17 @@ class RobotAgentNode(Node):
             )
         finally:
             with self._state_lock:
-                self._active_step_id = None
-                self._active_workflow_id = None
+                if (
+                    self._active_workflow_id == workflow_id
+                    and self._active_step_id == request.step_id
+                ):
+                    if request.step_type == "COMMUNICATE":
+                        self._text_command.finish_pending()
+                        self._voice_command.finish_pending()
+                    self._active_step_id = None
+                    self._active_workflow_id = None
+                    self._active_step_type = None
+                    self._active_communicate_input_type = None
 
     def _publish_cancel_result(
         self,
