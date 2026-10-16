@@ -228,3 +228,27 @@ Rollback: stop only the separately started Gateway process and disable its
 supervision. Preserve queue and captures. No Phase 1 code or Docker settings need
 reverting; Agent functionality continues independently. Never stop robot processes
 or delete user data as an automated rollback step.
+
+## M5 map telemetry and staged catalogs
+
+See [map telemetry deployment](map-telemetry-integration.md) for verified source
+files, absent live graph sources, configuration limits and independent maps.sqlite3.
+Both map_telemetry_enabled and catalog_sync_enabled ship false; map_id and
+map_catalog_file are empty and must be explicitly bound to the actual deployment.
+Do not assume Nav2 launch default map_01 equals World Model map_classroom_2.
+
+M5 uses existing WSS auth/session with explicit map_zone_v1 opt-in, no new endpoint,
+and packaged separate schema/examples. Gateway manifest adds nav_msgs,
+geometry_msgs and tf2_ros_py; no new Python pin, production install or restart was
+performed. The existing development venv was reused for isolated tests/build.
+
+maps.sqlite3 stores one compressed snapshot and <=128 staged decisions in the
+private persistent state_dir, never in active World Model storage. Preserve its
+identity/hash evidence. Current command/result/media journals and worker locks
+remain unchanged. Low free space/invalid sources produce independent M5 health
+diagnostics; do not clear M4 uncertainty by deleting any integration state.
+
+Catalog staging is not activation. No CLI/API applies a staged map, zone, endpoint
+or navigation restriction. No automatic map load, file overwrite, localization
+reset, Nav2/SLAM restart or robot movement is part of M5. Those actions remain
+BLOCKED pending separate approval and a reviewed activation/recovery design.

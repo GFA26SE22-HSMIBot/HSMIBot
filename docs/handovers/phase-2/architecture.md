@@ -91,8 +91,9 @@ Production HTTPS API/auth, storage, FE auth, and Backend tailnet reachability ar
 unconfirmed. No Backend credentials or arbitrary upstream URLs are inferred.
 The gateway has no production endpoint by default. Actual resource contention,
 power-loss durability, browser playback, and hardware compatibility require later
-authorized operational validation. M5–M8 remain DEFERRED: map/zone synchronization,
-mapping lifecycle, enrollment, and natural voice.
+authorized operational validation. M5 now adds optional map telemetry/read-only
+catalog staging; see [M5 architecture](map-telemetry-integration.md). Active map/zone
+activation and M6–M8 mapping lifecycle, enrollment and natural voice remain deferred.
 
 ## M4 implemented architecture
 

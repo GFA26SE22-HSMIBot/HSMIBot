@@ -78,8 +78,9 @@ based solely on a connected socket.
 
 Show current zone and observation timestamp; nullable zone means unknown/unassigned.
 After reconnect, cached zone can be old. Use BE stale policy and show age/unknown
-rather than animating historical coordinates as current position. M5 maps/pose/path
-and new telemetry are outside this kit.
+rather than animating historical coordinates as current position. Optional M5
+maps/pose/path/editor requirements are in [frontend-map-integration.md](frontend-map-integration.md);
+the M4 application projections in this guide remain unchanged.
 
 ## Gallery, images and video
 

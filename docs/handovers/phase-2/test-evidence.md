@@ -345,3 +345,85 @@ uploader serialization with unittest.mock.patch. No generated binary fixture was
 written. Relative documentation links, JSON syntax, whitespace and Git scope were
 also checked. Full real BE/FE acceptance remains the NOT RUN stages in
 [integration-acceptance.md](integration-acceptance.md).
+
+## M5 Gate C — final implementation evidence
+
+Baseline `2cc2835`, branch `feat/robot-gateway-map-zone`, 2026-10-16. Status:
+IMPLEMENTED / UNIT TESTED / MOCK INTEGRATION TESTED / ROS INTEGRATION TESTED;
+**READY TO REVIEW**. Active map/zone activation is BLOCKED. Backend map storage/
+protocol, Frontend dashboard and physical deployment remain PROPOSED/unverified.
+No HARDWARE E2E PASS is claimed.
+
+| Final check | Actual result |
+|---|---|
+| Initial M5 focused run | 50 passed, one fixture-alias failure; fixture copied to represent independent BE payload |
+| First ROS/WSS focused run | 53 passed, one M4-priority failure; fixed extension scheduling until core outbox drains |
+| Expanded focused run | 58 passed, zero failed/skipped, 4.73 s |
+| Final audit A -> B -> A regression | Separate immutable transfer_id added; final focused suite **59 passed**, zero failed/skipped, 4.73 s |
+| Final Gateway package build | **1 package finished**, exit 0, **1.68 s** |
+| Final full package suite | **307 passed**, zero failed/errors/skipped, **29.89 s** |
+| Baseline regressions | All **248** unchanged tests pass: **143 Media +105 M4** |
+| New M5 cases | **59**: 56 model/catalog/extension unit cases, two loopback WSS cases and one synthetic ROS/WSS case |
+| Packaging/defaults | Separate map-zone-v1 schema and 12 examples packaged; all five feature flags false; map_id/catalog file empty |
+| Compatibility audit | Phase 1/Agent/nav/SLAM sources unchanged; original M4 schema/examples, Media modules and 248 baseline tests byte-identical |
+| Artifact boundary | Build/install/log/XML/ROS logs and all generated state under container /tmp; no production install/restart or dependency installation |
+
+| M5 module | Passed |
+|---|---:|
+| test_map_models | 27 |
+| test_map_catalog | 20 |
+| test_map_extension | 9 |
+| test_map_wss_ros | 3 |
+| Total M5 | **59** |
+
+Coverage: rotated grid origin/cell centers, unknown/free/intermediate/occupied bytes,
+geometry/content hashes excluding volatile stamps, malformed/oversized grids, yaw,
+stale/future/zero/missing/wrong-frame TF, path validation/downsampling/empty state,
+trail sampling/retention/time rollback/map reset; exact existing World Model export,
+polygon self-intersection/degeneracy, endpoint/group/ID/schema constraints, semantic
+and snapshot version conflicts, duplicate/stale proposals, private state/symlink/
+low-space rollback, restart cache/decision persistence and 128-decision capacity.
+
+Transport cases validate all twelve new message types, no M5 traffic before opt-in,
+M4-only Backend compatibility, bounded queue/coalescing, exact multi-chunk recovery,
+stable packet IDs/timestamps after lost ACK/restart, M4 outbox priority and separate
+M5 retry exhaustion. A -> B -> A regression proves repeated content hashes cannot
+reuse an earlier observation's immutable transfer/packet identity, even when B is
+not polled between changes. M5 does not consume command/result durable sequences.
+
+Isolated ROS case creates Gateway and synthetic map/path/TF publishers only, domain
+199 + localhost + explicit guard. Verifies original map QoS, live/stale pose, planned
+path WSS serialization, snapshot transfer, disabled commands and exactly one
+StepResult subscriber. No Agent, Nav2, SLAM, motor, camera, sensor/GPIO/I2C process
+is constructed or invoked. Missing live map/TF/path production publishers were not
+started to satisfy the test; that availability remains a deployment limitation.
+
+Exact focused command:
+
+```bash
+docker exec -e PYTHONDONTWRITEBYTECODE=1 -e ROS_DOMAIN_ID=199 -e ROS_LOCALHOST_ONLY=1 -e ROBOT_GATEWAY_ISOLATED_TEST=1 -e ROS_LOG_DIR=/tmp/robot-gateway-m5-ros-log gfa26se22-hsmibot-ros bash -c 'source /opt/ros/humble/setup.bash && cd /home/ubuntu/ros2_ws/src/robot_gateway && PYTHONPATH="$PWD:$PYTHONPATH" /tmp/robot-gateway-m4-venv/bin/python -m pytest -q -p no:cacheprovider test/test_map_models.py test/test_map_catalog.py test/test_map_extension.py test/test_map_wss_ros.py --junitxml=/tmp/robot-gateway-m5-focused.xml'
+```
+
+Exact final build/full regression commands:
+
+```bash
+docker exec -e PYTHONDONTWRITEBYTECODE=1 gfa26se22-hsmibot-ros bash -c 'source /opt/ros/humble/setup.bash && /tmp/robot-gateway-m4-venv/bin/python /usr/bin/colcon --log-base /tmp/robot-gateway-m5-build/log build --base-paths /home/ubuntu/ros2_ws/src/robot_gateway --packages-select robot_gateway --build-base /tmp/robot-gateway-m5-build/build --install-base /tmp/robot-gateway-m5-build/install --event-handlers console_cohesion+'
+
+docker exec -e PYTHONDONTWRITEBYTECODE=1 -e ROS_DOMAIN_ID=199 -e ROS_LOCALHOST_ONLY=1 -e ROBOT_GATEWAY_ISOLATED_TEST=1 -e ROS_LOG_DIR=/tmp/robot-gateway-m5-build/ros-log gfa26se22-hsmibot-ros bash -c 'source /opt/ros/humble/setup.bash && source /tmp/robot-gateway-m5-build/install/setup.bash && /tmp/robot-gateway-m4-venv/bin/python /usr/bin/colcon --log-base /tmp/robot-gateway-m5-build/log test --base-paths /home/ubuntu/ros2_ws/src/robot_gateway --packages-select robot_gateway --build-base /tmp/robot-gateway-m5-build/build --install-base /tmp/robot-gateway-m5-build/install --event-handlers console_direct+ --return-code-on-test-failure --pytest-args -q -p no:cacheprovider'
+
+docker exec -e PYTHONDONTWRITEBYTECODE=1 gfa26se22-hsmibot-ros bash -c 'source /opt/ros/humble/setup.bash && source /tmp/robot-gateway-m5-build/install/setup.bash && /tmp/robot-gateway-m4-venv/bin/python /usr/bin/colcon test-result --test-result-base /tmp/robot-gateway-m5-build/build --verbose'
+
+git diff --check
+git --no-optional-locks status --short --untracked-files=all
+git diff --stat
+```
+
+XML: `/tmp/robot-gateway-m5-build/build/robot_gateway/pytest.xml` inside Docker;
+focused XML `/tmp/robot-gateway-m5-focused.xml`. Build emitted only expected
+byte-compilation-disabled warnings. Existing disposable dev venv was reused;
+new ROS dependencies were already available. Nothing was installed in production.
+Additional installed-package checks validate schema/examples and false defaults.
+AST/JSON/local-link/whitespace/Git/artifact checks pass; unrelated tructure" hash
+is preserved. Mock BE persistence is in memory: real durable map storage, actual
+provider identity/QoS, hardware CPU/RSS/nav coexistence, browser rendering and active
+configuration application are not demonstrated by this evidence.

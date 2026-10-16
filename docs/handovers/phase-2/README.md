@@ -1,7 +1,8 @@
 # Phase 2 handover — Media v1 and Realtime v1
 
 Scope: committed M0–M3 Media v1 (`d64f8d5`) and M4 Realtime v1 (`a9f6f31`) on
-`feat/robot-gateway-realtime`. M5–M8 are DEFERRED. This directory supersedes the earlier
+`feat/robot-gateway-realtime`. Approved M5 work continues on
+`feat/robot-gateway-map-zone`, baseline `2cc2835`; M6–M8 are DEFERRED. This directory supersedes the earlier
 proposed `docs/phase2/` location.
 
 Status vocabulary: PROPOSED, IMPLEMENTED, UNIT TESTED, MOCK INTEGRATION TESTED,
@@ -88,4 +89,20 @@ M0–M4 are now committed; the user reports they were pushed. Historical Gate C
 records below retain their original evidence/context. This handover-preparation
 task changes Phase 2 documentation only and stops for review, with no commit,
 push, merge, dependency installation, deployment, service restart or hardware action.
-Integration guides/example schemas do not implement Backend/Frontend services or M5.
+That documentation-only kit introduced no Backend/Frontend service or M5 runtime;
+the subsequent separately approved M5 implementation is described below.
+
+## M5 — map telemetry and non-invasive catalog staging
+
+Gateway M5 implementation is additive and disabled by default. Start with
+[map/zone contract](map-zone-contract.md), [verified sources and runtime design](map-telemetry-integration.md),
+and [Frontend map guide](frontend-map-integration.md). Separate versioned schema
+and complete examples are packaged under robot_gateway/protocol/map-zone-v1.*.json;
+the original M4 schema remains unchanged. Features require explicit BE opt-in on
+the existing session. Media/M4 journals and command contracts retain their behavior.
+
+Map/TF/path conversion, bounded snapshot chunks, trail and read-only catalog
+export/staging are IMPLEMENTED and tested with mock/synthetic sources. Active
+map/zone activation remains BLOCKED; actual runtime map/provider identity, real
+Backend/FE dashboard and HARDWARE E2E remain unverified. Exact counts/build evidence
+are in test-evidence.md. No commit/push/merge or M6 is part of this delivery.

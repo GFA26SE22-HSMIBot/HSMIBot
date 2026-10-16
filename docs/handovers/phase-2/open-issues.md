@@ -26,7 +26,13 @@ does not confirm production Backend endpoints or completed FE integration.
 | KNOWN LIMITATION | No reconcile/reset API clears a locally uncertain dispatch. Without genuine terminal evidence, continued command execution is blocked pending separately reviewed recovery capability (D07). |
 | KNOWN LIMITATION | Media upload queue/status/failure is not forwarded over WSS. BE/FE cannot infer robot upload progress from heartbeat or asset absence (D13). |
 | DEFERRED | Hardware/production Backend validation of M4, resource coexistence, actual power-loss and deployment supervision require separate approval. |
-| DEFERRED | M5 maps/pose/path/zones, M6 mapping sessions, M7 enrollment/recognition synchronization, M8 natural voice. No code or detailed contracts authorized now. |
+| IMPLEMENTED / MOCK INTEGRATION TESTED / ROS INTEGRATION TESTED | M5 map snapshots, fresh pose/localization, planned path, bounded actual trail and read-only catalog export/staging; see map-zone-contract.md. |
+| BLOCKED for deployment | Confirm actual /map provider, /plan publication/QoS and map/odom/base frames. Read-only graph inspection found no live sources; source configurations and synthetic adapters are verified only. |
+| BLOCKED for deployment | Bind configured map_id to actual raster. Navigation launch default map_01 differs from World Model map_classroom_2; frame equality alone cannot prove semantic identity. |
+| PROPOSED | BE must accept optional map_zone_v1 after M4 resume, implement separate durable snapshot ACK/assembly, private long-term map/catalog storage and version-aware FE projections. No BE/FE implementation is claimed. |
+| BLOCKED | Active map/zone/endpoint activation, navigation restriction updates, localization reset and active World Model writes require separate design/approval. STAGED_NOT_ACTIVE is never applied. |
+| PROPOSED | M5 proposal archival beyond 128 decisions, full snapshot pacing, map cell limits, CPU/RSS measurements, clock/freshness policy and BE incomplete-chunk retention require operational agreement. |
+| DEFERRED | M6 mapping sessions, M7 enrollment/recognition synchronization, M8 natural voice. No work on these milestones is included. |
 
 Exactly one robot is supported. Existing WonderEcho preset behavior is unchanged;
 dynamic TTS synthesis is not proof of physical audio playback. No recognition

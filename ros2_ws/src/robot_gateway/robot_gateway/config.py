@@ -52,6 +52,25 @@ class Config:
     realtime_command_ttl: float = 30.0
     realtime_clock_skew: float = 30.0
     realtime_ack_retention: float = 86400.0
+    map_telemetry_enabled: bool = False
+    catalog_sync_enabled: bool = False
+    map_id: str = ''
+    map_frame: str = 'map'
+    map_base_frame: str = 'base_footprint'
+    map_topic: str = '/map'
+    map_path_topic: str = '/plan'
+    map_catalog_file: str = ''
+    map_max_cells: int = 1048576
+    map_max_path_input: int = 4096
+    map_max_path_points: int = 128
+    map_trail_points: int = 128
+    map_trail_seconds: float = 60.0
+    map_trail_distance: float = 0.05
+    map_pose_interval: float = 0.5
+    map_tf_max_age: float = 2.0
+    map_path_max_age: float = 5.0
+    map_snapshot_interval: float = 5.0
+    map_transport_interval: float = 1.0
 
     def __post_init__(self):
         if (not isinstance(self.robot_id, str) or not self.robot_id.strip()
@@ -101,6 +120,43 @@ class Config:
         if self.upload_enabled and (not self.upload_url or not self.token_file):
             raise ValueError('enabled upload requires URL and token_file')
         self._validate_realtime()
+        self._validate_map()
+
+    def _validate_map(self):
+        for name in ('map_telemetry_enabled', 'catalog_sync_enabled'):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(name + ' must be boolean')
+        if self.catalog_sync_enabled and not self.map_telemetry_enabled:
+            raise ValueError('catalog sync requires map telemetry')
+        if self.map_telemetry_enabled and (not self.realtime_enabled or not self.map_id):
+            raise ValueError('map telemetry requires realtime and explicit map_id binding')
+        for name in ('map_id', 'map_frame', 'map_base_frame', 'map_topic', 'map_path_topic', 'map_catalog_file'):
+            value = getattr(self, name)
+            if not isinstance(value, str) or len(value) > 1024 or any(c.isspace() or ord(c) < 32 for c in value):
+                raise ValueError(name + ' must be bounded text without whitespace')
+            value.encode('utf-8')
+        for name in ('map_frame', 'map_base_frame'):
+            if not getattr(self, name) or getattr(self, name).startswith('/'):
+                raise ValueError('TF frames must be relative nonempty names')
+        for name in ('map_topic', 'map_path_topic'):
+            if not getattr(self, name).startswith('/'):
+                raise ValueError('map topics must be absolute')
+        if self.map_catalog_file and (not Path(self.map_catalog_file).is_absolute() or '..' in Path(self.map_catalog_file).parts):
+            raise ValueError('catalog file must be absolute without traversal')
+        for name, ceiling in (('map_max_cells', 4194304), ('map_max_path_input', 8192),
+                              ('map_max_path_points', 128), ('map_trail_points', 128)):
+            value = getattr(self, name)
+            if type(value) is not int or not 1 <= value <= ceiling:
+                raise ValueError(name + ' exceeds map resource bounds')
+        if self.map_max_path_points < 2 or self.map_max_path_input < self.map_max_path_points:
+            raise ValueError('invalid path sampling bounds')
+        for name in ('map_trail_seconds', 'map_pose_interval', 'map_tf_max_age', 'map_path_max_age',
+                     'map_snapshot_interval', 'map_transport_interval', 'map_trail_distance'):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 3600 or not math.isfinite(value):
+                raise ValueError(name + ' must be finite and positive')
+        if self.map_pose_interval < 0.5 or self.map_transport_interval < 0.05 or self.map_snapshot_interval < 1:
+            raise ValueError('map rates exceed hard limits')
 
     def _validate_realtime(self):
         for name in ('realtime_enabled', 'commands_enabled'):

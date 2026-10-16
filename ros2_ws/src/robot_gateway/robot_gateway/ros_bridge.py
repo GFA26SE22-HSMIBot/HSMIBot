@@ -16,6 +16,7 @@ class RealtimeBridge:
     def __init__(self, node, config, transport=None):
         self.node, self.config = node, config
         self.store = self.journal = self.session = None
+        self.maps = None
         self.subscriptions = []
         self.publishers = []
         self.timer = None
@@ -42,6 +43,13 @@ class RealtimeBridge:
             self.subscriptions.append(node.create_subscription(String, '/robot_agent/current_zone',
                 lambda msg: self.observe('zone.current', msg.data), 10))
             self.timer = node.create_timer(0.02, self.tick)
+            if config.map_telemetry_enabled:
+                try:
+                    from robot_gateway.map_ros import MapRosBridge
+                    self.maps = MapRosBridge(node,config)
+                    self.session.extension = self.maps.extension
+                except Exception:
+                    node.log(event='map_extension_error',code='MAP_INITIALIZATION_FAILED')
             self.session.start()
         except BaseException:
             self.close()
@@ -118,10 +126,17 @@ class RealtimeBridge:
         self.pending = (ident, self.journal.submit(self.store.begin_publish, ident, session_id))
 
     def health(self):
-        return dict(state=self.session.state, code=self.session.last_error,
+        result = dict(state=self.session.state, code=self.session.last_error,
                     transport_online=self.session.ready,
                     storage_fault=self.fault.is_set(), rejected_ros_events=self.rejected_ros_events,
                     connections=self.session.connections, reconnects=self.session.reconnects)
+        if self.config.map_telemetry_enabled:
+            extension = self.maps.extension if self.maps else None
+            result['maps'] = dict(worker_alive=bool(extension and extension.thread.is_alive()),
+                negotiated=bool(extension and extension.ready),
+                code=extension.error if extension else 'MAP_UNAVAILABLE',
+                rejected=extension.rejected if extension else 0)
+        return result
 
     def close(self):
         if self.timer is not None:
@@ -129,6 +144,9 @@ class RealtimeBridge:
             self.timer = None
         if self.session is not None:
             self.session.close()
+        if self.maps is not None:
+            self.maps.close()
+            self.maps = None
         if self.journal is not None:
             with self.zone_lock:
                 if self.zone_pending is not None:

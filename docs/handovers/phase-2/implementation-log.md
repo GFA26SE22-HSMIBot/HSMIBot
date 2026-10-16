@@ -113,3 +113,30 @@ PROPOSED; existing robot behavior is CONFIRMED from source, not Backend agreemen
 Offline documentation validation evidence is recorded in test-evidence.md.
 No dependency install, Docker/service operation, hardware, commit, push or merge
 was performed. Stop for documentation review.
+
+## 2026-10-16 — M5 approved implementation, baseline 2cc2835
+
+Verified feat/robot-gateway-map-zone and initially clean tracked tree. Preserved
+unrelated root tructure" unchanged. Read-only source/ROS graph discovery found
+configured /map, /plan, map/odom/base_footprint and World Model JSON/YAML formats;
+live graph exposed only parameter_events/rosout. No provider was started. Explicit
+map_id binding required because navigation launch default and semantic map differ.
+
+IMPLEMENTED optional map_zone_v1 using existing Gateway/WSS/session. Added bounded
+read-only ROS adapters, rotated-origin occupancy snapshots with stable content hash,
+chunk ACK transfer/cache independent from M4 outbox, fresh TF pose/localization,
+planned path and map-associated sampled trail. One M5 worker handles expensive
+conversion/SQLite/catalog work; all flags disabled. No new pip dependency installed.
+
+Non-invasive M5B exports existing World Model shape and validates/persists expiring
+versioned proposals, with bounded identity tombstones. Activation remains BLOCKED;
+no existing World Model/Agent/nav file is written. New schema/examples and BE/FE
+guides specify coordinate transforms, durability, stale states and open decisions.
+
+Focused tests first caught a synthetic fixture alias and a real extension priority
+gap between pending M4 events; corrected fixture copying and M4-drained scheduling.
+Expanded focused run: 58 passed. Final audit added persistent transfer identity
+separate from content hash, covering an A -> B -> A revisit without mixed chunks;
+the final focused run passed 59 tests. Final package/full regression commands and counts
+are in test-evidence.md. Only synthetic ROS domain 199 and loopback WSS are used;
+no hardware, production service restart, commit/push/merge or M6 work performed.

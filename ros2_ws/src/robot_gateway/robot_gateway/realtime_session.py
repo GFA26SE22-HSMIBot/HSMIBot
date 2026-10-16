@@ -34,6 +34,7 @@ class RealtimeSession:
         self.last_error = None
         self.connections = 0
         self.reconnects = 0
+        self.extension = None
 
     def set_state(self, state, code=None):
         with self.gate:
@@ -44,7 +45,10 @@ class RealtimeSession:
         return await asyncio.wrap_future(self.journal.submit(method, *args))
 
     async def send(self, ws, message):
-        validate(message)
+        if self.extension is not None and message['type'] in self.extension.types:
+            self.extension.validate(message)
+        else:
+            validate(message)
         raw = json.dumps(message, sort_keys=True, ensure_ascii=False,
                          separators=(',', ':'), allow_nan=False)
         if len(raw.encode()) > self.config.realtime_max_message_bytes:
@@ -77,6 +81,8 @@ class RealtimeSession:
         hello = envelope(cfg, 'gateway.hello', dict(auth_method='bearer_header',
             supported_protocol_versions=[1], boot_id=self.boot_id,
             outbox_stream_id=self.store.stream_id, capabilities=['step','cancel','current_zone']))
+        if self.extension is not None:
+            hello['payload']['capabilities'].append('map_zone_v1')
         await self.send(ws, hello)
         response = await self.expect(ws, 'connection.established', hello['message_id'])
         payload = response['payload']
@@ -111,6 +117,7 @@ class RealtimeSession:
         heartbeat_ids = {}
         recent_heartbeat_acks = deque(maxlen=16)
         inflight = None
+        core_drained = False
         zone_stamp = None
         bad = 0
         while not self.stop_requested.is_set():
@@ -147,6 +154,7 @@ class RealtimeSession:
                 inflight['deadline'] = now + cfg.realtime_ack_timeout
             if inflight is None and now >= next_event:
                 row = await self.db(self.store.next_event, cursor)
+                core_drained = row is None
                 if row:
                     await self.send(ws, self.store.event_message(row, self.session_id))
                     inflight = dict(row=row, attempts=1, deadline=now + cfg.realtime_ack_timeout)
@@ -160,11 +168,17 @@ class RealtimeSession:
                     zone_stamp = zone['stamp']
                 next_zone = now + 1
             try:
+                if self.extension is not None and inflight is None and core_drained:
+                    packet = self.extension.poll(self.session_id,now)
+                    if packet is not None:
+                        await self.send(ws,packet)
                 raw = await asyncio.wait_for(ws.recv(), min(0.05, interval / 2,
                     cfg.realtime_ack_timeout / 2, cfg.realtime_token_poll / 2))
             except asyncio.TimeoutError:
                 continue
             try:
+                if self.extension is not None and self.extension.decode(raw,self.session_id):
+                    continue
                 message = parse(raw, cfg, self.session_id)
                 kind, payload = message['type'], message['payload']
                 if kind == 'ack':
@@ -247,6 +261,8 @@ class RealtimeSession:
             except Exception:
                 self.set_state('BACKOFF', 'TRANSPORT_FAILURE')
             finally:
+                if self.extension is not None:
+                    self.extension.disconnect()
                 with self.gate:
                     old_session = self.session_id
                     self.ready = self.allow_steps = False

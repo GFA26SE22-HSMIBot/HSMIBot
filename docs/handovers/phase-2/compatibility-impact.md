@@ -82,3 +82,26 @@ committed implementation and proposed BE/FE contracts. No Robot Agent/Gateway
 runtime, tests, config, ROS interface, feature default, dependency or Docker file is
 changed. Documentation schemas are not installed or used by Gateway runtime.
 Original results remain unchanged; application projections belong to Backend.
+
+## M5 compatibility
+
+Only Gateway code/config/manifest, new tests/schema/examples and Phase 2 docs change.
+No Robot Agent/Phase 1 source/tests or navigation/World Model data is modified.
+The original M4 JSON Schema/examples, Media implementation/schema/statuses and all
+248 baseline tests remain intact. M4 envelope, subprotocol, heartbeat, ACK/resume,
+command identity and uncertainty behavior are preserved; M5 advertises one optional
+capability and requires a separate explicit BE opt-in before sending new types.
+
+M5 false defaults create no map/path/TF subscriptions or extra worker. When enabled,
+the existing Gateway gains one worker, bounded TF buffer and read-only source
+subscriptions; no second StepResult/current_zone subscriber, command publisher,
+node or WSS connection. M5 snapshot ACK/SQLite state is separate from M4 outbox;
+telemetry does not consume its durable sequences. M4 reliable work drains first.
+Shared socket/CPU/storage can still cause bounded contention; production hardware
+timing is not established by mocks.
+
+Catalog proposal validation does not alter active World Model semantics. Export
+retains existing map/zone/endpoint/group fields; staged changes have activation
+BLOCKED. Frontend geometry/editor contracts are PROPOSED and version-aware;
+restricted-zone display is not a navigation safety guarantee. Existing BE/FE
+contracts require no migration for deployments leaving M5 disabled.

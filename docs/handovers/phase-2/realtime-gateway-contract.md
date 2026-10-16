@@ -15,7 +15,8 @@ checked against the unchanged runtime schema/parser. See the
 Exactly one robot. Backend owns Workflow Executor, durable workflow/business state,
 validation/authorization, sequencing, branching, LOG_EVENT and PUSH_ALERT. Gateway
 transports messages and bridges the frozen ROS interfaces. FE talks to Backend.
-There is no fleet registry, new Step Type, map lifecycle or M5 implementation.
+M4 introduces no fleet registry, new Step Type or map lifecycle. The separately
+negotiated optional [M5 extension](map-zone-contract.md) preserves this base contract.
 
 Proposed endpoint PATH: `/api/v1/robot/realtime`. Actual hostname is unconfirmed;
 configuration ships no URL. Only `wss://` is permitted. WebSocket subprotocol:
