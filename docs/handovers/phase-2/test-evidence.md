@@ -1,10 +1,18 @@
-# Test evidence — Media v1 and Realtime v1
+# Test evidence — Web App v1 M0–M5
+
+Latest integrated baseline: `5813f4e`, tree
+`bd88573d61a58f51b5a6450aa5627cb7890780cf`. Read the
+[fresh integration record](#web-app-v1-final-integration-regression),
+[separate stress evidence](#separate-m5-full-size-synthetic-wss-stress) and
+[evidence boundaries](#evidence-classes-and-runtime-safety-findings).
+The milestone records below retain their historical counts, branch names and
+then-uncommitted status statements; those are not the current Git status.
 
 Historical Media v1 evidence: 2026-10-16 (Asia/Ho_Chi_Minh). Baseline revision ae06747 on
 feat/robot-gateway-media. New Gateway changes are uncommitted.
 
 That baseline was subsequently committed as `d64f8d5`. The separate M4 evidence
-at the end of this document describes the current realtime branch and changes.
+below describes that historical realtime branch and its changes.
 
 ## Initial implementation results (before Gate C)
 
@@ -427,3 +435,151 @@ AST/JSON/local-link/whitespace/Git/artifact checks pass; unrelated tructure" has
 is preserved. Mock BE persistence is in memory: real durable map storage, actual
 provider identity/QoS, hardware CPU/RSS/nav coexistence, browser rendering and active
 configuration application are not demonstrated by this evidence.
+
+## Web App v1 final integration regression
+
+Date: 2026-10-16, Asia/Ho_Chi_Minh. Fresh tests ran against the pending merge on
+`integration/webapp-v1-robot`, HEAD `f0027a2`, MERGE_HEAD `0115b28`, staged tree
+`bd88573d61a58f51b5a6450aa5627cb7890780cf`. The operator subsequently completed
+merge commit `5813f4e` with those parents and that exact tree. This documentation
+update verified that ancestry/tree; it does not imply tests were rerun after the
+merge commit or during documentation editing. No runtime source changed.
+
+| Suite | Passed | Failed/errors | Skipped | Pytest duration |
+|---|---:|---:|---:|---:|
+| Complete Robot Agent | 270 | 0 | 1 | 5.68 s |
+| Gateway Media M0–M3 | 143 | 0 | 0 | 14.19 s |
+| Gateway Realtime M4 | 105 | 0 | 0 | 10.55 s |
+| Gateway Map/Zone M5 | 59 | 0 | 0 | 5.81 s |
+| Vision automated suite | 26 | 0 | 0 | 0.55 s |
+| Total | **603** | **0** | **1** | |
+
+604 cases collected; 603 passed and one existing Agent copyright case skipped
+because generated source has no copyright header. Agent flake8/pep257 passed.
+Two Agent warnings: `SelectableGroups dict interface is deprecated. Use select.`
+Both arise during flake8 dependency discovery. Gateway retains the historical
+307-pass baseline (143+105+59), with no skipped cases. Do not add the separate
+eight stress scenarios to the 603 pytest total.
+
+Colcon built **robot_agent and robot_gateway**, two packages PASS, exit 0,
+reported 1.97 s (2.267 s outer invocation). Byte-compilation-disabled warnings
+were expected from PYTHONDONTWRITEBYTECODE=1; neither package build failed.
+Build/install/log/pytest state remained under container
+`/tmp/webapp-v1-regression-wlbbmb6h`; tests used existing Python 3.10.12 at
+`/tmp/robot-gateway-m4-venv/bin/python`, sourced ROS Humble, ROS_DOMAIN_ID=199,
+ROS_LOCALHOST_ONLY=1 and ROBOT_GATEWAY_ISOLATED_TEST=1. Each suite had a bounded
+180 s timeout (Agent/build 300 s), with a 10 s termination grace. Pytest cache
+was disabled and temporary basetemp/TMPDIR/ROS_LOG_DIR were explicit.
+
+Source inspection verified fake navigation for Agent node fixtures, injected
+hardware-action backends, fake TTS runners, synthetic images/vectors and isolated
+Gateway Fake Agent/map/TF/path publishers. Extra Python safety guards generated
+28 process reports: zero blocked device-open attempts, zero prohibited hardware/
+audio process launches, zero remote connects; 124 loopback connects observed.
+Guards are additional Python-level evidence, not a kernel-level I/O audit. No
+production Robot Agent, Nav2, SLAM or physical driver was launched. Domain 199
+was empty before/after; no test processes remained. Evidence artifacts remain
+in temporary storage for review; no production journal/media/gallery was used.
+
+Protocol/packaging checks passed: three schemas self-validated; 15 packaged M4 and
+12 M5 examples; 21 BE handover realtime envelopes/eight original ROS payloads;
+two media metadata objects/four receipts, fixture hash/size/idempotency and Unicode
+key vector; STREAM absence of file identity; 24 FE responses/one request/six events;
+four packaged protocol files and two installed config files matched source; two
+Gateway entrypoints referenced the explicit development interpreter. All five
+Config/YAML feature flags were false, production URLs empty, and four Backend-owned
+notification variants rejected. Static syntax checked 136 tracked Python files;
+62 relative documentation links resolved at the time of the regression.
+
+Auxiliary validation scripts needed corrections for an invalid in-memory Config
+(commands true/realtime false, correctly rejected), Git's quoted unusual filename
+and a process scan matching its own inspection shell. Corrected checks passed;
+there were no pytest product failures or source/test fixes.
+
+Git verification: 148 staged files, no conflicts/unstaged changes, index exactly
+`0115b28`; Agent tree identical to `ae06747`, Gateway/Nav2/SLAM identical to
+`0115b28`. Unrelated `tructure"` remained the only untracked file, SHA-256
+`a3d4df27ccadbd4b6f2ef8c56a15f65e1606ee2197b14f7c42ef4a260e9babbd`.
+The pre-existing `robot_gateway/realtime_journal.py:56` blank-line-at-EOF warning
+was recorded separately, not treated as a functional failure or silently fixed.
+
+Raw evidence: container directory above; host copy
+`/tmp/webapp-v1-regression-report-8tdt4nos` contains results.json (exact argument
+vectors/timeouts), summary.json, XML/logs for all five suites, build.log,
+contract-validation JSON, safety/cleanup and Git integrity reports. These absolute
+paths are ephemeral audit locations, not repository assets or a durable CI archive.
+Archive sanitized reports through the agreed release evidence process before they
+expire; do not add runtime DBs, fake credentials or generated media to Git.
+
+## Separate M5 full-size synthetic WSS stress
+
+Provenance: separately completed stress report explicitly supplied/confirmed by
+the operator for committed M5 `0115b28`, whose runtime is unchanged in `5813f4e`.
+**Eight stress scenarios PASS**. This documentation task did not rerun the stress
+harness. The summary is distinct from the 603-case integration regression and
+from committed test/test_map_wss_ros.py unit/mock integration coverage.
+
+Reported scope: synthetic valid occupancy arrays on **373x459**, **512x512** and
+**1024x1024** grids, including sufficiently high-entropy data for multiple 8 KiB
+compressed chunks; complete reconstruction, exact decompressed cell equality and
+SHA verification; chunk/ACK progression, retry/reconnect and M4 priority behavior.
+These are synthetic/mock WSS transport/load results, not real
+house-map complexity, production BE durable storage, browser rendering, physical
+TF/path E2E or navigation safety. No new retry/priority behavior is introduced.
+The implementation's same-session bulk scheduling and separate M5 ACK semantics
+remain those in map-zone-contract.md; no partial-chunk resume or hard realtime
+latency guarantee is inferred. Per-scenario timings, chunk counts and CPU/RSS peaks
+are not reproduced here because the supplied summary does not contain them.
+Retain the original stress report for those measurements; do not invent metrics.
+
+## Evidence classes and runtime safety findings
+
+| Evidence class | Available evidence | What it does not certify |
+|---|---|---|
+| Unit/pure/mock tests | Source validators, queue/state/security algorithms, fake navigation/audio/sensors and synthetic vision; included in the suite totals | Physical devices, calibrated sensors, actual speech or navigation safety |
+| Synthetic ROS/WSS | Isolated lifecycle and synthetic map/TF/path plus Fake Agent ROS and loopback TLS suites; operator reports Smoke Tests 1/2 PASS | Actual robot localization/odometry, live Nav2/camera coexistence, real BE/FE |
+| Offline saved-map Map Server | Operator-reported Smoke Test 3 PASS using one isolated standalone Nav2 Map Server and saved map_classroom_2; no navigation/localization/hardware | Active production map identity, house containment or physical telemetry E2E |
+| Map semantics/boundary audit | Gray-205 intent unresolved; operator visually accepted draft boundary and T1–T4 as prohibited external; illustrative inset only | Deployed keepout/geofence, certified footprint clearance or authorization to navigate |
+| Synthetic full-size WSS stress | Separate operator report: eight scenarios PASS at three sizes, multi-chunk/SHA/ACK/retry/reconnect/priority | Production load/SLA, real Backend persistence or browser behavior |
+| Physical robot E2E | Earlier Phase 1 capture/audio evidence is historical/operator-supplied; no fresh physical integration regression in this record | Full physical M5 telemetry, geofence, autonomous coverage, realtime collision-avoidance enhancements or arbitrary WonderEcho TTS |
+| Production Backend/Frontend E2E | **NOT VERIFIED**; contracts PROPOSED, no production endpoint/credential or deployed browser acceptance established here | Production readiness; a mock PASS cannot replace this gate |
+
+The saved map has 373x459 cells, .05 m resolution and origin [-7.89,-11.9,0].
+Current YAML classifies its 99,790 gray-205 pixels as FREE. No threshold/map change
+or boundary enforcement is deployed. Operator visual acceptance does not certify
+physical walls or the illustrative safe-area inset. The authoritative limitation
+record and future simulation gate are in navigation-map-limitations.md.
+
+## Final documentation-only validation at 5813f4e
+
+The final handover task validates JSON syntax, all packaged/doc schemas and
+examples, new source-derived action requests, relative Markdown links, documentation
+whitespace and file scope. It does not rerun the 603 runtime cases, install anything,
+start ROS nodes, or claim new physical/production E2E evidence. Validation results
+and exact documentation diff are reported for operator review; no commit is made.
+
+Documentation validation result (2026-10-16): **PASS**. Three unchanged schemas
+self-validate; 15 packaged M4, 12 packaged M5 and 21 handover realtime messages
+validate. Two media metadata/four receipts match synthetic fixture hash/size/key;
+24 FE responses/one request/six events validate. New robot-actions.json has 20
+valid request cases covering all 11 allowlisted action pairs, exercised with pure
+handlers and explicit injected fakes (no actual sleep, ROS initialization, device
+adapter or network); both Backend-owned NOTIFY examples reject as intended,
+including legacy UnconfiguredNotificationAdapter failure. These are documentation
+checks, not 22 additional production or integration-regression passes.
+
+All five documentation JSON files and 17 fenced JSON blocks parse. Two full wire
+envelopes validate directly; 13 payload excerpts validate using matching existing
+message-type fixture headers, not arbitrary headers or claimed standalone wire
+messages. The inline capture/receipt also validate. An older inline receipt's
+prose checksum placeholder was replaced by the existing synthetic JPEG hash and
+its size aligned to 647 bytes; no runtime contract was changed. An initial
+excerpt-validation wrapper needed type-specific correlation/sequence headers;
+that was a checker correction, not a Gateway defect.
+
+133 relative file links and four heading links resolve. Documentation whitespace
+(including new untracked documents) passes; all changed/new repository files are
+inside docs/handovers/phase-2/. Index is unchanged, and every tracked file outside
+that directory is byte-identical to 5813f4e. Original tructure" hash and the existing
+realtime_journal.py EOF warning remain unchanged. No runtime suites/hardware tests
+were rerun, dependencies installed, service/configuration activated or commit made.

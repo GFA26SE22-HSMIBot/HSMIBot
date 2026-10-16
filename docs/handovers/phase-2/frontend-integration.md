@@ -5,6 +5,12 @@ in this robot repository. They are a concrete starting contract requiring D11
 sign-off, not confirmation that routes exist. FE never connects to robot WSS/ROS
 and never receives robot credentials, file_path or tailnet stream_url.
 
+Current Robot integration baseline is `5813f4e`, M0–M5. Use the
+[action catalog](robot-action-catalog.md) for actual request parameters/results and
+cancel limits; [M5 map guide](frontend-map-integration.md) for map/pose/path/trail
+and staging; [navigation limitations](navigation-map-limitations.md) before showing
+any safe-area/boundary overlay. Robot functionality does not imply BE routes exist.
+
 Complete request/response/event examples: [frontend.json](examples/frontend.json).
 They validate against the documentation-only [schema](examples/integration.schema.json).
 They are application projections, not replacements for frozen StepResults or WSS.

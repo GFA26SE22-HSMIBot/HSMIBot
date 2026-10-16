@@ -1,6 +1,6 @@
 # Deployment, security and recovery
 
-Status: M0–M4 tooling committed; production deployment remains unverified and requires
+Status: M0–M5 tooling integrated in `5813f4e`; production deployment remains unverified and requires
 separate approval. The [integration kit](integration-handover.md) lists deployment
 inputs and staged feature gates; this documentation task installs nothing.
 
@@ -232,7 +232,7 @@ or delete user data as an automated rollback step.
 ## M5 map telemetry and staged catalogs
 
 See [map telemetry deployment](map-telemetry-integration.md) for verified source
-files, absent live graph sources, configuration limits and independent maps.sqlite3.
+files, historical graph observations, configuration limits and independent maps.sqlite3.
 Both map_telemetry_enabled and catalog_sync_enabled ship false; map_id and
 map_catalog_file are empty and must be explicitly bound to the actual deployment.
 Do not assume Nav2 launch default map_01 equals World Model map_classroom_2.
@@ -252,3 +252,36 @@ Catalog staging is not activation. No CLI/API applies a staged map, zone, endpoi
 or navigation restriction. No automatic map load, file overwrite, localization
 reset, Nav2/SLAM restart or robot movement is part of M5. Those actions remain
 BLOCKED pending separate approval and a reviewed activation/recovery design.
+
+## Web App v1 deployment gaps — 5813f4e
+
+Fresh isolated regression and two-package build PASS do not provision a permanent
+runtime. The [action catalog](robot-action-catalog.md) lists per-action prerequisites;
+[handover D01–D18](integration-handover.md) assigns integration decisions.
+
+| Area | Verified state / required deployment work |
+|---|---|
+| ROS/Python | Humble on Ubuntu 22.04/Python 3.10.12; existing development venv uses system site packages so sourced rclpy is available. Select and test an approved permanent interpreter/image; do not copy host Python environments into Docker |
+| Realtime dependency closure | Existing test venv has websockets==16.1.1 and jsonschema==4.25.1 with all seven pins in requirements-realtime.txt. Transport rejects a different websockets version. Colcon alone does not install optional pip extras; make provisioning reproducible under separate approval |
+| Optional imports | Disabled Media-only Gateway starts without WSS/jsonschema; realtime imports jsonschema when enabled and WSS transport checks websockets. M5 requires the realtime schema dependency plus ROS nav_msgs/geometry_msgs/tf2_ros_py. Disabled feature flags are not dependency installation |
+| Temporary venv/install | `/tmp/robot-gateway-m4-venv` and `/tmp` test installs are disposable, not supervised production deployment. Generated console-script shebang must select the approved interpreter; sourcing ROS alone does not select that Python |
+| Agent manifest | Frozen package.xml declares ROS core/Nav2/TF, serial and YAML, but does not fully declare sensor_msgs/cv_bridge/OpenCV imports or smbus2 and external audio executables; it also lacks an explicit ament_python buildtool dependency. Current provisioned environment builds/tests, but manifest-only clean-image reproducibility is incomplete. Do not fix Phase 1 files in a documentation commit |
+| Docker recipe | Tracked Dockerfile is not a complete recipe for all finalized Agent audio/vision and Gateway optional dependencies. Existing image availability does not prove a clean rebuild provisions them; no Dockerfile change is authorized here |
+| Vision assets | Vision venv/models/private gallery are intentionally ignored deployment assets. Provision versioned models, runtime wheels, fingerprints and consent-controlled gallery out of band; never commit biometric embeddings, real images or secrets. Unit tests use fakes and do not prove real models load |
+| Independent vision workers | Agent subscribes to person/face/recognition/motion result topics; it does not start those workers. Existing scripts under ros2_ws/vision/scripts need separately reviewed supervision, approved interpreter/models, frame source and resource budget. Face/recognition worker options default disabled; do not infer all modes are live from Agent availability |
+| Audio/sensing/camera | Existing I2C/serial/ALSA/ROS producers require approved access and provisioning. WonderEcho presets, separate dynamic eSpeak/ALSA and physical playback verification are distinct. Nothing in this handover opens a device or starts a producer |
+| Configuration | Use private deployment config and credentials outside tracked source. All five flags remain false; upload/realtime URLs, token paths, map_id and map_catalog_file are empty. Verify existing media/share bind views, owner UID/mode, persistent state and clock sync before any opt-in |
+| Backend services | Real WSS/HTTPS URLs, scopes, issuer/rotation, TLS/proxy policy, durable DB/object storage, ACK/cursors and uncertainty runbook are unconfirmed. No production endpoint/credential is fabricated |
+| Frontend/live | BE-authorized projections, browser media derivatives/Range/auth and tailnet relay are PROPOSED; no FE-to-ROS link or automatic MJPEG tunnel exists |
+| Navigation safety | map_classroom_2 is available; actual active map/TF/path identity must be verified. Gray-205 policy and boundary enforcement remain undeployed. See navigation-map-limitations.md before physical navigation |
+
+Media, realtime and map journals are independent; operational storage/retention,
+backups, log rotation, capacity alarms and graceful supervision need ownership.
+Media upload status is not streamed over WSS. DELIVERY_UNCERTAIN has no manual
+clear/reset API: preserve evidence and escalate rather than deleting a journal or
+reissuing a physical action. Staged catalogs never activate automatically.
+
+Future activation requires explicit contract sign-off, reproducible provisioning,
+synthetic staging BE/FE acceptance and separately approved physical E2E/release.
+No installation, service restart, configuration enablement or hardware operation
+is performed by this documentation update.

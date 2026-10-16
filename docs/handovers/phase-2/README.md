@@ -1,9 +1,33 @@
-# Phase 2 handover — Media v1 and Realtime v1
+# Web App v1 Robot integration handover — M0–M5
 
-Scope: committed M0–M3 Media v1 (`d64f8d5`) and M4 Realtime v1 (`a9f6f31`) on
-`feat/robot-gateway-realtime`. Approved M5 work continues on
-`feat/robot-gateway-map-zone`, baseline `2cc2835`; M6–M8 are DEFERRED. This directory supersedes the earlier
-proposed `docs/phase2/` location.
+Verified integration baseline: `5813f4e` on `integration/webapp-v1-robot`, parents
+`f0027a2` (main) and `0115b28` (finalized Robot Agent and Gateway M0–M5), source
+tree `bd88573d61a58f51b5a6450aa5627cb7890780cf`. Agent remains byte-identical to
+`ae06747`. No production activation or Backend/Frontend certification is implied.
+M6–M8 remain DEFERRED. This directory supersedes the proposed `docs/phase2/` path.
+
+Fresh regression of the exact tree later committed as `5813f4e`: **603 PASS,
+0 FAIL, 1 SKIP**, including **307 Gateway tests = 143 Media + 105 M4 + 59 M5**;
+Robot Agent 270 PASS/1 SKIP, Vision 26 PASS, both ROS packages built. Tests used
+domain 199, localhost and fakes/synthetic sources; no physical hardware operated.
+Separate operator-reported full-size M5 stress: eight scenarios PASS, not included
+in 603. Evidence provenance and historical records are in [test evidence](test-evidence.md).
+
+## Reading order
+
+1. [Integration handover](integration-handover.md): ownership, confirmed/proposed status and open BE decisions.
+2. [Frozen action/parameter catalog](robot-action-catalog.md) and [request examples](examples/robot-actions.json): existing Agent payloads, outputs, failures and cancellation limits.
+3. [Backend realtime guide](backend-realtime-integration.md) and [WSS wire contract](realtime-gateway-contract.md): M4 auth/session, ACK/resume and command uncertainty.
+4. [Backend media guide](backend-media-integration.md) and [media contract](media-contract.md): M0–M3 upload, idempotency, storage and relay responsibilities.
+5. [M5 map/zone contract](map-zone-contract.md), [telemetry/deployment](map-telemetry-integration.md) and [navigation/map limitations](navigation-map-limitations.md): snapshots, pose/path/trail, staging and unimplemented safety enforcement.
+6. [Frontend guide](frontend-integration.md), [map guide](frontend-map-integration.md) and [FE examples](examples/frontend.json): Backend-authorized projections and rendering.
+7. [Deployment/recovery](deployment-and-recovery.md), [acceptance gates](integration-acceptance.md), [test evidence](test-evidence.md), [compatibility](compatibility-impact.md) and [open issues](open-issues.md).
+
+Robot capabilities are implemented; BE/FE service responsibilities and integration
+contracts remain PROPOSED until independently accepted and tested. All five Gateway
+feature flags ship false; URLs/credentials are not provided. LOG_EVENT/PUSH_ALERT
+belong to Backend; robot NOTIFY remains fail-closed. A connected dashboard is not
+navigation authorization. The visually accepted draft boundary is not deployed.
 
 Status vocabulary: PROPOSED, IMPLEMENTED, UNIT TESTED, MOCK INTEGRATION TESTED,
 ROS INTEGRATION TESTED, HARDWARE E2E PASS, BLOCKED, DEFERRED.
@@ -48,7 +72,7 @@ from historical Media evidence.
 Production Backend/FE integration is BLOCKED pending confirmed contracts and
 reachability; hardware E2E is DEFERRED. See test evidence for precise boundaries.
 
-## Committed Media v1 file inventory
+## Historical Media v1 file inventory
 
 | Paths under ros2_ws/src/robot_gateway | Purpose |
 |---|---|
@@ -85,7 +109,8 @@ additive changes. Existing Media implementation/tests/schema remain intact.
 M4 added the tenth handover document, realtime-gateway-contract.md. The BE/FE kit
 adds the dedicated guides and example/schema directory linked above.
 
-M0–M4 are now committed; the user reports they were pushed. Historical Gate C
+Historical M0–M4 handover context (retained): those milestones were committed and
+the user reported they were pushed. Historical Gate C
 records below retain their original evidence/context. This handover-preparation
 task changes Phase 2 documentation only and stops for review, with no commit,
 push, merge, dependency installation, deployment, service restart or hardware action.
@@ -103,6 +128,7 @@ the existing session. Media/M4 journals and command contracts retain their behav
 
 Map/TF/path conversion, bounded snapshot chunks, trail and read-only catalog
 export/staging are IMPLEMENTED and tested with mock/synthetic sources. Active
-map/zone activation remains BLOCKED; actual runtime map/provider identity, real
+map/zone activation remains BLOCKED; actual production map/provider identity, real
 Backend/FE dashboard and HARDWARE E2E remain unverified. Exact counts/build evidence
-are in test-evidence.md. No commit/push/merge or M6 is part of this delivery.
+are in test-evidence.md. These milestones are now included in `5813f4e`; this
+final handover update changes documentation only, with no commit/push or M6 work.

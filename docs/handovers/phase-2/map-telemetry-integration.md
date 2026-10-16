@@ -1,6 +1,12 @@
 # M5 discovery, implementation and deployment
 
-Baseline `2cc2835`, branch feat/robot-gateway-map-zone. Source and safe read-only
+M5 implementation baseline `2cc2835`, branch feat/robot-gateway-map-zone; finalized
+as `0115b28`, now integrated in `5813f4e`. The discovery table below retains the
+initial source/runtime snapshot. Later isolated saved-map checks and separate
+stress reports are recorded in [test evidence](test-evidence.md); they do not prove
+active physical pose/path sources. Read [navigation/map limitations](navigation-map-limitations.md)
+for unresolved gray-205 semantics, visually accepted draft boundary, prohibited
+external targets and the absence of deployed geofence enforcement. Source and safe read-only
 ROS graph inspection on 2026-10-16. Exactly one physical robot; no real navigation,
 SLAM, camera, motor, localization reset or active map/zone write was performed.
 
@@ -86,7 +92,9 @@ worker_alive/negotiated/code/rejected. No automatic pruning/deletion of decision
 
 Peak memory includes the current ROS grid, one queued grid, packing/compression
 buffers, compressed cache and bounded SQLite/TF/telemetry buffers. At maximum cells
-this is several times grid size; no on-robot CPU/RSS timing has been measured. A
+this is several times grid size; initial Gate C did not measure on-robot CPU/RSS.
+The separate synthetic stress summary is not production resource/coexistence
+certification; retain its original report for measured values. A
 noisy maximum map can take minutes to transfer at the default bulk interval; tune
 only after resource measurement. Intermediate map revisions can coalesce. Static
 identical grids preserve version and observation metadata and are not resent.

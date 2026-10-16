@@ -105,3 +105,24 @@ retains existing map/zone/endpoint/group fields; staged changes have activation
 BLOCKED. Frontend geometry/editor contracts are PROPOSED and version-aware;
 restricted-zone display is not a navigation safety guarantee. Existing BE/FE
 contracts require no migration for deployments leaving M5 disabled.
+
+## Final Web App v1 handover at 5813f4e
+
+Documentation-only refresh covers the integrated M0–M5 reading order, complete
+frozen action/parameter catalog and independent request examples, current regression
+and separately reported stress evidence, permanent provisioning gaps and navigation
+policy limits. New catalog examples use the existing StepRequest shape and add no
+runtime schema, topic, action field or service. LOG_EVENT/PUSH_ALERT remain
+Backend-owned and robot NOTIFY remains fail-closed.
+
+The exact pre-documentation tree was bd88573d61a58f51b5a6450aa5627cb7890780cf,
+committed as merge 5813f4e (f0027a2 + 0115b28). Fresh integration evidence is
+603 PASS/0 FAIL/1 existing SKIP; two packages build; Gateway 307 baseline retained.
+Eight reported synthetic WSS stress scenarios are separate evidence, not physical
+or production E2E. Historical milestone records are preserved.
+
+Only docs/handovers/phase-2/ changes in this task. Agent/Gateway/Nav2/SLAM, maps,
+World Model, package manifests, Docker configuration, feature defaults and the
+unrelated untracked tructure" remain unchanged. Original realtime_journal.py EOF
+whitespace warning is preserved. No source migration, map semantics correction,
+active boundary/geofence, install, hardware operation, commit, push or PR is made.

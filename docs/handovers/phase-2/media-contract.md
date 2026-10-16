@@ -20,14 +20,15 @@ Topic `/robot_agent/step_result`, std_msgs/msg/String with JSON:
   "output": {
     "action": "CAPTURE_MEDIA", "mode": "SNAPSHOT",
     "file_path": "/home/ubuntu/ros2_ws/media/sample.jpg", "media_id": "sample",
-    "width": 32, "height": 32, "size_bytes": 646,
+    "width": 32, "height": 32, "size_bytes": 647,
     "encoding": "jpeg", "topic": "/aurora/rgb/image_raw"
   },
   "error": null
 }
 ```
 
-Example size is illustrative, not a required fixture size. VIDEO additionally
+This example uses the existing 647-byte synthetic JPEG fixture in
+examples/media.json; real capture sizes vary. VIDEO additionally
 contains encoding=mp4v, container=mp4, frames, fps, duration_seconds and optionally
 requested_duration_seconds. STREAM instead contains stream_url/protocol/width/
 height/topic; it has no file_path or media_id. Gateway does not add these fields
@@ -81,9 +82,9 @@ Accepted response, maximum 16 KiB:
 
 ```json
 {
-  "backend_media_id": "asset-123",
+  "backend_media_id": "asset-snapshot",
   "source_media_id": "sample",
-  "sha256": "<64 lowercase hexadecimal characters matching the file>",
+  "sha256": "f9dc49bbe7b9827b9da334080ef5284c92ab5bdcf126ef2ce2da9eb8e7bebd6b",
   "processing_status": "STORED"
 }
 ```

@@ -10,6 +10,12 @@ Implementation-ready kit: [handover and ownership/decisions](integration-handove
 Complete examples and their validation boundaries are linked from those guides.
 This document remains the cross-cutting media/relay overview.
 
+For the complete `5813f4e` M0–M5 baseline also read the
+[frozen action catalog](robot-action-catalog.md), [M5 contract](map-zone-contract.md),
+[FE map guide](frontend-map-integration.md) and [navigation limitations](navigation-map-limitations.md).
+The [fresh regression record](test-evidence.md#web-app-v1-final-integration-regression)
+is synthetic/mock evidence, not a production BE/FE acceptance result.
+
 ## M4 Realtime v1 — PROPOSED Backend contract
 
 Implement [realtime-gateway-contract.md](realtime-gateway-contract.md), including

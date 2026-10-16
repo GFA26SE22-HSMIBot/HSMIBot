@@ -1,0 +1,329 @@
+{
+  "status": "DOCUMENTATION_ONLY",
+  "source_commit": "5813f4e",
+  "robot_payload_contract": "CONFIRMED from frozen source; BE transport/application integration remains PROPOSED",
+  "note": "Independent parameter-shape examples, not an executable workflow or hardware authorization. CHECK_IF needs the referenced prior result in the same live Agent workflow context. Prerequisites, approval and live ROS input are not established by validation. Synthetic thresholds and short budgets are illustrative, not certified operating limits.",
+  "cases": [
+    {
+      "name": "move-endpoint",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "move-endpoint",
+        "type": "NAVIGATE",
+        "action": "MOVE_TO_POINT",
+        "params": {
+          "endpoint_id": "EP_CLASSROOM_START",
+          "timeout_seconds": 30,
+          "max_speed": 0.1
+        }
+      }
+    },
+    {
+      "name": "move-coordinates",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "move-coordinates",
+        "type": "NAVIGATE",
+        "action": "MOVE_TO_POINT",
+        "params": {
+          "x": -2.056,
+          "y": -1.79,
+          "yaw": 2.757,
+          "frame_id": "map"
+        }
+      }
+    },
+    {
+      "name": "patrol-zigzag",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "patrol-zigzag",
+        "type": "NAVIGATE",
+        "action": "PATROL_ZONE",
+        "params": {
+          "zone_id": "TEST_ZONE_CLASSROOM_01",
+          "path_pattern": "ZIGZAG",
+          "coverage_required": 50,
+          "timeout_seconds": 120,
+          "max_speed": 0.1
+        }
+      }
+    },
+    {
+      "name": "patrol-wall_following",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "patrol-wall_following",
+        "type": "NAVIGATE",
+        "action": "PATROL_ZONE",
+        "params": {
+          "zone_id": "TEST_ZONE_CLASSROOM_01",
+          "path_pattern": "WALL_FOLLOWING",
+          "coverage_required": 50,
+          "timeout_seconds": 120,
+          "max_speed": 0.1
+        }
+      }
+    },
+    {
+      "name": "patrol-endpoint-group",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "patrol-endpoint-group",
+        "type": "NAVIGATE",
+        "action": "PATROL_ENDPOINT_GROUP",
+        "params": {
+          "endpoint_group_id": "TEST_GROUP_CLASSROOM_01",
+          "timeout_seconds": 120,
+          "max_speed": 0.1
+        }
+      }
+    },
+    {
+      "name": "dock-endpoint",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "dock-endpoint",
+        "type": "NAVIGATE",
+        "action": "DOCK",
+        "params": {
+          "dock_endpoint_id": "TEST_EP_DOCK_01",
+          "timeout_seconds": 30
+        }
+      }
+    },
+    {
+      "name": "read-environment",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "read-environment",
+        "type": "SENSE_AND_DETECT",
+        "action": "READ_ENVIRONMENT",
+        "params": {
+          "sensors": [
+            "SMOKE",
+            "TEMPERATURE",
+            "HUMIDITY",
+            "AIR_QUALITY"
+          ],
+          "duration_seconds": 1,
+          "sample_interval_ms": 500
+        }
+      }
+    },
+    {
+      "name": "analyze-person_detection",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "analyze-person_detection",
+        "type": "SENSE_AND_DETECT",
+        "action": "ANALYZE_VISION",
+        "params": {
+          "mode": "PERSON_DETECTION",
+          "timeout_seconds": 5,
+          "max_age_seconds": 1,
+          "min_confidence": 0.35
+        }
+      }
+    },
+    {
+      "name": "analyze-face_detection",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "analyze-face_detection",
+        "type": "SENSE_AND_DETECT",
+        "action": "ANALYZE_VISION",
+        "params": {
+          "mode": "FACE_DETECTION",
+          "timeout_seconds": 5,
+          "max_age_seconds": 1,
+          "min_confidence": 0.35
+        }
+      }
+    },
+    {
+      "name": "analyze-face_recognition",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "analyze-face_recognition",
+        "type": "SENSE_AND_DETECT",
+        "action": "ANALYZE_VISION",
+        "params": {
+          "mode": "FACE_RECOGNITION",
+          "timeout_seconds": 5,
+          "max_age_seconds": 3
+        }
+      }
+    },
+    {
+      "name": "analyze-motion",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "analyze-motion",
+        "type": "SENSE_AND_DETECT",
+        "action": "ANALYZE_VISION",
+        "params": {
+          "mode": "MOTION",
+          "timeout_seconds": 5,
+          "max_age_seconds": 2
+        }
+      }
+    },
+    {
+      "name": "condition-branch",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "condition-branch",
+        "type": "CONDITION",
+        "action": "CHECK_IF",
+        "params": {
+          "left_operand": "steps.read-environment.output.smoke",
+          "operator": "GT",
+          "right_operand": 500,
+          "on_true": "capture-snapshot",
+          "on_false": "wait-delay"
+        }
+      }
+    },
+    {
+      "name": "wait-delay",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "wait-delay",
+        "type": "CONDITION",
+        "action": "WAIT",
+        "params": {
+          "duration_seconds": 1,
+          "reason": "DELAY"
+        }
+      }
+    },
+    {
+      "name": "receive-text",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "receive-text",
+        "type": "COMMUNICATE",
+        "action": "RECEIVE_COMMAND",
+        "params": {
+          "input_type": "TEXT",
+          "timeout_seconds": 30,
+          "source_type": "MEMBER"
+        }
+      }
+    },
+    {
+      "name": "receive-voice",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "receive-voice",
+        "type": "COMMUNICATE",
+        "action": "RECEIVE_COMMAND",
+        "params": {
+          "input_type": "VOICE",
+          "timeout_seconds": 30
+        }
+      }
+    },
+    {
+      "name": "capture-snapshot",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "capture-snapshot",
+        "type": "EXECUTE_ACTION",
+        "action": "CAPTURE_MEDIA",
+        "params": {
+          "mode": "SNAPSHOT",
+          "storage_required": true
+        }
+      }
+    },
+    {
+      "name": "capture-video",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "capture-video",
+        "type": "EXECUTE_ACTION",
+        "action": "CAPTURE_MEDIA",
+        "params": {
+          "mode": "VIDEO",
+          "duration_seconds": 2,
+          "storage_required": true
+        }
+      }
+    },
+    {
+      "name": "capture-stream",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "capture-stream",
+        "type": "EXECUTE_ACTION",
+        "action": "CAPTURE_MEDIA",
+        "params": {
+          "mode": "STREAM",
+          "storage_required": false
+        }
+      }
+    },
+    {
+      "name": "play-preset",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "play-preset",
+        "type": "EXECUTE_ACTION",
+        "action": "PLAY_AUDIO",
+        "params": {
+          "mode": "TTS",
+          "content": "Hazardous waste"
+        }
+      }
+    },
+    {
+      "name": "play-dynamic",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "play-dynamic",
+        "type": "EXECUTE_ACTION",
+        "action": "PLAY_AUDIO",
+        "params": {
+          "mode": "TTS",
+          "content": "Warning, smoke detected"
+        }
+      }
+    }
+  ],
+  "rejected_cases": [
+    {
+      "name": "reject-log_event",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "reject-log_event",
+        "type": "NOTIFY",
+        "action": "LOG_EVENT",
+        "params": {
+          "event_type": "PATROL",
+          "severity": "INFO",
+          "description": "Illustrative Backend-owned event"
+        }
+      },
+      "expected_gateway_error": "BACKEND_OWNED_ACTION",
+      "note": "Never dispatch to ROS. Legacy direct-ROS delivery is unconfigured and fails closed; this is not a confirmed Backend API."
+    },
+    {
+      "name": "reject-push_alert",
+      "step_request": {
+        "workflow_id": "example-workflow",
+        "step_id": "reject-push_alert",
+        "type": "NOTIFY",
+        "action": "PUSH_ALERT",
+        "params": {
+          "alert_type": "MOTION",
+          "severity": "WARNING",
+          "message": "Illustrative Backend-owned alert"
+        }
+      },
+      "expected_gateway_error": "BACKEND_OWNED_ACTION",
+      "note": "Never dispatch to ROS. Legacy direct-ROS delivery is unconfigured and fails closed; this is not a confirmed Backend API."
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # Open issues and deferred work
 
-BE/FE implementation decisions D01–D14, blocking scope and ownership are tracked in
+BE/FE implementation decisions D01–D18, blocking scope and ownership are tracked in
 [integration-handover.md](integration-handover.md). Existing issues below remain
 open until their owners record actual agreement/evidence. Committed Gateway code
 does not confirm production Backend endpoints or completed FE integration.
@@ -27,12 +27,16 @@ does not confirm production Backend endpoints or completed FE integration.
 | KNOWN LIMITATION | Media upload queue/status/failure is not forwarded over WSS. BE/FE cannot infer robot upload progress from heartbeat or asset absence (D13). |
 | DEFERRED | Hardware/production Backend validation of M4, resource coexistence, actual power-loss and deployment supervision require separate approval. |
 | IMPLEMENTED / MOCK INTEGRATION TESTED / ROS INTEGRATION TESTED | M5 map snapshots, fresh pose/localization, planned path, bounded actual trail and read-only catalog export/staging; see map-zone-contract.md. |
-| BLOCKED for deployment | Confirm actual /map provider, /plan publication/QoS and map/odom/base frames. Read-only graph inspection found no live sources; source configurations and synthetic adapters are verified only. |
+| BLOCKED for deployment | Confirm active production /map provider, /plan publication/QoS and map/odom/base frames. Initial graph inspection lacked live sources; the later isolated saved-map Map Server PASS does not prove physical telemetry availability. |
 | BLOCKED for deployment | Bind configured map_id to actual raster. Navigation launch default map_01 differs from World Model map_classroom_2; frame equality alone cannot prove semantic identity. |
 | PROPOSED | BE must accept optional map_zone_v1 after M4 resume, implement separate durable snapshot ACK/assembly, private long-term map/catalog storage and version-aware FE projections. No BE/FE implementation is claimed. |
 | BLOCKED | Active map/zone/endpoint activation, navigation restriction updates, localization reset and active World Model writes require separate design/approval. STAGED_NOT_ACTIVE is never applied. |
 | PROPOSED | M5 proposal archival beyond 128 decisions, full snapshot pacing, map cell limits, CPU/RSS measurements, clock/freshness policy and BE incomplete-chunk retention require operational agreement. |
 | DEFERRED | M6 mapping sessions, M7 enrollment/recognition synchronization, M8 natural voice. No work on these milestones is included. |
+| BLOCKED for navigation activation | Gray-205 semantics unresolved; operator visually accepted draft boundary and prohibited T1–T4, but no geofence/map change is deployed. Illustrative inset is not physical clearance certification; see navigation-map-limitations.md. |
+| FUTURE BRANCH | Autonomous zone coverage and realtime collision-avoidance enhancements, map-policy correction and approved operational-boundary enforcement require separate design, simulation, hardware approval and acceptance. |
+| PROPOSED | Complete permanent image/venv, Agent manifest dependency and vision model/gallery provisioning; current /tmp development environment is not a production deployment artifact. See deployment-and-recovery.md. |
+| IMPLEMENTED / REGRESSION VERIFIED | Exact integration tree committed as 5813f4e: 603 PASS/0 FAIL/1 SKIP, two package builds PASS; separate reported M5 stress eight PASS. These do not close real BE/FE or physical safety gates. |
 
 Exactly one robot is supported. Existing WonderEcho preset behavior is unchanged;
 dynamic TTS synthesis is not proof of physical audio playback. No recognition

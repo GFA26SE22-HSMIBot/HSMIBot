@@ -1,18 +1,23 @@
-# BE/FE implementation handover — M0–M4
+# BE/FE implementation handover — Web App v1, M0–M5
 
-Source baseline: local commit `a9f6f31` on `feat/robot-gateway-realtime`, inspected
-2026-10-16. Media v1 is committed in `d64f8d5`; Realtime v1 in `a9f6f31`.
-The user reports both milestones pushed. Remote deployment was not inspected.
-Exactly one robot is supported. This kit changes documentation only.
+Source baseline: merge `5813f4e` on `integration/webapp-v1-robot`, parents
+`f0027a2` and `0115b28`, tree `bd88573d61a58f51b5a6450aa5627cb7890780cf`.
+Media v1 is `d64f8d5`, Realtime v1 `a9f6f31`, original handover `2cc2835`,
+M5 `0115b28`. The fresh pre-commit integration regression verified this exact
+tree: **603 PASS, 0 FAIL, 1 SKIP**, two ROS packages built. This documentation
+update does not rerun hardware/production E2E or modify runtime source. Exactly
+one robot is supported; real Backend/Frontend deployment remains unverified.
 
 ## Read in this order
 
 | Reader | Implementation material |
 |---|---|
 | Everyone | This document: status, ownership, decisions and deployment gates |
+| Workflow implementers | [Frozen action/parameter catalog](robot-action-catalog.md), [20 request examples](examples/robot-actions.json); use existing payloads, not new action fields |
 | Backend realtime | [BE realtime guide](backend-realtime-integration.md), [wire contract](realtime-gateway-contract.md), [runtime schema](../../../ros2_ws/src/robot_gateway/robot_gateway/protocol/realtime-v1.schema.json) |
 | Backend media | [BE media guide](backend-media-integration.md), [existing media contract](media-contract.md) |
-| Frontend | [FE guide](frontend-integration.md), [application examples](examples/frontend.json) |
+| Backend maps/catalog | [M5 wire contract](map-zone-contract.md), [source/runtime design](map-telemetry-integration.md), [navigation limitations](navigation-map-limitations.md) |
+| Frontend | [FE guide](frontend-integration.md), [map guide](frontend-map-integration.md), [application examples](examples/frontend.json) |
 | QA / deployment | [Staged acceptance plan](integration-acceptance.md), [operations](deployment-and-recovery.md), [historical test evidence](test-evidence.md) |
 
 ## Contract authority and verified status
@@ -29,9 +34,10 @@ Backend repository implementation or FE deployment has been verified.
 | Realtime | Outbound WSS, auth, heartbeat, rotation, durable event replay, intent journal, no command replay | Unit/mock WSS/isolated Fake Agent ROS tested; actual BE service remains PROPOSED |
 | Results | Original SUCCEEDED/FAILED/CANCELED payloads, null/unmatched IDs, cancel receipts, latest zone | Delivery begins only after journal acceptance; missed ROS events cannot be reconstructed |
 | STREAM | Existing tailnet-only MJPEG; Media announcement retained as DEFERRED; Realtime forwards original StepResult | No file upload, automatic relay, source-registration HTTP call or binary WSS tunnel |
+| M5 | Bounded map snapshots/chunks, pose/localization/path/trail, catalog export and staging | Synthetic ROS/WSS and separately reported stress tested; no active map/catalog/geofence writes |
 | Backend | No production service established by this repository | Must implement persistence, orchestration, media, FE projection and relay |
 | Frontend | No application implementation established here | Proposed application API/schema in this kit |
-| Verification | Recorded M4 Gate C: 248 passed = 143 Media + 105 M4, build passed | Historical evidence, not rerun by this documentation task; no new hardware/production E2E claim |
+| Verification | Fresh integration: 603 PASS/0 FAIL/1 SKIP; Gateway 307; two packages built; schema examples pass | Historical M4 248 and M5 307 records retained; eight separately reported stress scenarios are additional, not pytest or production E2E |
 
 Current source anchors: Gateway `node.py`, `events.py`, `upload_client.py`,
 `worker.py`, `store.py`, `media_paths.py`, `realtime_protocol.py`,
@@ -42,6 +48,16 @@ Mocks/fixtures: `test/mock_realtime_backend.py`, `test/test_https_integration.py
 Mock indexes are in memory; they do not implement production Backend durability.
 
 ## Ownership matrix
+
+Component responsibilities are explicit even if Backend deploys several of them
+in one service. Robot Agent executes frozen steps; Robot Gateway transports and
+journals existing ROS payloads. Backend Workflow Executor owns authorization,
+sequencing/branching, persistent workflow state and LOG_EVENT/PUSH_ALERT. Backend
+Realtime Gateway owns robot authentication, single-session fencing, heartbeat
+leases, durable ACK/cursors and uncertainty reconciliation. Backend Media Service
+owns authenticated ingestion, idempotent private storage, derivatives, secure
+asset access and an approved live relay. Frontend Web App talks only to Backend,
+renders delivery/execution/media/freshness separately and never operates ROS.
 
 | Work / decision | Robot / Gateway | Backend | Frontend |
 |---|---|---|---|
@@ -54,14 +70,17 @@ Mock indexes are in memory; they do not implement production Backend durability.
 | Thumbnail/poster/transcoding | None | Implement bounded processing and states | Render readiness/failure/fallback |
 | Robot presence | Heartbeat and local diagnostics | Session lease/offline projection | Display freshness and readiness separately |
 | Zone | Coalesced existing payload | Persist latest + observation time | Show stale/unknown zone honestly |
+| Map/pose/path/trail | M5 read-only source adapters and bounded latest-state transfer | Assemble/checksum/commit before M5 ACK; retain versions/history | Render correct coordinates, unknown cells and stale/unavailable states |
+| Catalog edits | Export original World Model; stage validated proposals, activation BLOCKED | Own drafts, versions and future activation design | Version-aware editor; never present STAGED_NOT_ACTIVE as applied |
 | Live camera | Existing tailnet MJPEG; no new source/relay | Choose reachability/ACL/relay/auth | Same-origin authorized player |
 | Acceptance evidence | Maintain Gateway evidence | Server/persistence/security evidence | Browser/accessibility/playback evidence |
 | Release configuration | Verify mounts, UID, supervision, dependencies | Endpoint/TLS/token/storage ownership | App auth/CSP/URL lifecycle |
 
 ## Deployment inputs and feature gates
 
-The tracked `config/gateway.yaml` and `Config` defaults have all three flags false:
-`upload_enabled`, `realtime_enabled`, `commands_enabled`. Upload and WSS URLs and
+The tracked `config/gateway.yaml` and `Config` defaults have all five flags false:
+`upload_enabled`, `realtime_enabled`, `commands_enabled`, `map_telemetry_enabled`,
+`catalog_sync_enabled`. Upload and WSS URLs and
 credential paths are empty. Upload and realtime are independent. Commands require
 realtime plus authenticated/resumed and armed session. Commands false still allows
 result/zone delivery when realtime is enabled; dispatch/cancel are rejected.
@@ -74,8 +93,9 @@ result/zone delivery when realtime is enabled; dispatch/cancel are rejected.
 | ca_file / realtime_ca_file | System trust if empty, otherwise approved CA file; no TLS verification bypass |
 | producer_media_root | Exact path in existing StepResults, default `/home/ubuntu/ros2_ws/media` in Docker |
 | media_root | Verified local view of that producer root; do not assume host/container paths equal |
-| state_dir | Persistent owner-only directory, default `/home/ubuntu/share/robot_gateway/state`; preserve both DBs and locks |
+| state_dir | Persistent owner-only directory, default `/home/ubuntu/share/robot_gateway/state`; preserve queue.sqlite3, realtime.sqlite3, optional maps.sqlite3 and locks |
 | runtime | ROS Humble + Python 3.10 environment with rclpy/std_msgs/YAML and optional realtime closure |
+| map identity/catalog | Explicit map_id, frame/topic/QoS binding and read-only map_catalog_file; packaged defaults are empty, not inferred from navigation launch |
 
 Pinned WSS dependency is **websockets==16.1.1**; transport rejects a different
 installed version. **jsonschema==4.25.1** is the schema dependency. Use the full
@@ -117,6 +137,10 @@ unless the responsible team records agreement; commit/push of Gateway is not agr
 | D12 | MJPEG tailnet reachability/ACLs, source allowlist, viewer limits and frame-freshness policy | Live camera |
 | D13 | Missing upload-state reporting, capacity alerts, journal archival, quotas/backups/log rotation | Operations |
 | D14 | Staging evidence owners, hardware authorization and production release/rollback authority | Acceptance/release |
+| D15 | Accept optional map_zone_v1, separate snapshot ACK/assembly/retention and staging-only version contract | M5 BE/FE integration |
+| D16 | Bind saved raster, map_id/catalog hashes, map/odom/base frames and actual topic/QoS providers | Physical telemetry deployment |
+| D17 | Resolve gray-205 semantics, prohibited external areas, final boundary/footprint margins and future enforcement design | Navigation safety; no activation in M0–M5 |
+| D18 | Permanent image/venv/model provisioning, action-catalog review and operational limits beyond frozen validators | Reproducible deployment and workflow validation |
 
 D07 is a concrete capability limit: current Gateway has no reconcile/reset message
 or CLI to clear DELIVERY_UNCERTAIN. A genuine terminal StepResult can resolve the
@@ -130,6 +154,11 @@ only `media_upload_enabled`. Absence of an asset means UNKNOWN/pending confirmat
 not proven upload failure. No HTTP status-query API exists on the robot.
 
 ## Example authority
+
+[Robot action examples](examples/robot-actions.json) are source-derived payloads,
+checked against unchanged stepRequest parsing/schema and source parameter validators.
+They cover 11 robot action pairs; two NOTIFY examples are rejection cases only.
+Do not treat CHECK_IF examples as proof a referenced live Agent context exists.
 
 [WSS examples](examples/realtime.json) are complete envelopes checked against the
 unchanged runtime schema and parser, including schema-only illustration cases.
