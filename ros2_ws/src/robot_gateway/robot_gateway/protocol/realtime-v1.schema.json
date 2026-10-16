@@ -1,0 +1,907 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:hsmibot:gateway:v1",
+  "title": "PROPOSED hsmibot.gateway.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "protocol_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "message_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+    },
+    "type": {
+      "enum": [
+        "gateway.hello",
+        "connection.established",
+        "session.resume",
+        "resume.accepted",
+        "robot.heartbeat",
+        "ack",
+        "step.dispatch",
+        "step.result",
+        "step.cancel",
+        "cancel.result",
+        "zone.current",
+        "command.status",
+        "error"
+      ]
+    },
+    "robot_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "session_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "correlation_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "stream_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "seq": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1
+    },
+    "expires_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "payload": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "protocol_version",
+    "message_id",
+    "type",
+    "robot_id",
+    "session_id",
+    "timestamp",
+    "correlation_id",
+    "stream_id",
+    "seq",
+    "expires_at",
+    "payload"
+  ],
+  "$defs": {
+    "stepRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "workflow_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "step_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "params": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "workflow_id",
+        "step_id",
+        "type",
+        "action",
+        "params"
+      ]
+    },
+    "stepResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "workflow_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "PENDING",
+            "RUNNING",
+            "SUCCEEDED",
+            "FAILED",
+            "CANCELED"
+          ]
+        },
+        "output": {
+          "type": "object"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 32768
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "workflow_id",
+        "step_id",
+        "status",
+        "output",
+        "error"
+      ]
+    },
+    "cancelRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "workflow_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "step_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+        }
+      },
+      "required": [
+        "workflow_id",
+        "step_id"
+      ]
+    },
+    "cancelResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "workflow_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "success": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 32768
+        },
+        "data": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "workflow_id",
+        "step_id",
+        "success",
+        "message",
+        "data"
+      ]
+    },
+    "zone": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "map_id": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "zone_id": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "zone_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "map_id",
+        "zone_id",
+        "zone_name",
+        "x",
+        "y"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "gateway.hello"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "auth_method": {
+                "const": "bearer_header"
+              },
+              "supported_protocol_versions": {
+                "const": [
+                  1
+                ]
+              },
+              "boot_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+              },
+              "outbox_stream_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+              },
+              "capabilities": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "maxItems": 16,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "auth_method",
+              "supported_protocol_versions",
+              "boot_id",
+              "outbox_stream_id",
+              "capabilities"
+            ]
+          },
+          "stream_id": {
+            "type": "null"
+          },
+          "seq": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "connection.established"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "protocol_version": {
+                "const": 1
+              },
+              "authenticated_robot_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "heartbeat_interval_seconds": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 300
+              },
+              "presence_timeout_seconds": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 3600
+              },
+              "token_expires_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "resume_required": {
+                "const": true
+              }
+            },
+            "required": [
+              "protocol_version",
+              "authenticated_robot_id",
+              "heartbeat_interval_seconds",
+              "presence_timeout_seconds",
+              "token_expires_at",
+              "resume_required"
+            ]
+          },
+          "stream_id": {
+            "type": "null"
+          },
+          "seq": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "session.resume"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "stream_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+              },
+              "last_backend_acked_seq": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "highest_created_seq": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unresolved_commands": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "command_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+                    },
+                    "state": {
+                      "enum": [
+                        "RECEIVED",
+                        "PUBLISH_INTENT",
+                        "PUBLISHED",
+                        "RESULT_OBSERVED",
+                        "NOT_PUBLISHED",
+                        "DELIVERY_UNCERTAIN",
+                        "REJECTED"
+                      ]
+                    },
+                    "workflow_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512,
+                      "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+                    },
+                    "step_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512,
+                      "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+                    }
+                  },
+                  "required": [
+                    "command_id",
+                    "state",
+                    "workflow_id",
+                    "step_id"
+                  ]
+                },
+                "maxItems": 64
+              }
+            },
+            "required": [
+              "stream_id",
+              "last_backend_acked_seq",
+              "highest_created_seq",
+              "unresolved_commands"
+            ]
+          },
+          "stream_id": {
+            "type": "null"
+          },
+          "seq": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "resume.accepted"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "stream_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+              },
+              "backend_committed_through_seq": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "replay_from_seq": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "allow_new_steps": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "stream_id",
+              "backend_committed_through_seq",
+              "replay_from_seq",
+              "allow_new_steps"
+            ]
+          },
+          "stream_id": {
+            "type": "null"
+          },
+          "seq": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "robot.heartbeat"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "gateway_state": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              },
+              "commands_ready": {
+                "type": "boolean"
+              },
+              "agent_readiness": {
+                "const": "UNKNOWN"
+              },
+              "outbox_pending": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "media_upload_enabled": {
+                "type": "boolean"
+              },
+              "storage_fault": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "gateway_state",
+              "commands_ready",
+              "agent_readiness",
+              "outbox_pending",
+              "media_upload_enabled",
+              "storage_fault"
+            ]
+          },
+          "stream_id": {
+            "type": "null"
+          },
+          "seq": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "ack"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "acked_message_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+              },
+              "stage": {
+                "const": "PERSISTED"
+              },
+              "command_state": {
+                "enum": [
+                  "RECEIVED",
+                  "PUBLISH_INTENT",
+                  "PUBLISHED",
+                  "RESULT_OBSERVED",
+                  "NOT_PUBLISHED",
+                  "DELIVERY_UNCERTAIN",
+                  "REJECTED"
+                ]
+              },
+              "stream_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+              },
+              "seq": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "acked_message_id",
+              "stage"
+            ]
+          },
+          "stream_id": {
+            "type": "null"
+          },
+          "seq": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "step.dispatch"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/stepRequest"
+          },
+          "stream_id": {
+            "type": "null"
+          },
+          "seq": {
+            "type": "null"
+          },
+          "correlation_id": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "step.result"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/stepResult"
+          },
+          "stream_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "step.cancel"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/cancelRequest"
+          },
+          "stream_id": {
+            "type": "null"
+          },
+          "seq": {
+            "type": "null"
+          },
+          "correlation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "cancel.result"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/cancelResult"
+          },
+          "stream_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "zone.current"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/zone"
+          },
+          "stream_id": {
+            "type": "null"
+          },
+          "seq": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "command.status"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "command_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+              },
+              "state": {
+                "enum": [
+                  "RECEIVED",
+                  "PUBLISH_INTENT",
+                  "PUBLISHED",
+                  "RESULT_OBSERVED",
+                  "NOT_PUBLISHED",
+                  "DELIVERY_UNCERTAIN",
+                  "REJECTED"
+                ]
+              },
+              "agent_acceptance": {
+                "const": "UNKNOWN"
+              },
+              "error": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "command_id",
+              "state",
+              "agent_acceptance",
+              "error"
+            ]
+          },
+          "stream_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "error"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string",
+                "pattern": "^[A-Z0-9_]{1,64}(?![\\s\\S])"
+              },
+              "retryable": {
+                "type": "boolean"
+              },
+              "ros_published": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "code",
+              "retryable",
+              "ros_published"
+            ]
+          },
+          "stream_id": {
+            "type": "null"
+          },
+          "seq": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ]
+}

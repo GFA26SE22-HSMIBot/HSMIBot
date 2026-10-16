@@ -1,0 +1,442 @@
+{
+  "protocol": "hsmibot.gateway.v1",
+  "status": "PROPOSED",
+  "messages": [
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": null,
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "message_id": "example-1",
+      "type": "gateway.hello",
+      "payload": {
+        "auth_method": "bearer_header",
+        "supported_protocol_versions": [
+          1
+        ],
+        "boot_id": "boot-001",
+        "outbox_stream_id": "outbox-001",
+        "capabilities": [
+          "step",
+          "cancel",
+          "current_zone"
+        ]
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": "example-1",
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "message_id": "example-2",
+      "type": "connection.established",
+      "payload": {
+        "protocol_version": 1,
+        "authenticated_robot_id": "hsmibot",
+        "heartbeat_interval_seconds": 10,
+        "presence_timeout_seconds": 35,
+        "token_expires_at": "2026-10-16T09:00:00Z",
+        "resume_required": true
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "message_id": "example-3",
+      "type": "session.resume",
+      "payload": {
+        "stream_id": "outbox-001",
+        "last_backend_acked_seq": 40,
+        "highest_created_seq": 43,
+        "unresolved_commands": [
+          {
+            "command_id": "command-001",
+            "state": "DELIVERY_UNCERTAIN",
+            "workflow_id": "run-001",
+            "step_id": "capture-001"
+          }
+        ]
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": "example-3",
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "message_id": "example-4",
+      "type": "resume.accepted",
+      "payload": {
+        "stream_id": "outbox-001",
+        "backend_committed_through_seq": 40,
+        "replay_from_seq": 41,
+        "allow_new_steps": false
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "message_id": "example-5",
+      "type": "robot.heartbeat",
+      "payload": {
+        "gateway_state": "ONLINE",
+        "commands_ready": false,
+        "agent_readiness": "UNKNOWN",
+        "outbox_pending": 3,
+        "media_upload_enabled": false,
+        "storage_fault": false
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": "example-5",
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "message_id": "example-6",
+      "type": "ack",
+      "payload": {
+        "acked_message_id": "example-5",
+        "stage": "PERSISTED"
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": "2026-10-16T08:00:30Z",
+      "message_id": "command-001",
+      "type": "step.dispatch",
+      "payload": {
+        "workflow_id": "run-001",
+        "step_id": "capture-001",
+        "type": "EXECUTE_ACTION",
+        "action": "CAPTURE_MEDIA",
+        "params": {
+          "mode": "SNAPSHOT"
+        }
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": "command-001",
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "message_id": "example-8",
+      "type": "ack",
+      "payload": {
+        "acked_message_id": "command-001",
+        "stage": "PERSISTED",
+        "command_state": "RECEIVED"
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": "command-001",
+      "stream_id": "outbox-001",
+      "seq": 41,
+      "expires_at": null,
+      "message_id": "example-9",
+      "type": "command.status",
+      "payload": {
+        "command_id": "command-001",
+        "state": "PUBLISHED",
+        "agent_acceptance": "UNKNOWN",
+        "error": null
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": "command-001",
+      "stream_id": null,
+      "seq": null,
+      "expires_at": "2026-10-16T08:00:30Z",
+      "message_id": "command-002",
+      "type": "step.cancel",
+      "payload": {
+        "workflow_id": "run-001",
+        "step_id": "capture-001"
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": "command-002",
+      "stream_id": "outbox-001",
+      "seq": 42,
+      "expires_at": null,
+      "message_id": "example-11",
+      "type": "cancel.result",
+      "payload": {
+        "workflow_id": "run-001",
+        "step_id": "capture-001",
+        "success": false,
+        "message": "Cancellation is not supported for this step type",
+        "data": {}
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": "command-001",
+      "stream_id": "outbox-001",
+      "seq": 43,
+      "expires_at": null,
+      "message_id": "example-12",
+      "type": "step.result",
+      "payload": {
+        "workflow_id": "run-001",
+        "step_id": "capture-001",
+        "status": "SUCCEEDED",
+        "output": {
+          "action": "CAPTURE_MEDIA",
+          "mode": "SNAPSHOT",
+          "file_path": "/home/ubuntu/ros2_ws/media/sample.jpg",
+          "media_id": "sample",
+          "width": 32,
+          "height": 32,
+          "size_bytes": 647,
+          "encoding": "jpeg",
+          "topic": "/aurora/rgb/image_raw"
+        },
+        "error": null
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": "example-12",
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "message_id": "example-13",
+      "type": "ack",
+      "payload": {
+        "acked_message_id": "example-12",
+        "stage": "PERSISTED",
+        "stream_id": "outbox-001",
+        "seq": 43
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "message_id": "example-14",
+      "type": "zone.current",
+      "payload": {
+        "map_id": "map_classroom_2",
+        "zone_id": null,
+        "zone_name": null,
+        "x": 1.2,
+        "y": 2.4
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "message_id": "example-15",
+      "type": "error",
+      "payload": {
+        "code": "BACKEND_OWNED_ACTION",
+        "retryable": false,
+        "ros_published": false
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": "command-001",
+      "stream_id": "outbox-001",
+      "seq": 44,
+      "expires_at": null,
+      "message_id": "example-failed",
+      "type": "step.result",
+      "payload": {
+        "workflow_id": "run-001",
+        "step_id": "capture-001",
+        "status": "FAILED",
+        "output": {},
+        "error": "Synthetic failure"
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": "command-001",
+      "stream_id": "outbox-001",
+      "seq": 45,
+      "expires_at": null,
+      "message_id": "example-canceled",
+      "type": "step.result",
+      "payload": {
+        "workflow_id": "run-001",
+        "step_id": "capture-001",
+        "status": "CANCELED",
+        "output": {},
+        "error": null
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": "outbox-001",
+      "seq": 46,
+      "expires_at": null,
+      "message_id": "example-uncorrelated",
+      "type": "step.result",
+      "payload": {
+        "workflow_id": null,
+        "step_id": null,
+        "status": "FAILED",
+        "output": {},
+        "error": "Invalid request"
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": "command-001",
+      "stream_id": "outbox-001",
+      "seq": 47,
+      "expires_at": null,
+      "message_id": "example-uncertain",
+      "type": "command.status",
+      "payload": {
+        "command_id": "command-001",
+        "state": "DELIVERY_UNCERTAIN",
+        "agent_acceptance": "UNKNOWN",
+        "error": "CONNECTION_OR_PROCESS_INTERRUPTED"
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": "command-001",
+      "stream_id": "outbox-001",
+      "seq": 48,
+      "expires_at": null,
+      "message_id": "example-video",
+      "type": "step.result",
+      "payload": {
+        "workflow_id": "wf-test",
+        "step_id": "step-test",
+        "status": "SUCCEEDED",
+        "output": {
+          "action": "CAPTURE_MEDIA",
+          "mode": "VIDEO",
+          "width": 32,
+          "height": 32,
+          "topic": "/aurora/rgb/image_raw",
+          "media_id": "sample",
+          "file_path": "/home/ubuntu/ros2_ws/media/sample.mp4",
+          "size_bytes": 1022,
+          "encoding": "mp4v",
+          "container": "mp4",
+          "frames": 10,
+          "fps": 10.0,
+          "duration_seconds": 1.0,
+          "requested_duration_seconds": 1.0
+        },
+        "error": null
+      }
+    },
+    {
+      "protocol_version": 1,
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": "outbox-001",
+      "seq": 49,
+      "expires_at": null,
+      "message_id": "example-stream",
+      "type": "step.result",
+      "payload": {
+        "workflow_id": "wf-test",
+        "step_id": "stream-test",
+        "status": "SUCCEEDED",
+        "output": {
+          "action": "CAPTURE_MEDIA",
+          "mode": "STREAM",
+          "stream_url": "http://100.100.100.100:8081/stream",
+          "protocol": "MJPEG",
+          "width": 32,
+          "height": 32,
+          "topic": "/aurora/rgb/image_raw"
+        },
+        "error": null
+      }
+    }
+  ],
+  "source_commit": "a9f6f31",
+  "note": "Independent illustrative cases, not a replay transcript. Refresh timestamps for live authorization. Existing first 15 envelopes match committed fixtures."
+}

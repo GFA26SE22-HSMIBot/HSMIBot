@@ -194,3 +194,62 @@ def test_matching_cancel_calls_navigation(
     assert published[0]["step_id"] == "step-001"
     assert published[0]["success"] is True
     assert published[0]["message"] == "Fake cancel accepted"
+
+
+def test_step_clears_active_before_publishing(
+    robot_agent_node,
+    monkeypatch,
+):
+    node, _ = robot_agent_node
+    observed = []
+
+    request = agent_node_module.StepRequest(
+        step_id="sense-lifecycle-001",
+        step_type="SENSE_AND_DETECT",
+        action="READ_ENVIRONMENT",
+        params={"sensors": ["SMOKE"]},
+    )
+
+    workflow_id = "wf-lifecycle-001"
+
+    with node._state_lock:
+        node._active_step_id = request.step_id
+        node._active_workflow_id = workflow_id
+
+    monkeypatch.setattr(
+        node._dispatcher,
+        "dispatch",
+        lambda request, context:
+            agent_node_module.StepResult.success(
+                request.step_id,
+                {"smoke": 100},
+            ),
+    )
+
+    def capture_result(workflow_id, result):
+        with node._state_lock:
+            observed.append({
+                "workflow_id": workflow_id,
+                "status": result.status.value,
+                "active_step_id": node._active_step_id,
+                "completed": (
+                    result.step_id
+                    in node._completed_steps.get(
+                        workflow_id,
+                        set(),
+                    )
+                ),
+            })
+
+    monkeypatch.setattr(
+        node,
+        "_publish_result",
+        capture_result,
+    )
+
+    node._execute_step(workflow_id, request)
+
+    assert len(observed) == 1
+    assert observed[0]["status"] == "SUCCEEDED"
+    assert observed[0]["active_step_id"] is None
+    assert observed[0]["completed"] is True

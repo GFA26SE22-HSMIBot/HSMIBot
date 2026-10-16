@@ -1,0 +1,1577 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:hsmibot:gateway:map-zone:v1",
+  "title": "PROPOSED optional map_zone_v1 extension to hsmibot.gateway.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "protocol_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "message_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+    },
+    "type": {
+      "enum": [
+        "map.integration.ready",
+        "map.integration.ack",
+        "map.metadata",
+        "map.snapshot.chunk",
+        "map.snapshot.available",
+        "robot.pose",
+        "robot.localization.status",
+        "navigation.path",
+        "robot.trail",
+        "world.catalog",
+        "world.catalog.stage",
+        "world.catalog.status"
+      ]
+    },
+    "robot_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "session_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "correlation_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "stream_id": {
+      "type": "null"
+    },
+    "seq": {
+      "type": "null"
+    },
+    "expires_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "payload": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "protocol_version",
+    "message_id",
+    "type",
+    "robot_id",
+    "session_id",
+    "timestamp",
+    "correlation_id",
+    "stream_id",
+    "seq",
+    "expires_at",
+    "payload"
+  ],
+  "$defs": {
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number",
+          "minimum": -1000000000000.0,
+          "maximum": 1000000000000.0
+        },
+        "y": {
+          "type": "number",
+          "minimum": -1000000000000.0,
+          "maximum": 1000000000000.0
+        },
+        "yaw": {
+          "type": "number",
+          "minimum": -3.142,
+          "maximum": 3.142
+        },
+        "source_stamp": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "yaw",
+        "source_stamp"
+      ]
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "map_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "frame_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4194304
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4194304
+        },
+        "resolution": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000000000.0
+        },
+        "origin": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "position": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "x": {
+                  "type": "number",
+                  "minimum": -1000000000000.0,
+                  "maximum": 1000000000000.0
+                },
+                "y": {
+                  "type": "number",
+                  "minimum": -1000000000000.0,
+                  "maximum": 1000000000000.0
+                },
+                "z": {
+                  "type": "number",
+                  "minimum": -1000000000000.0,
+                  "maximum": 1000000000000.0
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            "orientation": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "x": {
+                  "type": "number",
+                  "minimum": -1000000000000.0,
+                  "maximum": 1000000000000.0
+                },
+                "y": {
+                  "type": "number",
+                  "minimum": -1000000000000.0,
+                  "maximum": 1000000000000.0
+                },
+                "z": {
+                  "type": "number",
+                  "minimum": -1000000000000.0,
+                  "maximum": 1000000000000.0
+                },
+                "w": {
+                  "type": "number",
+                  "minimum": -1000000000000.0,
+                  "maximum": 1000000000000.0
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "z",
+                "w"
+              ]
+            }
+          },
+          "required": [
+            "position",
+            "orientation"
+          ]
+        },
+        "snapshot_hash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "data_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "compressed_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "source_stamp": {
+          "type": "number",
+          "minimum": 0
+        },
+        "load_stamp": {
+          "type": "number",
+          "minimum": 0
+        },
+        "clock_domain": {
+          "const": "ROS"
+        },
+        "identity_binding": {
+          "const": "CONFIGURED_UNVERIFIED"
+        },
+        "encoding": {
+          "const": "zlib-int8-row-major"
+        },
+        "cell_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4194304
+        },
+        "compressed_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4200000
+        },
+        "chunk_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 513
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "transfer_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "schema_version",
+        "map_id",
+        "frame_id",
+        "width",
+        "height",
+        "resolution",
+        "origin",
+        "snapshot_hash",
+        "data_sha256",
+        "compressed_sha256",
+        "source_stamp",
+        "load_stamp",
+        "clock_domain",
+        "identity_binding",
+        "encoding",
+        "cell_count",
+        "compressed_bytes",
+        "chunk_count",
+        "observed_at",
+        "transfer_id"
+      ]
+    },
+    "catalogMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "map_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "map_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "map_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "frame_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "map_id",
+        "map_name",
+        "map_version",
+        "frame_id",
+        "status"
+      ]
+    },
+    "zone": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "zone_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "map_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "zone_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "zone_type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "boundary_data": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": -1000000000000.0,
+                "maximum": 1000000000000.0
+              },
+              "y": {
+                "type": "number",
+                "minimum": -1000000000000.0,
+                "maximum": 1000000000000.0
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          }
+        },
+        "priority": {
+          "type": "integer"
+        },
+        "restricted": {
+          "type": "boolean"
+        },
+        "speed_limit": {
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000000.0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "allowed_robot": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "zone_id",
+        "map_id",
+        "zone_name",
+        "zone_type",
+        "boundary_data"
+      ]
+    },
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "endpoint_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "map_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "endpoint_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "endpoint_type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "position_x": {
+          "type": "number",
+          "minimum": -1000000000000.0,
+          "maximum": 1000000000000.0
+        },
+        "position_y": {
+          "type": "number",
+          "minimum": -1000000000000.0,
+          "maximum": 1000000000000.0
+        },
+        "orientation": {
+          "type": "number",
+          "minimum": -1000000000000.0,
+          "maximum": 1000000000000.0
+        },
+        "tolerance": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000000000.0
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "endpoint_id",
+        "map_id",
+        "endpoint_name",
+        "endpoint_type",
+        "position_x",
+        "position_y",
+        "orientation",
+        "tolerance"
+      ]
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "endpoint_group_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "map_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "group_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "group_type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "members": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "endpoint_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              },
+              "sequence_no": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "required": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "endpoint_id",
+              "sequence_no"
+            ]
+          }
+        }
+      },
+      "required": [
+        "endpoint_group_id",
+        "map_id",
+        "group_name",
+        "group_type",
+        "members"
+      ]
+    },
+    "catalog": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "map": {
+          "$ref": "#/$defs/catalogMap"
+        },
+        "zones": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/zone"
+          }
+        },
+        "endpoints": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "$ref": "#/$defs/endpoint"
+          }
+        },
+        "endpoint_groups": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/group"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "map",
+        "zones",
+        "endpoints",
+        "endpoint_groups"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "map.integration.ready"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "extension": {
+                "const": "map_zone_v1"
+              },
+              "retained_snapshot_hash": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "schema_version",
+              "extension",
+              "retained_snapshot_hash"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "map.integration.ack"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "acked_message_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,128}(?![\\s\\S])"
+              }
+            },
+            "required": [
+              "schema_version",
+              "acked_message_id"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "map.metadata"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "map_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "frame_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4194304
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4194304
+              },
+              "resolution": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000000000.0
+              },
+              "origin": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "position": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": -1000000000000.0,
+                        "maximum": 1000000000000.0
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": -1000000000000.0,
+                        "maximum": 1000000000000.0
+                      },
+                      "z": {
+                        "type": "number",
+                        "minimum": -1000000000000.0,
+                        "maximum": 1000000000000.0
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "z"
+                    ]
+                  },
+                  "orientation": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": -1000000000000.0,
+                        "maximum": 1000000000000.0
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": -1000000000000.0,
+                        "maximum": 1000000000000.0
+                      },
+                      "z": {
+                        "type": "number",
+                        "minimum": -1000000000000.0,
+                        "maximum": 1000000000000.0
+                      },
+                      "w": {
+                        "type": "number",
+                        "minimum": -1000000000000.0,
+                        "maximum": 1000000000000.0
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "z",
+                      "w"
+                    ]
+                  }
+                },
+                "required": [
+                  "position",
+                  "orientation"
+                ]
+              },
+              "snapshot_hash": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+              },
+              "data_sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+              },
+              "compressed_sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+              },
+              "source_stamp": {
+                "type": "number",
+                "minimum": 0
+              },
+              "load_stamp": {
+                "type": "number",
+                "minimum": 0
+              },
+              "clock_domain": {
+                "const": "ROS"
+              },
+              "identity_binding": {
+                "const": "CONFIGURED_UNVERIFIED"
+              },
+              "encoding": {
+                "const": "zlib-int8-row-major"
+              },
+              "cell_count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4194304
+              },
+              "compressed_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4200000
+              },
+              "chunk_count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 513
+              },
+              "observed_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "transfer_id": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+              }
+            },
+            "required": [
+              "schema_version",
+              "map_id",
+              "frame_id",
+              "width",
+              "height",
+              "resolution",
+              "origin",
+              "snapshot_hash",
+              "data_sha256",
+              "compressed_sha256",
+              "source_stamp",
+              "load_stamp",
+              "clock_domain",
+              "identity_binding",
+              "encoding",
+              "cell_count",
+              "compressed_bytes",
+              "chunk_count",
+              "observed_at",
+              "transfer_id"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "map.snapshot.chunk"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "map_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "snapshot_hash": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 512
+              },
+              "data_base64": {
+                "type": "string",
+                "minLength": 4,
+                "maxLength": 10924,
+                "pattern": "^[A-Za-z0-9+/]*={0,2}(?![\\s\\S])"
+              },
+              "transfer_id": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+              }
+            },
+            "required": [
+              "schema_version",
+              "map_id",
+              "snapshot_hash",
+              "index",
+              "data_base64",
+              "transfer_id"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "map.snapshot.available"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "map_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "snapshot_hash": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+              },
+              "compressed_sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+              },
+              "chunk_count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 513
+              },
+              "activation": {
+                "const": "NONE"
+              },
+              "transfer_id": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+              }
+            },
+            "required": [
+              "schema_version",
+              "map_id",
+              "snapshot_hash",
+              "compressed_sha256",
+              "chunk_count",
+              "activation",
+              "transfer_id"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "robot.pose"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "map_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "frame_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "snapshot_hash": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "clock_domain": {
+                "const": "ROS"
+              },
+              "status": {
+                "enum": [
+                  "LIVE",
+                  "UNAVAILABLE"
+                ]
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "pose": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/point"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "schema_version",
+              "map_id",
+              "frame_id",
+              "snapshot_hash",
+              "clock_domain",
+              "status",
+              "reason",
+              "pose"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "robot.localization.status"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "map_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "frame_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "snapshot_hash": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "clock_domain": {
+                "const": "ROS"
+              },
+              "status": {
+                "enum": [
+                  "AVAILABLE",
+                  "UNAVAILABLE"
+                ]
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "source_stamp": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "base_frame": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "schema_version",
+              "map_id",
+              "frame_id",
+              "snapshot_hash",
+              "clock_domain",
+              "status",
+              "reason",
+              "source_stamp",
+              "base_frame"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "navigation.path"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "map_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "frame_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "snapshot_hash": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "clock_domain": {
+                "const": "ROS"
+              },
+              "status": {
+                "enum": [
+                  "LIVE",
+                  "STALE",
+                  "UNAVAILABLE",
+                  "EMPTY"
+                ]
+              },
+              "source_stamp": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "points": {
+                "type": "array",
+                "maxItems": 128,
+                "items": {
+                  "$ref": "#/$defs/point"
+                }
+              },
+              "original_points": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "sampled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "schema_version",
+              "map_id",
+              "frame_id",
+              "snapshot_hash",
+              "clock_domain",
+              "status",
+              "source_stamp",
+              "points",
+              "original_points",
+              "sampled"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "robot.trail"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "map_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "frame_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "snapshot_hash": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "clock_domain": {
+                "const": "ROS"
+              },
+              "status": {
+                "enum": [
+                  "LIVE",
+                  "STALE"
+                ]
+              },
+              "points": {
+                "type": "array",
+                "maxItems": 128,
+                "items": {
+                  "$ref": "#/$defs/point"
+                }
+              }
+            },
+            "required": [
+              "schema_version",
+              "map_id",
+              "frame_id",
+              "snapshot_hash",
+              "clock_domain",
+              "status",
+              "points"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "world.catalog"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "map_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "frame_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "snapshot_hash": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "catalog_hash": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+              },
+              "catalog": {
+                "$ref": "#/$defs/catalog"
+              },
+              "source": {
+                "const": "READ_ONLY_FILE"
+              },
+              "activation": {
+                "const": "UNCHANGED"
+              }
+            },
+            "required": [
+              "schema_version",
+              "map_id",
+              "frame_id",
+              "snapshot_hash",
+              "catalog_hash",
+              "catalog",
+              "source",
+              "activation"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "world.catalog.stage"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "map_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "snapshot_hash": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+              },
+              "base_catalog_hash": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+              },
+              "config_version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "catalog": {
+                "$ref": "#/$defs/catalog"
+              }
+            },
+            "required": [
+              "schema_version",
+              "map_id",
+              "snapshot_hash",
+              "base_catalog_hash",
+              "config_version",
+              "catalog"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "world.catalog.status"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "status": {
+                "enum": [
+                  "STAGED_NOT_ACTIVE",
+                  "REJECTED",
+                  "UNAVAILABLE"
+                ]
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "config_version": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "activation": {
+                "const": "BLOCKED"
+              },
+              "catalog_hash": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "schema_version",
+              "status",
+              "code",
+              "config_version",
+              "activation",
+              "catalog_hash"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,272 @@
+"""Receive fresh ROS RGB frames and persist snapshots safely."""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+import re
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import cv2
+from cv_bridge import CvBridge
+from sensor_msgs.msg import Image
+
+from robot_agent.adapters.mjpeg_stream import MjpegStreamServer
+
+
+class RosCameraAdapter:
+    """Bridge an existing ROS node subscription to blocking worker calls."""
+
+    def __init__(self, node, topic="/aurora/rgb/image_raw", storage_dir=None):
+        """Subscribe without creating another ROS executor or agent node."""
+        self._bridge = CvBridge()
+        self._condition = threading.Condition()
+        self._latest_message = None
+        self._sequence = 0
+        self._closed = False
+        self._stream_server = None
+        self._topic = topic
+        self._storage_dir = Path(
+            storage_dir or os.environ.get(
+                "HSMIBOT_MEDIA_DIR", "/home/ubuntu/ros2_ws/media"
+            )
+        )
+        self._subscription = node.create_subscription(
+            Image, topic, self._on_image, 10
+        )
+
+    def _on_image(self, message):
+        """Remember the latest frame without expensive callback processing."""
+        with self._condition:
+            if self._closed:
+                return
+            self._latest_message = message
+            self._sequence += 1
+            self._condition.notify_all()
+
+    def snapshot(self, workflow_id, step_id, timeout_seconds=5.0):
+        """Wait for a new RGB message and save a verified JPEG atomically."""
+        if timeout_seconds <= 0:
+            raise ValueError("Camera timeout must be positive")
+        with self._condition:
+            starting_sequence = self._sequence
+            deadline = time.monotonic() + timeout_seconds
+            while self._sequence == starting_sequence and not self._closed:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Camera RGB frame timeout")
+                self._condition.wait(remaining)
+            if self._closed:
+                raise RuntimeError("Camera adapter is closed")
+            message = self._latest_message
+
+        frame = self._bridge.imgmsg_to_cv2(message, desired_encoding="bgr8")
+        if frame is None or frame.size == 0:
+            raise RuntimeError("Camera returned an empty frame")
+        ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        if not ok:
+            raise RuntimeError("JPEG encoding failed")
+
+        # Restrict names and use unpredictable filenames to avoid collisions.
+        def safe_part(value):
+            return re.sub(r"[^A-Za-z0-9_-]", "_", str(value))[:50]
+
+        self._storage_dir.mkdir(parents=True, exist_ok=True)
+        prefix = f"{safe_part(workflow_id)}_{safe_part(step_id)}_"
+        file_descriptor, file_path = tempfile.mkstemp(
+            prefix=prefix, suffix=".jpg", dir=str(self._storage_dir)
+        )
+        try:
+            with os.fdopen(file_descriptor, "wb") as stream:
+                stream.write(encoded.tobytes())
+                stream.flush()
+                os.fsync(stream.fileno())
+            if os.path.getsize(file_path) == 0:
+                raise RuntimeError("Snapshot file is empty")
+        except Exception:
+            try:
+                os.unlink(file_path)
+            except OSError:
+                pass
+            raise
+        return {
+            "file_path": file_path,
+            "media_id": Path(file_path).stem,
+            "width": int(frame.shape[1]),
+            "height": int(frame.shape[0]),
+            "size_bytes": os.path.getsize(file_path),
+            "encoding": "jpeg",
+            "topic": self._topic,
+        }
+
+    def record_video(self, workflow_id, step_id, duration_seconds,
+                     timeout_seconds=3.0, fps=15.0):
+        """Write fresh camera frames to a verified MP4, cleaning failures."""
+        if isinstance(duration_seconds, bool) or not isinstance(
+            duration_seconds, (int, float)
+        ) or not 0 < duration_seconds <= 60:
+            raise ValueError("duration_seconds must be > 0 and <= 60")
+        if timeout_seconds <= 0 or fps <= 0:
+            raise ValueError("Camera timing settings must be positive")
+
+        def safe_part(value):
+            return re.sub(r"[^A-Za-z0-9_-]", "_", str(value))[:50]
+
+        self._storage_dir.mkdir(parents=True, exist_ok=True)
+        prefix = f"{safe_part(workflow_id)}_{safe_part(step_id)}_"
+        descriptor, file_path = tempfile.mkstemp(
+            prefix=prefix, suffix=".mp4", dir=str(self._storage_dir)
+        )
+        os.close(descriptor)
+        writer = None
+        frames = 0
+        width = height = None
+        started = None
+        deadline = time.monotonic() + timeout_seconds
+
+        try:
+            with self._condition:
+                last_sequence = self._sequence
+
+            while True:
+                with self._condition:
+                    while self._sequence == last_sequence and not self._closed:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError("Camera RGB frame timeout during VIDEO")
+                        self._condition.wait(remaining)
+                    if self._closed:
+                        raise RuntimeError("Camera adapter is closed")
+                    last_sequence = self._sequence
+                    message = self._latest_message
+
+                now = time.monotonic()
+                frame = self._bridge.imgmsg_to_cv2(
+                    message, desired_encoding="bgr8"
+                )
+                if frame is None or frame.size == 0:
+                    raise RuntimeError("Camera returned an empty VIDEO frame")
+
+                if writer is None:
+                    height, width = map(int, frame.shape[:2])
+                    writer = cv2.VideoWriter(
+                        file_path, cv2.VideoWriter_fourcc(*"mp4v"),
+                        fps, (width, height)
+                    )
+                    if not writer.isOpened():
+                        raise RuntimeError("MP4 video writer could not be opened")
+                    started = now
+                elif frame.shape[0] != height or frame.shape[1] != width:
+                    raise RuntimeError("Camera resolution changed during VIDEO")
+
+                if now - started >= duration_seconds:
+                    break
+
+                writer.write(frame)
+                frames += 1
+                deadline = now + timeout_seconds
+
+            writer.release()
+            writer = None
+            if frames < 2:
+                raise RuntimeError("VIDEO capture produced too few frames")
+            if not os.path.isfile(file_path) or os.path.getsize(file_path) == 0:
+                raise RuntimeError("VIDEO file is missing or empty")
+
+            capture = cv2.VideoCapture(file_path)
+            try:
+                if not capture.isOpened():
+                    raise RuntimeError("Recorded VIDEO cannot be opened")
+                ok, decoded_frame = capture.read()
+                count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+                encoded_fps = float(capture.get(cv2.CAP_PROP_FPS))
+                if not ok or decoded_frame is None or count < 2:
+                    raise RuntimeError("Recorded VIDEO is not decodable")
+            finally:
+                capture.release()
+
+            encoded_duration = count / encoded_fps if encoded_fps > 0 else 0
+            if abs(encoded_duration - duration_seconds) > max(
+                0.5, duration_seconds * 0.2
+            ):
+                raise RuntimeError(
+                    "Recorded VIDEO duration differs from requested duration"
+                )
+
+            return {
+                "file_path": file_path,
+                "media_id": Path(file_path).stem,
+                "width": width,
+                "height": height,
+                "size_bytes": os.path.getsize(file_path),
+                "encoding": "mp4v",
+                "container": "mp4",
+                "topic": self._topic,
+                "frames": count,
+                "fps": encoded_fps,
+                "duration_seconds": encoded_duration,
+                "requested_duration_seconds": duration_seconds,
+            }
+        except Exception:
+            if writer is not None:
+                writer.release()
+            try:
+                os.unlink(file_path)
+            except OSError:
+                pass
+            raise
+
+    def start_stream(self, timeout_seconds=5.0):
+        """Start a tailnet-only MJPEG server after receiving a fresh frame."""
+        host = os.environ.get("HSMIBOT_STREAM_HOST", "").strip()
+        if not host:
+            raise RuntimeError("Set HSMIBOT_STREAM_HOST to the Pi Tailscale IPv4")
+        address = ipaddress.ip_address(host)
+        if address not in ipaddress.ip_network("100.64.0.0/10"):
+            raise ValueError("HSMIBOT_STREAM_HOST must be a Tailscale IPv4")
+        port = int(os.environ.get("HSMIBOT_STREAM_PORT", "8081"))
+        if not 1024 <= port <= 65535:
+            raise ValueError("HSMIBOT_STREAM_PORT must be 1024..65535")
+        with self._condition:
+            if self._closed:
+                raise RuntimeError("Camera adapter is closed")
+            sequence = self._sequence
+            deadline = time.monotonic() + timeout_seconds
+            while self._sequence == sequence and not self._closed:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Camera RGB frame timeout before STREAM")
+                self._condition.wait(remaining)
+            if self._closed:
+                raise RuntimeError("Camera adapter is closed")
+            message = self._latest_message
+        frame = self._bridge.imgmsg_to_cv2(message, desired_encoding="bgr8")
+        if frame is None or frame.size == 0:
+            raise RuntimeError("Camera returned an empty STREAM frame")
+        if self._stream_server is None:
+            server = MjpegStreamServer(self, host, port)
+            try:
+                server.start()
+            except Exception:
+                server.stop()
+                raise
+            self._stream_server = server
+        return {
+            "stream_url": f"http://{host}:{port}/stream",
+            "protocol": "MJPEG",
+            "topic": self._topic,
+            "width": int(frame.shape[1]),
+            "height": int(frame.shape[0]),
+        }
+
+    def close(self):
+        """Wake capture requests and stop the streaming HTTP listener."""
+        with self._condition:
+            self._closed = True
+            self._condition.notify_all()
+        if self._stream_server is not None:
+            self._stream_server.stop()
+            self._stream_server = None

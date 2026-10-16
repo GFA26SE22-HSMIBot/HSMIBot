@@ -1,0 +1,825 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:hsmibot:phase2:integration-docs:v1",
+  "title": "PROPOSED documentation-only media and BE/FE projections",
+  "$comment": "Not runtime enforcement. Validate each example against its named $defs. Equality/checksum/session constraints require semantic validation.",
+  "type": "object",
+  "$defs": {
+    "capture": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "topic": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "media_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 268435456
+        },
+        "encoding": {
+          "enum": [
+            "jpeg",
+            "mp4v"
+          ]
+        },
+        "container": {
+          "const": "mp4"
+        },
+        "frames": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "fps": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "duration_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 72
+        },
+        "requested_duration_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 60
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "topic",
+        "media_id",
+        "size_bytes",
+        "encoding"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "encoding": {
+                "const": "mp4v"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "container",
+              "frames",
+              "fps",
+              "duration_seconds"
+            ]
+          }
+        }
+      ]
+    },
+    "uploadMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "robot_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "workflow_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "step_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "media_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "mode": {
+          "enum": [
+            "SNAPSHOT",
+            "VIDEO"
+          ]
+        },
+        "capture": {
+          "$ref": "#/$defs/capture"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 268435456
+        },
+        "mime_type": {
+          "enum": [
+            "image/jpeg",
+            "video/mp4"
+          ]
+        }
+      },
+      "required": [
+        "schema_version",
+        "robot_id",
+        "workflow_id",
+        "step_id",
+        "media_id",
+        "mode",
+        "capture",
+        "sha256",
+        "size_bytes",
+        "mime_type"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "SNAPSHOT"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "mime_type": {
+                "const": "image/jpeg"
+              },
+              "capture": {
+                "properties": {
+                  "encoding": {
+                    "const": "jpeg"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "VIDEO"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "mime_type": {
+                "const": "video/mp4"
+              },
+              "capture": {
+                "properties": {
+                  "encoding": {
+                    "const": "mp4v"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "uploadReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "backend_media_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "source_media_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "processing_status": {
+          "enum": [
+            "STORED",
+            "PROCESSING",
+            "READY",
+            "FAILED"
+          ]
+        }
+      },
+      "required": [
+        "backend_media_id",
+        "source_media_id",
+        "sha256",
+        "processing_status"
+      ]
+    },
+    "zone": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "map_id": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "zone_id": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "zone_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "map_id",
+        "zone_id",
+        "zone_name",
+        "x",
+        "y"
+      ]
+    },
+    "mediaAsset": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "asset_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "workflow_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "step_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "source_media_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "mode": {
+          "enum": [
+            "SNAPSHOT",
+            "VIDEO"
+          ]
+        },
+        "mime_type": {
+          "enum": [
+            "image/jpeg",
+            "video/mp4"
+          ]
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
+        },
+        "processing_status": {
+          "enum": [
+            "STORED",
+            "PROCESSING",
+            "READY",
+            "FAILED"
+          ]
+        },
+        "original_url": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^/(?!/)",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "thumbnail_url": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^/(?!/)",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "poster_url": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^/(?!/)",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "playback_url": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^/(?!/)",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "urls_expire_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "asset_id",
+        "workflow_id",
+        "step_id",
+        "source_media_id",
+        "mode",
+        "mime_type",
+        "size_bytes",
+        "sha256",
+        "processing_status",
+        "original_url",
+        "thumbnail_url",
+        "poster_url",
+        "playback_url",
+        "urls_expire_at"
+      ]
+    },
+    "robotStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "robot_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "connection_status": {
+          "enum": [
+            "ONLINE",
+            "OFFLINE",
+            "DEGRADED",
+            "UNKNOWN"
+          ]
+        },
+        "last_seen_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "commands_ready": {
+          "type": "boolean"
+        },
+        "agent_readiness": {
+          "const": "UNKNOWN"
+        },
+        "zone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/zone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "zone_observed_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schema_version",
+        "robot_id",
+        "connection_status",
+        "last_seen_at",
+        "commands_ready",
+        "agent_readiness",
+        "zone",
+        "zone_observed_at"
+      ]
+    },
+    "workflowStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "workflow_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "step_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "command_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "delivery_state": {
+          "enum": [
+            "RECEIVED",
+            "PUBLISH_INTENT",
+            "PUBLISHED",
+            "RESULT_OBSERVED",
+            "NOT_PUBLISHED",
+            "DELIVERY_UNCERTAIN",
+            "REJECTED",
+            null
+          ]
+        },
+        "execution_status": {
+          "enum": [
+            "UNKNOWN",
+            "PENDING",
+            "RUNNING",
+            "SUCCEEDED",
+            "FAILED",
+            "CANCELED"
+          ]
+        },
+        "cancel_state": {
+          "enum": [
+            "NONE",
+            "REQUESTED",
+            "ACKNOWLEDGED",
+            "REJECTED",
+            "UNCERTAIN"
+          ]
+        },
+        "media_assets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "uniqueItems": true
+        },
+        "result_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/resultSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "workflow_id",
+        "step_id",
+        "command_id",
+        "delivery_state",
+        "execution_status",
+        "cancel_state",
+        "result_summary",
+        "media_assets"
+      ]
+    },
+    "gallery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/mediaAsset"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ]
+    },
+    "cancelRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "request_id"
+      ]
+    },
+    "cancelAccepted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "command_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "status": {
+          "const": "REQUESTED"
+        }
+      },
+      "required": [
+        "request_id",
+        "command_id",
+        "status"
+      ]
+    },
+    "liveStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "NOT_CONFIGURED",
+            "UNAVAILABLE",
+            "STARTING",
+            "LIVE",
+            "STALE"
+          ]
+        },
+        "viewer_url": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^/(?!/)",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_frame_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason_code": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Z0-9_]{1,64}(?![\\s\\S])"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "viewer_url",
+        "last_frame_at",
+        "reason_code"
+      ]
+    },
+    "applicationEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "event_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "type": {
+          "enum": [
+            "robot.status_changed",
+            "workflow.step_updated",
+            "media.available",
+            "media.processing_failed",
+            "media.deleted",
+            "camera.status_changed"
+          ]
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "resource_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "schema_version",
+        "event_id",
+        "type",
+        "occurred_at",
+        "resource_id"
+      ]
+    },
+    "applicationError": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ]
+    },
+    "resultSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "workflow_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "PENDING",
+            "RUNNING",
+            "SUCCEEDED",
+            "FAILED",
+            "CANCELED"
+          ]
+        },
+        "output": {
+          "type": "object",
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "file_path"
+                ]
+              },
+              {
+                "required": [
+                  "stream_url"
+                ]
+              }
+            ]
+          }
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 32768
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "workflow_id",
+        "step_id",
+        "status",
+        "output",
+        "error"
+      ],
+      "$comment": "PROPOSED sanitized BE projection, never the raw Agent result. Additional per-action allowlisting is required."
+    }
+  }
+}

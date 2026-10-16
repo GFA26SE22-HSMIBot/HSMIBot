@@ -1,0 +1,420 @@
+{
+  "status": "PROPOSED",
+  "extension": "map_zone_v1",
+  "note": "Synthetic independent cases. source_stamp is ROS seconds; envelope/observed_at is UTC. Not an ordered transcript.",
+  "messages": [
+    {
+      "protocol_version": 1,
+      "message_id": "map-example-1",
+      "type": "map.integration.ready",
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "payload": {
+        "schema_version": 1,
+        "extension": "map_zone_v1",
+        "retained_snapshot_hash": null
+      }
+    },
+    {
+      "protocol_version": 1,
+      "message_id": "map-example-2",
+      "type": "map.integration.ack",
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": "map-snapshot-1",
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "payload": {
+        "schema_version": 1,
+        "acked_message_id": "map-snapshot-1"
+      }
+    },
+    {
+      "protocol_version": 1,
+      "message_id": "map-example-3",
+      "type": "map.metadata",
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "payload": {
+        "map_id": "map_classroom_2",
+        "frame_id": "map",
+        "width": 2,
+        "height": 2,
+        "resolution": 0.5,
+        "origin": {
+          "position": {
+            "x": 10.0,
+            "y": 20.0,
+            "z": 0.0
+          },
+          "orientation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        },
+        "schema_version": 1,
+        "snapshot_hash": "bbf176b19373cda220fad03cb76a26cc412911d12dc39ab98c8a9ccb4009071d",
+        "observed_at": "2026-10-16T08:00:00Z",
+        "data_sha256": "b25d9ebec9e0b09eb2ac1d6e280d7b725231cf3c680156318a554fc12303b552",
+        "compressed_sha256": "fafa187da674ce14ad2c4b4243e29f2e7c5981d5ac9e2cc63ac6c89ed4148d3d",
+        "source_stamp": 100.0,
+        "load_stamp": 10.0,
+        "clock_domain": "ROS",
+        "identity_binding": "CONFIGURED_UNVERIFIED",
+        "encoding": "zlib-int8-row-major",
+        "cell_count": 4,
+        "compressed_bytes": 12,
+        "chunk_count": 1,
+        "transfer_id": "2829991f5c96ea2844a44fdbc6612003c7a9bd007d050b8bb5cfd5142486060e"
+      }
+    },
+    {
+      "protocol_version": 1,
+      "message_id": "map-example-4",
+      "type": "map.snapshot.chunk",
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "payload": {
+        "schema_version": 1,
+        "map_id": "map_classroom_2",
+        "snapshot_hash": "bbf176b19373cda220fad03cb76a26cc412911d12dc39ab98c8a9ccb4009071d",
+        "index": 0,
+        "data_base64": "eF77z2CUAgAEyAGW",
+        "transfer_id": "2829991f5c96ea2844a44fdbc6612003c7a9bd007d050b8bb5cfd5142486060e"
+      }
+    },
+    {
+      "protocol_version": 1,
+      "message_id": "map-example-5",
+      "type": "map.snapshot.available",
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "payload": {
+        "schema_version": 1,
+        "map_id": "map_classroom_2",
+        "snapshot_hash": "bbf176b19373cda220fad03cb76a26cc412911d12dc39ab98c8a9ccb4009071d",
+        "compressed_sha256": "fafa187da674ce14ad2c4b4243e29f2e7c5981d5ac9e2cc63ac6c89ed4148d3d",
+        "chunk_count": 1,
+        "activation": "NONE",
+        "transfer_id": "2829991f5c96ea2844a44fdbc6612003c7a9bd007d050b8bb5cfd5142486060e"
+      }
+    },
+    {
+      "protocol_version": 1,
+      "message_id": "map-example-6",
+      "type": "robot.pose",
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "payload": {
+        "schema_version": 1,
+        "map_id": "map_classroom_2",
+        "frame_id": "map",
+        "snapshot_hash": "bbf176b19373cda220fad03cb76a26cc412911d12dc39ab98c8a9ccb4009071d",
+        "clock_domain": "ROS",
+        "status": "LIVE",
+        "reason": null,
+        "pose": {
+          "x": 1.0,
+          "y": 2.0,
+          "yaw": 0.0,
+          "source_stamp": 100.0
+        }
+      }
+    },
+    {
+      "protocol_version": 1,
+      "message_id": "map-example-7",
+      "type": "robot.localization.status",
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "payload": {
+        "schema_version": 1,
+        "map_id": "map_classroom_2",
+        "frame_id": "map",
+        "snapshot_hash": "bbf176b19373cda220fad03cb76a26cc412911d12dc39ab98c8a9ccb4009071d",
+        "clock_domain": "ROS",
+        "status": "AVAILABLE",
+        "reason": null,
+        "source_stamp": 100.0,
+        "base_frame": "base_footprint"
+      }
+    },
+    {
+      "protocol_version": 1,
+      "message_id": "map-example-8",
+      "type": "navigation.path",
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "payload": {
+        "schema_version": 1,
+        "map_id": "map_classroom_2",
+        "frame_id": "map",
+        "snapshot_hash": "bbf176b19373cda220fad03cb76a26cc412911d12dc39ab98c8a9ccb4009071d",
+        "clock_domain": "ROS",
+        "status": "LIVE",
+        "source_stamp": 100.0,
+        "points": [
+          {
+            "x": 0.0,
+            "y": 1.0,
+            "yaw": 0.0,
+            "source_stamp": 100.0
+          },
+          {
+            "x": 1.0,
+            "y": 1.0,
+            "yaw": 0.0,
+            "source_stamp": 100.0
+          },
+          {
+            "x": 2.0,
+            "y": 1.0,
+            "yaw": 0.0,
+            "source_stamp": 100.0
+          },
+          {
+            "x": 3.0,
+            "y": 1.0,
+            "yaw": 0.0,
+            "source_stamp": 100.0
+          }
+        ],
+        "original_points": 4,
+        "sampled": false
+      }
+    },
+    {
+      "protocol_version": 1,
+      "message_id": "map-example-9",
+      "type": "robot.trail",
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "payload": {
+        "schema_version": 1,
+        "map_id": "map_classroom_2",
+        "frame_id": "map",
+        "snapshot_hash": "bbf176b19373cda220fad03cb76a26cc412911d12dc39ab98c8a9ccb4009071d",
+        "clock_domain": "ROS",
+        "status": "LIVE",
+        "points": [
+          {
+            "x": 1.0,
+            "y": 2.0,
+            "yaw": 0.0,
+            "source_stamp": 100.0
+          }
+        ]
+      }
+    },
+    {
+      "protocol_version": 1,
+      "message_id": "map-example-10",
+      "type": "world.catalog",
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "payload": {
+        "schema_version": 1,
+        "map_id": "map_classroom_2",
+        "frame_id": "map",
+        "snapshot_hash": "bbf176b19373cda220fad03cb76a26cc412911d12dc39ab98c8a9ccb4009071d",
+        "catalog_hash": "c128a6df05fba9a760b6ac961c2e2b6365ad3b1a7e1ed2311eb1f19ddf2451aa",
+        "catalog": {
+          "schema_version": 1,
+          "map": {
+            "map_id": "map_classroom_2",
+            "map_name": "Synthetic",
+            "map_version": "local-fixture-v1",
+            "frame_id": "map",
+            "status": "ACTIVE"
+          },
+          "zones": [
+            {
+              "zone_id": "zone",
+              "map_id": "map_classroom_2",
+              "zone_name": "Synthetic zone",
+              "zone_type": "ROOM",
+              "boundary_data": [
+                {
+                  "x": 0.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 2.0
+                },
+                {
+                  "x": 0.0,
+                  "y": 2.0
+                }
+              ],
+              "restricted": false,
+              "allowed_robot": true,
+              "status": "ACTIVE"
+            }
+          ],
+          "endpoints": [
+            {
+              "endpoint_id": "endpoint",
+              "map_id": "map_classroom_2",
+              "endpoint_name": "Synthetic endpoint",
+              "endpoint_type": "NAVIGATION",
+              "position_x": 1.0,
+              "position_y": 1.0,
+              "orientation": 0.0,
+              "tolerance": 0.2,
+              "status": "ACTIVE"
+            }
+          ],
+          "endpoint_groups": []
+        },
+        "source": "READ_ONLY_FILE",
+        "activation": "UNCHANGED"
+      }
+    },
+    {
+      "protocol_version": 1,
+      "message_id": "map-example-11",
+      "type": "world.catalog.stage",
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": "2026-10-16T08:00:30Z",
+      "payload": {
+        "schema_version": 1,
+        "map_id": "map_classroom_2",
+        "snapshot_hash": "bbf176b19373cda220fad03cb76a26cc412911d12dc39ab98c8a9ccb4009071d",
+        "base_catalog_hash": "c128a6df05fba9a760b6ac961c2e2b6365ad3b1a7e1ed2311eb1f19ddf2451aa",
+        "config_version": 1,
+        "catalog": {
+          "schema_version": 1,
+          "map": {
+            "map_id": "map_classroom_2",
+            "map_name": "Synthetic",
+            "map_version": "local-fixture-v1",
+            "frame_id": "map",
+            "status": "ACTIVE"
+          },
+          "zones": [
+            {
+              "zone_id": "zone",
+              "map_id": "map_classroom_2",
+              "zone_name": "Synthetic zone",
+              "zone_type": "ROOM",
+              "boundary_data": [
+                {
+                  "x": 0.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 0.0
+                },
+                {
+                  "x": 2.0,
+                  "y": 2.0
+                },
+                {
+                  "x": 0.0,
+                  "y": 2.0
+                }
+              ],
+              "restricted": false,
+              "allowed_robot": true,
+              "status": "ACTIVE"
+            }
+          ],
+          "endpoints": [
+            {
+              "endpoint_id": "endpoint",
+              "map_id": "map_classroom_2",
+              "endpoint_name": "Synthetic endpoint",
+              "endpoint_type": "NAVIGATION",
+              "position_x": 1.0,
+              "position_y": 1.0,
+              "orientation": 0.0,
+              "tolerance": 0.2,
+              "status": "ACTIVE"
+            }
+          ],
+          "endpoint_groups": []
+        }
+      }
+    },
+    {
+      "protocol_version": 1,
+      "message_id": "map-example-12",
+      "type": "world.catalog.status",
+      "robot_id": "hsmibot",
+      "session_id": "session-001",
+      "timestamp": "2026-10-16T08:00:00Z",
+      "correlation_id": null,
+      "stream_id": null,
+      "seq": null,
+      "expires_at": null,
+      "payload": {
+        "schema_version": 1,
+        "status": "STAGED_NOT_ACTIVE",
+        "code": "ACTIVATION_NOT_IMPLEMENTED",
+        "config_version": 1,
+        "activation": "BLOCKED",
+        "catalog_hash": "c128a6df05fba9a760b6ac961c2e2b6365ad3b1a7e1ed2311eb1f19ddf2451aa"
+      }
+    }
+  ]
+}
