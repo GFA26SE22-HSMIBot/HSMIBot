@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "default": "observation",
+  "profiles": {
+    "observation": {
+      "required": ["gateway_defaults"],
+      "optional": ["container", "agent", "gateway", "camera", "vision", "motion", "environment", "audio", "data_freshness", "agent_readiness", "backend_readiness"],
+      "disabled": ["navigation", "motor_control", "legacy_bringup", "automatic_startup"]
+    },
+    "gateway-observation": {
+      "required": ["container", "gateway_defaults", "gateway"],
+      "optional": ["data_freshness", "backend_readiness"],
+      "disabled": ["agent", "camera", "vision", "motion", "environment", "audio", "agent_readiness", "navigation", "motor_control", "legacy_bringup", "automatic_startup"]
+    },
+    "stationary-observation": {
+      "required": ["container", "gateway_defaults", "agent", "camera"],
+      "optional": ["gateway", "vision", "motion", "environment", "audio", "data_freshness", "agent_readiness", "backend_readiness"],
+      "disabled": ["navigation", "motor_control", "legacy_bringup", "automatic_startup"]
+    }
+  }
+}
