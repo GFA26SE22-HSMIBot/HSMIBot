@@ -390,10 +390,300 @@ seven approved additive files during a separately authorized change. No service,
 container, device alias, database, active map or runtime configuration needs
 rollback. Do not use Git clean or delete the unrelated untracked file.
 
+## ROBO-OPS-02: opt-in Gateway image and launcher
+
+This patch provides deployment artifacts and offline tests, not deployment
+approval. It does not build an image, replace the running container, install host
+packages, start Gateway, touch existing journals, or enable any feature flag.
+The observation CLI and its ROBO-OPS-01 behavior are unchanged.
+
+### Inspected runtime and base image
+
+On 2026-10-17, branch `feat/robot-ops-bringup`, starting HEAD
+`f64550ee617e9ddcb59aa38789919c3f0dd37ab9`, selected read-only Docker metadata
+confirmed Linux/ARM64 and this local immutable base reference:
+
+```text
+gfa26se22-hsmibot-humble@sha256:1f21a927b827d0604fe841416ffce3b4c53f05ff858cd68a13fd6ea3c2190eae
+```
+
+Docker resolved both the existing `aurora930` tag and this digest to image ID
+`sha256:1f21a927b827d0604fe841416ffce3b4c53f05ff858cd68a13fd6ea3c2190eae`.
+This is local daemon evidence, not a registry pullability/signature attestation.
+The digest was observed, not invented. No image pull or container exec was used.
+
+The running container's configured user is `ubuntu`, with no configured
+entrypoint. Selected mount metadata confirmed workspace binds at
+`/home/ubuntu/ros2_ws` and `/home/ubuntu/deptrum_ws`, and the share bind at
+`/home/ubuntu/share`. The existing default media directory is inside the workspace
+bind. Those observations describe the existing container; a future derivative
+container must explicitly provision its own approved persistent mounts.
+
+The original `docker/Dockerfile` provisions Ubuntu 22.04, ROS Humble, system
+Python/pip/venv, colcon, and UID/GID 1000 `ubuntu`. Its apt sources and Ubuntu tag
+are mutable; this patch derives from the verified image digest rather than
+rebuilding that original recipe. The historical runtime inspection in
+[architecture.md](architecture.md) established container Python 3.10.12 and ROS
+imports after Humble sourcing. No new in-container interpreter/import probe was
+run: the task forbids Docker exec.
+
+The inspected installed Gateway console script starts with
+`#!/usr/bin/python3`; its editable egg-link points into the old workspace build.
+Activating a venv cannot change that shebang. The new image instead builds a
+separate, non-symlink colcon overlay under `/opt/robot-gateway/install`, preserving
+the real console-script suffix. The launcher explicitly invokes
+`/opt/robot-gateway/venv/bin/python <installed-console-script> --config ...`.
+It sources Humble and the private overlay, clears inherited Python overrides,
+and disables user site packages and bytecode writes. Existing process identity
+matching already recognizes this interpreter/script form.
+
+### Image contract and dependency closure
+
+**FIX-01 blocks every build request.** `ops/container/gateway-build.sh` must run
+before any future build is considered. Its default/help path performs no Docker
+queries and no mutations. `--preflight` and explicit `--build` validate arguments
+before issuing only selected read-only local image, builder and daemon-store
+queries. Neither mode currently invokes a build or reports successful preflight.
+Do not bypass it with a direct Docker build: Docker evaluates `FROM` before any
+`RUN` check. Dockerfile comments/guards cannot intercept a manual bypass.
+
+The preflight requires both independently approved values: the exact reference
+above and the exact expected image ID above, plus an explicit builder name.
+It checks image ID, Linux/ARM64 and actual RepoDigests membership. It pins the
+Docker endpoint to the local Unix socket, ignores inherited Docker configuration,
+and uses isolated system Python. It never derives a repository digest from an
+image configuration ID. A daemon-reported association is local evidence, not
+upstream manifest provenance or a signature attestation.
+
+Builder inspection uses documented `buildx inspect NAME` without `--bootstrap`;
+its output is accepted only through a closed minimal text grammar, since this
+interface has no documented JSON formatter. Unknown sections/fields, ambiguous
+or duplicate fields, and additional nodes reject. This intentionally also blocks
+versions that emit additional metadata rather than guessing their meaning.
+Daemon-store inspection selects OS, architecture, storage driver and DriverStatus
+only. Missing metadata, missing/invalid builders, remote or
+context-name endpoints, multiple/stopped nodes, non-docker drivers and unknown
+stores reject. Even a single running docker-driver node on the exact local
+socket, with recognizable store metadata, returns exit 2:
+`GATEWAY_BUILD_BLOCKED; BUILDER_LOCAL_ONLY_UNPROVEN; NOT_BUILT`.
+These observations cannot prove the builder resolves the approved reference
+exclusively from its own image store. No builder/store combination is approved
+for builds by this patch. `--pull=false` and `--network=none` alone are not proof
+of offline base-image resolution; the latter controls build-step networking,
+not a guarantee covering the resolver. Package installation also needs a
+separately reviewed artifact supply if a fully offline build is later required.
+
+The following is the inspection-only interface, not a build authorization; it
+has been exercised with mocked Docker only in FIX-01:
+
+```bash
+bash ops/container/gateway-build.sh --preflight \
+  --base-image gfa26se22-hsmibot-humble@sha256:1f21a927b827d0604fe841416ffce3b4c53f05ff858cd68a13fd6ea3c2190eae \
+  --approved-image-id sha256:1f21a927b827d0604fe841416ffce3b4c53f05ff858cd68a13fd6ea3c2190eae \
+  --builder EXPLICIT_NAME
+```
+
+If RepoDigests is empty/missing, stop: no image-ID or mutable-tag fallback is
+implemented. Recovery requires separately authorized restoration of the original
+approved image-store metadata from a trusted backup, then reinspection of the
+exact reference, configuration ID, actual repository digest association and
+platform. If that association cannot be recovered, retain the image unused for
+builds. Do not tag an image-ID hash as a repository digest or assume save/load
+restores repository digest associations. An alternative needs an independently
+reviewed immutable local input format supported by the selected builder, with
+the real manifest digest checked against its referenced configuration and layers,
+plus an enforced and tested prohibition on remote resolver access. That mechanism
+is outside this patch and has not been established. Restoring daemon metadata
+alone does not clear the builder-resolution block.
+
+Resolver/networking distinctions and inspection options were checked against
+Docker's [build reference](https://docs.docker.com/reference/cli/docker/buildx/build/)
+and [builder inspection reference](https://docs.docker.com/reference/cli/docker/buildx/inspect/).
+
+The Dockerfile retains an explicit `GATEWAY_BASE_IMAGE` argument with no default,
+and its post-FROM defense-in-depth guard now accepts only the approved reference.
+Future image checks require ARM64, Ubuntu 22.04, Python 3.10, and the Humble setup
+file. Those checks have not run in an image. The build context remains the
+repository root.
+
+The venv uses `--system-site-packages` for ROS and distro PyYAML. Pip installs only
+the existing seven exact requirements, with `--no-deps`, binary wheels only,
+no cache/bytecode compilation, and `--ignore-installed` to materialize all seven
+pins inside the venv without removing/upgrading system packages:
+
+```text
+websockets==16.1.1
+jsonschema==4.25.1
+attrs==26.1.0
+jsonschema-specifications==2025.9.1
+referencing==0.37.0
+rpds-py==0.30.0
+typing_extensions==4.16.0
+```
+
+No dependency or version is added to Gateway's declared closure. Colcon builds
+only `robot_gateway` using build tools inherited from the immutable base. No apt
+installation, system pip installation, or optional-extra dependency resolution is
+performed. The image copies the reviewed YAML parser/bounded reader without
+changing it. Builds use the source/configuration in the reviewed checkout.
+
+The final build step, as `ubuntu`, performs import verification with the actual
+venv interpreter after sourcing ROS. It checks all seven distribution versions
+and imported module origins, rclpy/generated ROS messages, tf2, PyYAML, SQLite,
+Gateway Media/M4/M5 modules, protocol schemas, console-script metadata and
+shebang. Gateway modules must resolve inside the private install, not an old
+workspace overlay. It never calls a node main, rclpy.init, Store constructor,
+queue CLI, or network transport. Missing ARM64 wheels, incompatible imports,
+or absent base packages fail the future build; they do not trigger an unpinned
+fallback. This import gate is implemented but has **NOT_RUN** against an image.
+
+Version/digest selection is explicit. The existing requirements have no wheel
+hashes; the patch does not claim bit-for-bit image reproducibility or verify a
+remote package index. Artifact provenance/hashes, registry availability and
+image build/import results remain release-review inputs.
+
+### Launcher and persistent storage contract
+
+`ops/container/gateway-entrypoint.sh` defaults to help with `NOT_STARTED`.
+The image's default command is `--help`. Its only supported forms are:
+
+```text
+--help
+--verify-image
+--verify --config ABS_PATH --state-mount ABS_PATH --media-mount ABS_PATH
+--run --config ABS_PATH --state-mount ABS_PATH --media-mount ABS_PATH
+```
+
+Argument order is fixed. Extra/duplicate arguments, shell text and ROS argument
+forwarding are rejected. `--verify-image` checks imports only. `--verify` adds
+bounded config parsing, actual Config business validation and mount/directory
+metadata validation. It creates no state, reads no media or journal content,
+opens no devices, acquires no locks, and starts no ROS/network activity. It
+reports Backend readiness as unverified. Verification does not prove successful
+future writes, disk capacity, backup durability, exclusivity, or live readiness.
+
+Deployment config must explicitly contain `state_dir`, `media_root` and
+`producer_media_root`; no production paths are inferred. All five feature flags
+must be actual false booleans. Upload/realtime endpoints, token paths and CA
+paths must be empty for this release. The shipped YAML is unchanged. Canonical
+existing absolute paths are required, without symlink aliases or traversal.
+The closed ROBO-OPS-01 YAML subset intentionally applies here as well.
+
+Operators must declare exact, existing persistent mountpoints with
+`--state-mount` and `--media-mount`. Linux `/proc/self/mountinfo` must substantiate
+those declarations. State/media must lie under their corresponding mounts and
+must not overlap. Only ext4/xfs/btrfs backing filesystems are currently supported;
+root fallback, overlay, tmpfs, unsupported filesystems, ambiguous mount targets,
+and nested mounts hiding the declared storage are rejected. FIX-01 also rejects
+every descendant mount under state/media, including mounts hiding database
+files or media subdirectories. Mountinfo parsing checks record shape, IDs,
+device identity, canonical backing roots/targets, escapes, propagation fields,
+and unambiguous read/write options. Backing roots include the configured path's
+suffix below its declared mount. Same-device identical/ancestor backing paths
+reject; distinct sibling directories on the same filesystem remain supported.
+Descriptor identities supply an independent inode/ancestor alias check and must
+agree with the mount's device and pathname permissions. State must be on a
+read/write mount, owned by UID 1000 with mode 0700. Media may be read-only, must
+be owned by the runtime UID, and must not be group/world writable. Nothing is
+created or chmod/chowned by verification. A persistent host bind/volume and its
+backup/retention policy still require explicit operator provisioning and review;
+mount metadata alone cannot establish storage lifetime across host loss.
+
+Actual operational files under `state_dir` are `queue.sqlite3`,
+`realtime.sqlite3`, `maps.sqlite3`, their SQLite WAL/SHM companions, `worker.lock`
+and `realtime.lock`. Queue tables hold Media acceptance/delivery state; Realtime
+holds inbox, execution tombstones, outbox, telemetry and identity metadata; Maps
+holds map identity/cache and catalog proposal records. Preserve each database
+with its companions and consistent backup policy. Optional `map_catalog_file`
+is a separate operator-provided read-only catalog, disabled by the existing flags.
+Media is stored under the configured producer/local roots, outside state storage.
+
+Only explicit `--run` can execute Gateway. After the same verification it passes
+a sealed, inherited Linux memfd containing the validated disabled configuration
+to the inspected console script. An edit/replacement of the original YAML between
+verification and node startup cannot enable a feature. No disk config copy is
+created. FIX-01 pins every directory ancestor with O_PATH/O_DIRECTORY and
+O_NOFOLLOW on component opens, compares a second independent directory walk,
+rechecks held descriptors and rereads mountinfo before reporting verification
+or preparing execution. Symlink substitutions, observed inode/permission changes,
+unlinked directories and mount snapshot changes reject; descriptors close on
+both success and error. It opens no Gateway database or media file.
+
+Directory/mount ancestry must remain trusted and stable after validation and
+through Gateway startup. These checks detect changes during validation; they
+cannot make later path-based Gateway opens atomic with the check or prevent a
+privileged actor changing the mount namespace afterward. Verification is a
+point-in-time result, not a storage lease. No adversarial namespace isolation or
+runtime race-proof guarantee is claimed. Live execution remains separately gated.
+
+Running Gateway even with all features disabled still initializes/migrates the
+Media database, locks/recoveries, starts its worker and subscribes to Agent
+results. It is **not** a passive inspection action. This patch does not invoke
+that path against real ROS/storage; its execution is mocked in offline tests.
+Before any later run, independently approve state backup/migration compatibility,
+process ownership/singleton policy, DDS/domain isolation, mounts/UID permissions,
+and resource effects on the existing Agent/camera. Do not use the reconciliation
+CLI as a read-only verifier: it also constructs database stores.
+
+### Offline evidence and remaining gates
+
+The required unittest discovery command passes **126 methods: 94 existing
+ROBO-OPS-01 methods plus 32 deployment methods**, with zero failures/errors/skips
+on host Python 3.13.5. Deployment tests use temporary fixtures and simulated
+imports/mounts. Default/help and invalid argument tests execute only the shell
+wrapper before any ROS sourcing. The opt-in execution test mocks execv and
+checks the sealed in-memory snapshot; no Gateway process starts. Python 3.10
+grammar and shell syntax are checked offline; Python 3.10 execution is unverified.
+
+**Offline tests: PASS. Docker image build: NOT_RUN. Gateway runtime E2E: NOT_RUN.
+Backend production E2E: NOT_RUN.** Independent review and separate build/deployment
+approval remain required. Existing Agent/Gateway protocols, Backend ownership,
+navigation/geofence, hardware/camera/vision, credentials, and all five shipped
+flags are unchanged. No commit/push, branch switch or automatic startup is made.
+The unrelated untracked `tructure"` is preserved. Rollback before deployment is
+to leave these new artifacts unused; no live service or data rollback is needed.
+
+### ROBO-OPS-02-FIX-01 evidence and disposition
+
+FIX-01 adds a fail-closed build preflight, strengthens storage alias/race
+validation, and retains all 126 prior test methods. Synthetic mount fixtures
+now use their temporary directory's actual device number so descriptor/device
+agreement is tested. The existing Dockerfile guard test now uses the approved
+reference and also rejects a different syntactically valid digest.
+
+New regressions cover approval/identity/platform/digest failures, empty
+RepoDigests, invalid/missing builders, unsupported driver/store evidence,
+remote/unresolved endpoints, no build invocation even with explicit opt-in,
+default no-query behavior, metadata parsing and error redaction. Storage cases
+include duplicate source binds, parent/child backing roots, configured suffixes,
+same-inode aliases, distinct same-filesystem siblings, malformed mountinfo,
+hidden descendant mounts, device disagreement, symlink/directory/permission
+replacement, changed mount snapshots and descriptor cleanup. Docker command
+execution is mocked; filesystem changes are confined to temporary fixtures.
+
+On 2026-10-17 the focused unittest discovery command passed **160 methods:
+all 126 prior methods plus 34 new regressions; 0 failures, 0 errors, 0 skips**,
+in 1.814 seconds on host Python 3.13.5. Both shell scripts passed `bash -n`.
+Embedded Python and deployment tests passed Python 3.10 grammar parsing.
+Tracked and scoped untracked whitespace checks passed. SHA-256 comparison of
+817 protected baseline files, including unrelated `tructure"`, found no changes.
+No prior test method was removed; existing expectations were strengthened for
+the exact approved digest and descriptor/device agreement. An initial sibling
+fixture changed both backing roots and mount targets; it was corrected to alter
+only the backing-root field before the passing run.
+
+Overall build disposition is **BLOCKED**, even when offline tests pass, because
+no reviewed builder-local-only immutable input/resolver mechanism is available.
+Empty RepoDigests fails closed. No real preflight/Docker query, image build,
+Gateway/ROS execution, hardware access or state migration was performed by
+FIX-01. Restart, rollback, migration compatibility, singleton ownership and DDS
+isolation retain the gates above. Python 3.10 grammar/API inspection is static;
+actual Python 3.10/image compatibility remains unverified.
+
 ## Following patches and release gates
 
-- **ROBO-OPS-02:** review permanent Gateway image/interpreter/dependency
-  provisioning. This patch exposes missing observations but installs nothing.
+- **ROBO-OPS-02:** derivative image/launcher and offline evidence above; image
+  build, actual import verification, independent review and deployment remain gated.
 - **ROBO-OPS-03:** review process ownership, singleton enforcement, manual
   lifecycle and safe failure/cleanup. Observation PIDs are not signal authority;
   unknown Agent execution state must block unsafe shutdown assumptions.
