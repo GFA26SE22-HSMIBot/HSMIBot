@@ -15,7 +15,7 @@ class SafeParser(argparse.ArgumentParser):
         raise InspectionError('INVALID_ARGUMENTS')
 
 
-def main(argv=None, inspector=None, stdout=None, stderr=None):
+def main(argv=None, inspector=None, stdout=None, stderr=None, supervisor=None):
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
     args = list(sys.argv[1:] if argv is None else argv)
@@ -28,22 +28,46 @@ def main(argv=None, inspector=None, stdout=None, stderr=None):
             'plan': 'Describe review gates only; execute no plan actions.'}[command])
         child.add_argument('--json', action='store_true', help='Emit schema version 1.0 JSON.')
         child.add_argument('--profile', default=None, help='Observation-only profile name (default: observation).')
+    child = sub.add_parser('supervise', help='Assess passive ownership/singleton evidence; never recover processes.')
+    child.add_argument('--json', action='store_true', help='Emit the separate passive supervision schema 1.0.')
     options = None
+    supervision_requested = bool(args and args[0] == 'supervise')
     try:
         options = parser.parse_args(args)
-        report = (inspector if inspector is not None else Inspector()).inspect(options.command, options.profile)
+        if options.command == 'supervise':
+            from robot_ops.supervision import Supervisor
+            report = (supervisor if supervisor is not None else Supervisor()).inspect()
+        else:
+            report = (inspector if inspector is not None else Inspector()).inspect(options.command, options.profile)
     except InspectionError as exc:
         code = exc.args[0] if exc.args and exc.args[0] in (
             'INVALID_ARGUMENTS', 'INVALID_PROFILES', 'UNKNOWN_PROFILE', 'INVALID_COMMAND') else 'INSPECTION_REJECTED'
-        report = error_report(code, options.command if options else 'status')
+        if supervision_requested:
+            from robot_ops.supervision import error_report as supervision_error
+            report = supervision_error(code)
+        else:
+            report = error_report(code, options.command if options else 'status')
         print('robot-ops: ' + code + '; use --help or review the profile file.', file=stderr)
     except Exception:
         # Keep unexpected exception text/tracebacks out of operational output.
-        report = error_report('INTERNAL_INSPECTION_ERROR', options.command if options else 'status')
+        if supervision_requested:
+            from robot_ops.supervision import error_report as supervision_error
+            report = supervision_error('INTERNAL_INSPECTION_ERROR', 70)
+        else:
+            report = error_report('INTERNAL_INSPECTION_ERROR', options.command if options else 'status')
         report['exit_code'] = 70
         print('robot-ops: INTERNAL_INSPECTION_ERROR; no remediation attempted.', file=stderr)
     if '--json' in args:
         print(json.dumps(report, sort_keys=True, allow_nan=False), file=stdout)
+    elif report.get('report_kind') == 'passive_supervision':
+        print('robot-ops supervise: ' + report['overall_status'], file=stdout)
+        print('  gateway image: ' + report['image_state'], file=stdout)
+        for role, row in report['processes'].items():
+            print('  {role}: {state}; count={count}; ownership={ownership}; singleton={singleton}'.format(
+                role=role, **row), file=stdout)
+        for finding in report['findings']:
+            print('  {check_id}: {status} ({code})'.format(**finding), file=stdout)
+        print('Command readiness is unverified; no control authority or recovery actions.', file=stdout)
     else:
         print('robot-ops {command}: {overall_status} (profile={profile})'.format(**report), file=stdout)
         for capability in report['capabilities']:

@@ -125,8 +125,12 @@ class ReadOnlySystem:
     """Small injectable boundary. Never use its command method for arbitrary argv."""
 
     def run(self, argv, timeout):
+        return self._run_allowed(argv, timeout, ALLOWED_COMMANDS)
+
+    def _run_allowed(self, argv, timeout, allowed):
+        # Callers supply a code-defined closed allowlist, never CLI input.
         argv = tuple(argv)
-        if argv not in ALLOWED_COMMANDS:
+        if argv not in allowed:
             raise InspectionError('FORBIDDEN_COMMAND')
         if not 0 < timeout <= COMMAND_TIMEOUT:
             raise InspectionError('INVALID_TIMEOUT')

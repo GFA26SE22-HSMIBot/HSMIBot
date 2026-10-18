@@ -840,7 +840,167 @@ explicit manual lifecycle authority, failure/cleanup behavior, persistent mount
 and UID permissions, state backup/migration compatibility, DDS/domain isolation
 and resource limits before runtime work. Backend authentication/readiness and
 production E2E remain open gates. All Gateway production flags remain disabled.
-ROBO-OPS-03 implementation and Gateway activation have not begun.
+At that ROBO-OPS-02E checkpoint, ROBO-OPS-03 implementation and Gateway
+activation had not begun. The passive-only 03A addition is described below.
+
+## ROBO-OPS-03A: passive process supervision
+
+This addition implements an observation-only assessment for exactly one robot.
+It adds no process manager, recovery loop, daemon, service, scheduler or active
+lifecycle command. **NO_RUNTIME_ACTIVATION; NO_CONTAINER_MUTATION;
+NO_BACKEND_E2E_CLAIM.** All five shipped Gateway production flags and the
+`gateway-build.sh` final block remain unchanged. Active lifecycle design and
+implementation are reserved for a separately approved **ROBO-OPS-03B**.
+
+### Targeted audit and ownership findings
+
+**VERIFIED** below means static repository source review in this Codex session,
+not live Docker/ROS verification. The intentionally stopped ROS container and
+absence of a Gateway container are user-reported baseline facts, not newly
+observed deployment evidence. No live Docker or hardware query was run here.
+
+| Disposition | Source | Finding |
+|---|---|---|
+| VERIFIED | [existing inspector](../../../ops/robot_ops/inspection.py), `Inspector.container/processes`, `_process_role`, `_process_stat` | Doctor/status/plan use selected container metadata, Docker top membership and host `/proc` PID/start-tick checks. Matching argv identifies candidates, not an authorized owner. Reads are bounded; PID races, partial scans and stale data prevent a positive singleton result. |
+| VERIFIED | [Agent entrypoint](../../../ros2_ws/src/robot_agent/robot_agent/agent_node.py), `main`; [console registration](../../../ros2_ws/src/robot_agent/setup.py) | `robot_agent_node` initializes ROS, constructs the Agent and spins; normal teardown closes/destroys the node. No ownership lease is established by these entrypoints. |
+| VERIFIED | [Gateway entrypoint](../../../ros2_ws/src/robot_gateway/robot_gateway/node.py), `main`, `GatewayNode.__init__/close`; [launch file](../../../ros2_ws/src/robot_gateway/launch/gateway.launch.py) | Gateway can be launched directly or by ROS launch. Construction opens Store, starts a worker and subscribes to `/robot_agent/step_result` even when features are disabled. Cleanup closes the worker/store on the implemented paths; passive inspection cannot prove cleanup completed. |
+| VERIFIED | [Gateway store](../../../ros2_ws/src/robot_gateway/robot_gateway/store.py), `Store.__init__/_schema`; [worker](../../../ros2_ws/src/robot_gateway/robot_gateway/worker.py), `start` | Default state is `/home/ubuntu/share/robot_gateway/state`, with `queue.sqlite3`, WAL/SHM and `worker.lock`. Store creates state, enables WAL and can migrate schema; Worker takes a per-state-directory lock and performs recovery. This lock is not a robot-wide Agent/Gateway singleton and does not cover a second state directory. 03A never imports these runtime modules or opens their databases/locks. |
+| VERIFIED | [Gateway launcher](../../../ops/container/gateway-entrypoint.sh); [Dockerfile](../../../docker/robot-gateway.Dockerfile) | Default/help do not start Gateway. Explicit `--run` exists but is not called by 03A. Image ENTRYPOINT/CMD do not establish a process owner, a container restart policy or deployment approval. |
+| VERIFIED | [legacy helper](../../../start_hsmibot.sh); [legacy service](../../../ros2_ws/src/bringup/scripts/start_app_node.service) | The helper starts/executes into the ROS container and must not be used for diagnostics. The broad bringup service declares `Restart=always`, `RestartSec=30`, `KillMode=mixed`; source presence does not establish installation or current service state, or ownership of Agent/Gateway. 03A does not invoke either. |
+| VERIFIED | [architecture baseline](architecture.md); [bringup](../../../ros2_ws/src/bringup/launch/bringup.launch.py); [Gateway launch](../../../ros2_ws/src/robot_gateway/launch/gateway.launch.py) | Historical ROS container network/IPC modes are host. Bringup has empty namespace/use_namespace false; Gateway has an absolute Agent result topic. Reviewed entrypoints do not establish an isolated DDS domain or approved participant set. No environment, namespace, network or DDS setting is changed by 03A. |
+| UNVERIFIED | Repository has no reviewed authority/lease record or immutable authorized container identity | Current operator/parent manager, exclusive right to control either process, live restart policy, effective process environment, DDS peers and crash history cannot be established here. A UID or container name is not authority. |
+| PROPOSED | [supervision policy](../../../ops/robot_ops/supervision.py), `GATES`, `Supervisor.inspect` | A later approved lifecycle must bind exactly one authorized Agent and one authorized Gateway to immutable container/process identities and fresh authority evidence. 03A implements only candidate observations and blockers; authority enrollment/control is stopped at this missing evidence source. No Gateway container name is invented or approved. |
+
+Launching the same entrypoint twice, launching via different shells/ROS launch,
+using different Gateway state directories, or adding another container/host/DDS
+participant can produce duplicates. The named ROS-container scan catches only
+the audited executable/script forms; `python -m`, renamed binaries, other host
+processes and remote DDS participants are not exhaustively identifiable. Hence
+global singleton and process ownership always remain **UNVERIFIED** in 03A.
+
+### Assessment policy and states
+
+The new `supervise` subcommand has its own schema, identified by
+`report_kind: passive_supervision`, `schema_version: "1.0"`. Existing
+doctor/status/plan schemas, profiles, capability aggregation and exits are
+unchanged. Supervision takes no profile, owner or lifecycle arguments.
+
+| State | Meaning and limit |
+|---|---|
+| `IMAGE_READY` | Fresh local image metadata resolves the specified 02E tag as Linux/ARM64. Availability only: immutable manifest/config association, import behavior and runtime readiness are not established by this query. |
+| `PROCESS_STOPPED` | Fresh stable created/exited ROS-container evidence, or no matching candidate in a complete fresh running-container scan. This is scoped to that container; absence does not prove deliberate shutdown, global absence or Backend command readiness. |
+| `PROCESS_RUNNING` | Exactly one matching candidate with a live process state, stable start ticks and complete fresh container scan. Ownership, health, application readiness and control authority remain unverified. |
+| `READINESS_UNVERIFIED` | Evidence is unavailable, malformed, stale, contradictory or insufficient. Counts are null when absence/singleton cannot be established. No readiness or recovery authority follows. |
+| `BLOCKED` | An observed stop, missing ROS container, duplicate candidate, unreviewed extra container, failure, restart history/policy, image/user mismatch or unsafe container state prevents readiness. |
+
+Policy uses the existing `gfa26se22-hsmibot-ros` name and the previously recorded
+ROS base image ID. Its accepted image references are the historical `aurora930`
+tag, approved digest reference or exact image ID; configured user must be
+`ubuntu`. Different values block rather than authorizing a replacement. The
+Gateway image query uses only `gfa26se22-hsmibot-gateway:mac-m4pro-local-base-01`;
+wrong platform/tag blocks. A missing/unreadable image remains unverified. The
+02E BuildKit/index, config and Pi manifest identifiers are not equated.
+
+The complete local Docker container inventory must contain only the known ROS
+container for an unconflicted observation. Every additional container, including
+a renamed clone or a future Gateway container, is **unreviewed and BLOCKED** until
+a later explicit policy review. This conservative rule does not label an
+unrelated service as an Agent/Gateway duplicate or authorize inspecting its
+processes. Inventory failure cannot prove absence of duplicates.
+
+More than one matching Agent/Gateway candidate blocks. Zero candidates in a
+complete running-container scan blocks the relevant process. A stopped ROS
+container blocks command readiness even when its exit was intentional and its
+Gateway image is available. Stop intent remains unverified by the CLI.
+
+A nonzero exit/OOM/dead container and nonzero Docker restart count require
+review and block. Any configured restart policy other than `no` also blocks:
+03A approves no automatic recovery. Zero restart count does not prove no crash
+or manual restart. Without a durable identity/start-time baseline, earlier
+container recreation and process crash/restart history remain unverified.
+Changes to inspected container ID, start/finish times, restart/configuration
+fields or inventory during collection withdraw process counts/identities;
+container stability failure blocks. Nothing is restarted or signaled.
+
+Missing/old ownership evidence has no fallback to PID, UID or process count.
+All authority, global singleton, restart history, effective configuration, DDS,
+persistence/migration, resource, image-identity and Backend gates stay unverified.
+`command_ready` and `control_authorized` are always false; `actions` is empty.
+Overall assessment is `BLOCKED` (exit 2) if an observed blocker exists, otherwise
+`UNVERIFIED` (exit 3). It cannot return operational readiness/PASS. Invalid
+arguments return 64, unexpected internal errors 70, and help 0; failures retain
+the separate fail-closed JSON shape with controlled error codes.
+
+### Read-only diagnostics and collection boundary
+
+From the repository root:
+
+```bash
+python3 -B scripts/robot-ops supervise --help
+python3 -B scripts/robot-ops supervise
+python3 -B scripts/robot-ops supervise --json
+```
+
+Only help was exercised without fixtures in this session. The other commands
+perform passive queries when invoked by an operator; they were tested here only
+with synthetic injected systems. No Gateway verification/run command, ROS node
+query or state-reconciliation utility is part of this diagnostic workflow.
+
+The supervision runner adds exactly four fixed argv forms on the pinned local
+Docker socket: all-container inventory (`container ls --all --no-trunc`),
+selected-field inspection of the named ROS container, selected-field image
+inspection of the fixed Gateway tag, and the existing named-container `top`.
+No arbitrary target/filter/format can come from CLI arguments. The original
+inspector retains its original two-command allowlist. Both runners share the
+existing sanitized environment, 3-second query timeout, 64 KiB combined-output
+cap and owned-probe cleanup. Cleanup can terminate only its Docker CLI child,
+never a container or observed process. No bootstrap, exec or mutation is allowed.
+
+Collection uses the existing 8-second scheduling budget, 30-second maximum
+evidence age, 128 process limit and bounded regular-file `/proc` reader.
+Inventory is also capped at 128 containers. Running-container process checks
+are fenced by container inspections and inventories before/after; positive
+states are withdrawn if collection evidence ages before report assembly.
+This is a bounded point-in-time observation, not an atomic snapshot, durable
+lease or background monitor. JSON exposes selected process IDs/start ticks and
+safe container state/contract booleans; raw argv, environment, credentials,
+unreviewed container names and external error text are not serialized.
+
+### Gates before ROBO-OPS-03B or Gateway activation
+
+Approve an actual authority/ownership data source and immutable identity binding,
+the intended single-container versus separate-Gateway-container topology, and
+manual lifecycle/failure/cleanup semantics before writing active control. Review
+normal teardown and crash behavior separately; observation PIDs are not signal
+authority. No automatic recovery is allowed by this patch.
+
+Independently approve persistent state/media mounts, UID permissions, backups,
+schema migration/rollback compatibility and singleton enforcement before any
+Gateway startup. Disabled flags do not prevent Store creation/migration,
+worker recovery or ROS subscriptions. Database inspection that constructs Store
+is not passive and is excluded.
+
+Establish effective DDS domain/RMW/namespace, participant visibility and isolation
+without silently changing them. Review actual resource limits and contention;
+the previously recorded Pi boot-time memory-controller disablement remains an
+open limit, with no boot change or reboot performed. CPU/PID limits alone do not
+establish aggregate RAM enforcement. Builder locality/digest guards remain
+fail-closed. Authenticated Backend readiness and production E2E remain
+**UNVERIFIED**; Backend still owns `LOG_EVENT` and `PUSH_ALERT`.
+
+### Offline evidence
+
+On host Python 3.13.5, `PYTHONPATH=ops python3 -B -m unittest discover -s ops/tests -v`
+passed **208 tests: all 171 existing tests plus 37 supervision tests; 0 failures,
+0 errors, 0 skips**. New tests cover stopped/missing/single/duplicate processes,
+extra containers, crash/restart and configuration evidence, malformed/contradictory
+Docker responses, PID races, incomplete/stale observations (including late
+expiry), missing ownership/DDS/persistence evidence, runner allowlists, JSON/human
+output, errors/redaction and a write/spawn guard. All evidence uses mocks and
+synthetic fixtures. Live Docker format compatibility and live process/runtime
+acceptance remain unverified. No pytest installation or hardware tests were
+required. Python 3.10 grammar and shell syntax are checked statically; actual
+Python 3.10 execution remains unverified.
 
 ## Following patches and release gates
 
@@ -848,8 +1008,10 @@ ROBO-OPS-03 implementation and Gateway activation have not begun.
   build/import/transfer completed for the specific ROBO-OPS-02E artifact according
   to user-supplied evidence above. General builds, runtime activation and
   production acceptance remain gated.
-- **ROBO-OPS-03:** review process ownership, singleton enforcement, manual
-  lifecycle and safe failure/cleanup. Observation PIDs are not signal authority;
+- **ROBO-OPS-03A:** passive supervision implemented and tested offline above;
+  ownership and deployment readiness remain unverified.
+- **ROBO-OPS-03B:** active manual lifecycle, authority, singleton enforcement and
+  safe failure/cleanup remain gated. Observation PIDs are not signal authority;
   unknown Agent execution state must block unsafe shutdown assumptions.
 - **ROBO-OPS-04:** review explicit stationary capability orchestration and fresh
   data checks, starting with isolated synthetic tests. Physical sensing/camera
