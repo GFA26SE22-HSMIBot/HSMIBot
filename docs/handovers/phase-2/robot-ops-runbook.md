@@ -456,15 +456,25 @@ image configuration ID. A daemon-reported association is local evidence, not
 upstream manifest provenance or a signature attestation.
 
 Builder inspection uses documented `buildx inspect NAME` without `--bootstrap`;
-its output is accepted only through a closed minimal text grammar, since this
-interface has no documented JSON formatter. Unknown sections/fields, ambiguous
-or duplicate fields, and additional nodes reject. This intentionally also blocks
-versions that emit additional metadata rather than guessing their meaning.
+ROBO-OPS-02D-FIX-01 accepts the installed Buildx 0.37.1 text layout, including
+indented Features, Labels and numbered GC Policy sections. Additional scalar
+metadata is informational. Identity fields come only from the unindented builder
+header and single node; duplicate/conflicting fields, misplaced identity fields,
+multiple nodes, unknown sections and malformed output reject. `BuildKit` and
+`BuildKit version` are one logical field, so supplying both rejects.
+The only supported selection is builder/node `default`, driver `docker`, endpoint
+`default`, status `running`, and exactly `linux/arm64`. The Docker command's fixed
+`--host unix:///var/run/docker.sock` and empty client configuration bind this
+default endpoint to the local daemon; inherited contexts are not trusted.
+Buildx initializes client metadata even for inspect. It gets a private 0700
+temporary Docker configuration under `/tmp`, removed after the query, including
+on failure. User credentials/configuration are never copied or modified. Image
+and daemon queries retain `DOCKER_CONFIG=/nonexistent`; no persistent client or
+daemon/builder configuration is changed.
 Daemon-store inspection selects OS, architecture, storage driver and DriverStatus
-only. Missing metadata, missing/invalid builders, remote or
-context-name endpoints, multiple/stopped nodes, non-docker drivers and unknown
-stores reject. Even a single running docker-driver node on the exact local
-socket, with recognizable store metadata, returns exit 2:
+only. Missing metadata, missing/invalid builders, unexpected endpoints/platforms,
+multiple/stopped nodes, non-docker drivers and unknown stores reject. Even valid
+local default-builder metadata with recognizable store metadata returns exit 2:
 `GATEWAY_BUILD_BLOCKED; BUILDER_LOCAL_ONLY_UNPROVEN; NOT_BUILT`.
 These observations cannot prove the builder resolves the approved reference
 exclusively from its own image store. No builder/store combination is approved
@@ -474,13 +484,14 @@ not a guarantee covering the resolver. Package installation also needs a
 separately reviewed artifact supply if a fully offline build is later required.
 
 The following is the inspection-only interface, not a build authorization; it
-has been exercised with mocked Docker only in FIX-01:
+has been exercised against the local default builder in ROBO-OPS-02D-FIX-01,
+reaching the deliberate final block without invoking a build:
 
 ```bash
 bash ops/container/gateway-build.sh --preflight \
   --base-image gfa26se22-hsmibot-humble@sha256:1f21a927b827d0604fe841416ffce3b4c53f05ff858cd68a13fd6ea3c2190eae \
   --approved-image-id sha256:1f21a927b827d0604fe841416ffce3b4c53f05ff858cd68a13fd6ea3c2190eae \
-  --builder EXPLICIT_NAME
+  --builder default
 ```
 
 If RepoDigests is empty/missing, stop: no image-ID or mutable-tag fallback is
@@ -679,6 +690,90 @@ Gateway/ROS execution, hardware access or state migration was performed by
 FIX-01. Restart, rollback, migration compatibility, singleton ownership and DDS
 isolation retain the gates above. Python 3.10 grammar/API inspection is static;
 actual Python 3.10/image compatibility remains unverified.
+
+### ROBO-OPS-02D-FIX-01 parser and memory-controller diagnostics
+
+On 2026-10-18 the parser accepted the live Docker 29.8.0 / Buildx 0.37.1 /
+BuildKit 0.33.0 default docker-driver builder, endpoint `default`, running on
+`linux/arm64`. Exact approved image ID, repository digest association and daemon
+store validation also completed. The inspection-only wrapper returned **exit 2**:
+
+```text
+GATEWAY_BUILD_BLOCKED; BUILDER_LOCAL_ONLY_UNPROVEN; NOT_BUILT
+```
+
+This is the expected safety disposition, not READY_FOR_BUILD or build approval.
+No Docker build/run/start/stop/restart/exec, registry request, Gateway/ROS
+execution or host configuration change occurred. Buildx client initialization
+was confined to private disposable directories; runtime storage and the user's
+Docker configuration were untouched.
+
+Read-only host evidence identifies a boot-time memory-controller disablement:
+
+| Evidence | Observation |
+|---|---|
+| `/proc/cmdline:1` | Contains `cgroup_disable=memory`. |
+| `/sys/fs/cgroup/cgroup.controllers:1` | `cpuset cpu io pids`; memory absent at the root. |
+| `/sys/fs/cgroup/cgroup.subtree_control:1` | `cpuset cpu io pids`; no memory controller to delegate. |
+| `/proc/cgroups:1` and following rows | No memory subsystem entry. |
+| `/boot/config-6.18.39+rpt-rpi-2712:185` and `:188` | `CONFIG_CGROUPS=y`, `CONFIG_MEMCG=y`. |
+| `/usr/src/linux-headers-6.18.39+rpt-rpi-2712/.config:189` | Matching kernel headers also specify `CONFIG_MEMCG=y`. |
+| `/boot/config-6.18.39+rpt-rpi-2712:577` | `CONFIG_CMDLINE_FROM_BOOTLOADER=y`. |
+| Kernel / daemon metadata | `6.18.39+rpt-rpi-2712`, AArch64; cgroup v2, systemd cgroup driver. |
+| Docker info | `MemoryLimit=false`, `SwapLimit=false`; explicit warnings for both. CPU period/quota, shares, cpuset and PID limits report support. |
+| `/boot/firmware/cmdline.txt:1` | Does not contain `cgroup_disable=memory`; editing this file alone cannot be assumed sufficient. |
+| `/boot/firmware/config.txt:23` and `:34` | Automatic initramfs selection and 64-bit mode; no explicit memory-cgroup override present. |
+| `/boot/firmware/bcm2712-rpi-5-b.dtb`, binary `/chosen/bootargs` property | Contains the same `cgroup_disable=memory` default; the live device-tree bootargs also contain it. The live model/compatible metadata identifies Raspberry Pi 5 Model B / BCM2712. |
+
+The kernel was built with memory-cgroup support, but the effective boot arguments
+disable it. This is not merely a missing write to a parent's subtree-control
+file. No runtime subtree write, Docker restart or systemd MemoryMax setting can
+restore a controller disabled during kernel initialization. No such action was
+attempted. The read-only mount flags visible in this review environment do not
+explain the host daemon's missing controller; the effective boot arguments and
+kernel configuration do.
+
+Enabling host memory enforcement requires a separately approved maintenance
+window: review the firmware/device-tree and effective boot-argument chain, back
+up the boot configuration, choose a supported correction so memory is no longer
+disabled, reboot, and verify controller availability, delegation and Docker
+capabilities before a separately authorized enforcement test. The packaged DTB
+is evidence, not an instruction to edit that binary. No kernel rebuild is
+indicated by the available configuration evidence. Reboot would interrupt the
+robot and running services; an impact-free live enablement is unavailable.
+
+CPU quotas/cpusets and PID limits constrain their own resources, **not aggregate
+RAM**. Swap availability, free-memory monitoring, lower parallelism and nice
+levels do not provide a hard memory boundary. Systemd MemoryMax and Docker memory
+limits depend on the missing controller. Per-process address-space limits are
+not an aggregate physical-memory cap for BuildKit's process tree; limits applied
+only to the Docker CLI do not constrain daemon-side build workers. No equivalent
+safe local RAM isolation has been demonstrated. A VM with reserved memory would
+need separate capacity and lifecycle review on this shared host.
+
+An external ARM64 build host is the safer fallback for preserving robot uptime,
+provided it has verified memory-controller support, adequate capacity and an
+approved isolated builder. Transfer of the exact approved base and verified
+context, digest/provenance checks and resolver/network policy require separate
+authorization. The current wrapper intentionally supports only this local
+default builder; remote execution is not enabled by this patch.
+
+The offline suite passes **171 methods: all 160 prior methods retained plus 11
+new regressions**, with zero failures/errors/skips on Python 3.13.5. New cases
+cover the realistic builder output, informational metadata, identity/alias
+conflicts, section spoofing, unsupported endpoints/platforms, missing fields,
+control characters, private client-config cleanup, and mount-path validation.
+The two malformed mount fixtures now preserve the device and remaining required
+fields; an additional regression proves traversal and invalid escapes reach
+`mount_path` rather than failing earlier on record shape. Both Gateway scripts
+pass `bash -n`; operations Python and both embedded programs pass Python 3.10
+grammar checks. Actual Python 3.10 execution remains unverified. Git whitespace
+checks pass. The staged payload/manifest and unrelated untracked `tructure"`
+remain unchanged. No commit is authorized or prepared for release.
+
+Remaining build gates are an approved memory-isolation plan, strict resolver
+isolation or explicit controlled-network approval, and a separately reviewed
+execution path that does not silently bypass the wrapper's final block.
 
 ## Following patches and release gates
 

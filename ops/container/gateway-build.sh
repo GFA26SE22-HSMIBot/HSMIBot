@@ -10,6 +10,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 
 APPROVED_ID = 'sha256:1f21a927b827d0604fe841416ffce3b4c53f05ff858cd68a13fd6ea3c2190eae'
 # Independently supplied approval records; never derive REF from APPROVED_ID.
@@ -40,41 +41,65 @@ def query(args, structured=True):
     # Only fixed read-only subcommands reach this boundary. No plugin bootstrap,
     # build, pull, load, tag, registry query, context switch, or shell invocation.
     require(args[:2] in (('image', 'inspect'), ('buildx', 'inspect')) or args[0] == 'info')
-    result = subprocess.run(DOCKER + args, stdin=subprocess.DEVNULL,
-                            capture_output=True, text=True, timeout=5, check=False,
-                            env={'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent',
-                                 'LANG': 'C', 'LC_ALL': 'C',
-                                 'DOCKER_CONFIG': '/nonexistent'})
+    env = {'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent',
+           'LANG': 'C', 'LC_ALL': 'C', 'DOCKER_CONFIG': '/nonexistent'}
+    # Buildx initializes client-side state even for inspect. Give it an empty,
+    # private disposable config rather than inheriting credentials or writing
+    # the user's Docker config. No daemon/builder initialization is requested.
+    with tempfile.TemporaryDirectory(prefix='gateway-build-inspect-', dir='/tmp') as config:
+        if args[:2] == ('buildx', 'inspect'):
+            env['DOCKER_CONFIG'] = config
+        result = subprocess.run(DOCKER + args, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=5, check=False, env=env)
     require(result.returncode == 0 and len(result.stdout) <= 65536)
     return json.loads(result.stdout, object_pairs_hook=unique) if structured else result.stdout
 
 
 def builder_record(text):
-    # inspect has no documented JSON formatter. Accept only this closed minimal
-    # text shape; extra sections/fields or multiple nodes are unsupported, never
-    # heuristically searched for reassuring substrings inside labels/options.
+    # Parse identity only from unindented header/node fields. Indented Features,
+    # Labels and GC metadata cannot supply or override a missing identity field.
     require(isinstance(text, str) and text.endswith('\n') and '\r' not in text)
-    require(all(ord(c) >= 32 or c in '\n\t' for c in text))
-    sections = [{}, {}]
-    section = 0
-    saw_nodes = False
+    require(all((ord(c) >= 32 and ord(c) != 127) or c in '\n\t' for c in text))
+    head, node = {}, {}
+    header_keys = {'Name', 'Driver', 'Last Activity'}
+    node_keys = {'Name', 'Endpoint', 'Status', 'BuildKit', 'Platforms'}
+    reserved = {key.lower() for key in header_keys | node_keys |
+                {'BuildKit version', 'Error', 'Errors', 'Nodes', 'Features', 'Labels'}}
+    state = 'header'
+    metadata_sections, metadata_keys = set(), set()
     for line in text.splitlines():
         if not line:
             continue
         if line == 'Nodes:':
-            require(not saw_nodes)
-            saw_nodes, section = True, 1
+            require(state == 'header' and {'Name', 'Driver'} <= head.keys())
+            state = 'node'
             continue
-        match = re.fullmatch(r'([A-Za-z][A-Za-z ]*):[ \t]+([^\s].*?)', line)
+        if line in ('Features:', 'Labels:') or re.fullmatch(r'GC Policy rule#[0-9]+:', line):
+            require(state != 'header' and node_keys <= node.keys())
+            require(line not in metadata_sections)
+            metadata_sections.add(line)
+            metadata_keys = set()
+            state = 'metadata'
+            continue
+        indented = line.startswith((' ', '\t'))
+        require(indented == (state == 'metadata'))
+        match = re.fullmatch(r'([A-Za-z][A-Za-z0-9_. /()-]*):[ \t]+(\S.*?)', line.lstrip(' \t'))
         require(match is not None)
         key, value = match.groups()
-        allowed = ({'Name', 'Driver', 'Last Activity'} if section == 0 else
-                   {'Name', 'Endpoint', 'Status', 'BuildKit', 'BuildKit version', 'Platforms'})
-        require(key in allowed and key not in sections[section])
-        sections[section][key] = value
-    head, node = sections
-    require(saw_nodes and {'Name', 'Driver'} <= head.keys()
-            and {'Name', 'Endpoint', 'Status'} <= node.keys())
+        require(key == key.rstrip())
+        if state == 'metadata':
+            require(key.lower() not in reserved and key not in metadata_keys)
+            metadata_keys.add(key)
+            continue
+        key = 'BuildKit' if key == 'BuildKit version' else key
+        record = head if state == 'header' else node
+        allowed = header_keys if state == 'header' else node_keys
+        # Additional scalar fields are evidence only. Reserved identity fields in
+        # the wrong section, aliases, duplicates and errors always reject.
+        require(key not in record and (key in allowed or key.lower() not in reserved))
+        record[key] = value
+    require(state != 'header' and {'Name', 'Driver'} <= head.keys() and node_keys <= node.keys())
+    require(re.fullmatch(r'v?[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?', node['BuildKit']))
     return dict(Name=head['Name'], Driver=head['Driver'], Nodes=[node])
 
 
@@ -86,7 +111,7 @@ def main(argv):
     require(argv[1] == '--base-image' and argv[3] == '--approved-image-id'
             and argv[5] == '--builder')
     require(argv[2] == APPROVED_REF and argv[4] == APPROVED_ID)
-    require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}', argv[6]) is not None)
+    require(argv[6] == 'default')
     image = query(('image', 'inspect', argv[2], '--format', IMAGE_FORMAT))
     require(isinstance(image, dict) and image.get('Id') == APPROVED_ID)
     require(image.get('Os') == 'linux' and image.get('Architecture') == 'arm64')
@@ -98,8 +123,11 @@ def main(argv):
     require(builder.get('Driver') == 'docker')
     nodes = builder.get('Nodes')
     require(isinstance(nodes, list) and len(nodes) == 1 and isinstance(nodes[0], dict))
-    require(nodes[0].get('Endpoint') == 'unix:///var/run/docker.sock'
-            and nodes[0].get('Status') == 'running')
+    # With DOCKER_CONFIG isolated and --host pinned above, the docker driver's
+    # "default" endpoint refers to this local daemon, not an inherited context.
+    require(nodes[0].get('Name') == 'default' and nodes[0].get('Endpoint') == 'default'
+            and nodes[0].get('Status') == 'running'
+            and nodes[0].get('Platforms') == 'linux/arm64')
     store = query(('info', '--format', STORE_FORMAT))
     require(isinstance(store, dict) and store.get('OSType') == 'linux'
             and store.get('Architecture') in ('aarch64', 'arm64'))

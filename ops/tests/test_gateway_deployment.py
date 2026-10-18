@@ -25,6 +25,48 @@ SHELL = LAUNCHER.read_text()
 EMBEDDED = SHELL.split("<<'GATEWAY_PY'\n", 1)[1].rsplit('\nGATEWAY_PY', 1)[0]
 SHIPPED = (ROOT / 'ros2_ws/src/robot_gateway/config/gateway.yaml').read_text()
 
+# Buildx 0.37.1 / BuildKit 0.33.0 docker-driver output, including non-identity
+# sections printed by the installed builder. These remain inert evidence.
+BUILDX_METADATA = '''Features:
+ Automatically load images to the Docker Engine image store: true
+ Cache export:                                               true
+ Direct push:                                                true
+ Docker exporter:                                            true
+ Multi-platform build:                                       true
+ OCI exporter:                                               true
+ Prefer image digest:                                        true
+Labels:
+ org.mobyproject.buildkit.worker.containerd.namespace: moby
+ org.mobyproject.buildkit.worker.containerd.uuid:      bd815456-4dfd-438a-b783-379c56bf4967
+ org.mobyproject.buildkit.worker.executor:             containerd
+ org.mobyproject.buildkit.worker.hostname:             hsmibot
+ org.mobyproject.buildkit.worker.moby.host-gateway-ip: 172.17.0.1
+ org.mobyproject.buildkit.worker.network:              host
+ org.mobyproject.buildkit.worker.selinux.enabled:      false
+ org.mobyproject.buildkit.worker.snapshotter:          overlayfs
+GC Policy rule#0:
+ All:            false
+ Filters:        type==source.local type==exec.cachemount type==source.git.checkout
+ Keep Duration:  48h0m0s
+ Max Used Space: 3.088GiB
+GC Policy rule#1:
+ All:            false
+ Keep Duration:  1440h0m0s
+ Reserved Space: 22.35GiB
+ Max Used Space: 175.1GiB
+ Min Free Space: 43.77GiB
+GC Policy rule#2:
+ All:            false
+ Reserved Space: 22.35GiB
+ Max Used Space: 175.1GiB
+ Min Free Space: 43.77GiB
+GC Policy rule#3:
+ All:            true
+ Reserved Space: 22.35GiB
+ Max Used Space: 175.1GiB
+ Min Free Space: 43.77GiB
+'''
+
 
 def load_launcher():
     module = ModuleType('gateway_deployment_under_test')
@@ -417,8 +459,8 @@ class StorageAliasRegressionTests(unittest.TestCase):
         original = self.mountinfo
         cases = ['', original.rstrip('\n'), original.replace(' rw - ', ' rw '),
                  original.replace(self.device, 'invalid'),
-                 original.replace(f'{self.device} /state ', '/state/../other '),
-                 original.replace(f'{self.device} /state ', '/state\\777 '),
+                 original.replace(f'{self.device} /state ', f'{self.device} /state/../other '),
+                 original.replace(f'{self.device} /state ', f'{self.device} /state\\777 '),
                  original.replace(' rw - ', ' rw,ro - '),
                  original.replace('2 1 ', '1 1 '),
                  original.replace(' rw - ', ' rw unknown:1 - '),
@@ -429,6 +471,19 @@ class StorageAliasRegressionTests(unittest.TestCase):
         for text in cases:
             with self.subTest(text=text), self.assertRaises((self.module.Rejected, ValueError)):
                 self.module.mount_records(text)
+
+    def test_invalid_mount_roots_reach_path_validation_with_complete_records(self):
+        for root in ('/state/../other', '/state\\777'):
+            text = self.mountinfo.replace(f'{self.device} /state ', f'{self.device} {root} ')
+            fields = text.splitlines()[1].split(' ')
+            self.assertEqual(len(fields), 10)
+            self.assertEqual(fields[:4], ['2', '1', self.device, root])
+            self.assertEqual(fields[6:], ['-', 'ext4', '/dev/fake', 'rw'])
+            with self.subTest(root=root), \
+                    mock.patch.object(self.module, 'mount_path', wraps=self.module.mount_path) as path:
+                with self.assertRaises(self.module.Rejected):
+                    self.module.mount_records(text)
+                path.assert_any_call(root)
 
     def test_mountinfo_escapes_and_propagation_fields(self):
         text = '2 1 8:1 /shared\\040root /media\\040root ro shared:4 master:2 - ext4 /dev/fake rw\n'
@@ -528,17 +583,20 @@ class BuildPreflightTests(unittest.TestCase):
         self.module = ModuleType('gateway_build_under_test')
         exec(compile(self.code, str(self.path), 'exec'), self.module.__dict__)
         self.args = ['--preflight', '--base-image', self.module.APPROVED_REF,
-                     '--approved-image-id', self.module.APPROVED_ID, '--builder', 'reviewed']
+                     '--approved-image-id', self.module.APPROVED_ID, '--builder', 'default']
         self.image = dict(Id=self.module.APPROVED_ID, RepoDigests=[self.module.APPROVED_REF],
                           Os='linux', Architecture='arm64')
-        self.builder = dict(Name='reviewed', Driver='docker', Nodes=[
-            dict(Name='reviewed', Endpoint='unix:///var/run/docker.sock', Status='running')])
+        self.builder = dict(Name='default', Driver='docker', Nodes=[
+            {'Name': 'default', 'Endpoint': 'default', 'Status': 'running',
+             'BuildKit version': 'v0.33.0', 'Platforms': 'linux/arm64'}])
         self.store = dict(OSType='linux', Architecture='aarch64', Driver='overlay2', DriverStatus=[])
 
     def results(self):
-        builder = f"Name: {self.builder['Name']}\nDriver: {self.builder['Driver']}\n\nNodes:\n"
+        builder = (f"Name:          {self.builder['Name']}\nDriver:        {self.builder['Driver']}\n"
+                   'Last Activity: 2026-09-13 08:59:58 +0000 UTC\n\nNodes:\n')
         for node in self.builder['Nodes']:
-            builder += ''.join(f'{key}: {value}\n' for key, value in node.items())
+            builder += ''.join(f'{key + ":":18} {value}\n' for key, value in node.items())
+        builder += BUILDX_METADATA
         return [SimpleNamespace(returncode=0, stdout=value, stderr='') for value in
                 (json.dumps(self.image), builder, json.dumps(self.store))]
 
@@ -619,7 +677,7 @@ class BuildPreflightTests(unittest.TestCase):
 
     def test_invalid_or_missing_builder_name_rejected_without_queries(self):
         for args in (self.args[:-2], self.args[:-1] + [''], self.args[:-1] + ['--bootstrap'],
-                     self.args[:-1] + ['name;secret']):
+                     self.args[:-1] + ['name;secret'], self.args[:-1] + ['another']):
             with mock.patch.object(self.module.subprocess, 'run') as run:
                 with self.assertRaises(self.module.Rejected):
                     self.module.main(args)
@@ -665,6 +723,106 @@ class BuildPreflightTests(unittest.TestCase):
                     self.module.main(self.args)
                 self.assertEqual(run.call_count, 2)
 
+    def test_realistic_builder_metadata_reaches_final_block_in_both_modes(self):
+        for mode in ('--preflight', '--build'):
+            with self.subTest(mode=mode), \
+                    mock.patch.object(self.module.subprocess, 'run', side_effect=self.results()) as run, \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(self.module.main([mode] + self.args[1:]), 2)
+            self.assertEqual(run.call_count, 3)
+            self.assertEqual(out.getvalue(), 'GATEWAY_BUILD_BLOCKED; BUILDER_LOCAL_ONLY_UNPROVEN; NOT_BUILT\n')
+            self.assertNotIn('READY_FOR_BUILD', out.getvalue())
+            self.assertEqual([call.args[0][3:5] for call in run.call_args_list[:2]],
+                             [('image', 'inspect'), ('buildx', 'inspect')])
+            self.assertEqual(run.call_args_list[2].args[0][3], 'info')
+
+    def test_additional_scalar_metadata_and_buildkit_alias_accepted(self):
+        valid = self.results()[1].stdout
+        for text in (valid, valid.replace('BuildKit version:', 'BuildKit:'),
+                     valid.replace('Nodes:\n', 'Description: local builder\n\nNodes:\n'),
+                     valid.replace('Features:\n', 'Worker version: stable\nFeatures:\n'),
+                     valid.replace('Labels:\n', ' Another supported feature: true\nLabels:\n')):
+            with self.subTest(text=text):
+                record = self.module.builder_record(text)
+                self.assertEqual(record['Name'], 'default')
+                self.assertEqual(record['Nodes'][0]['BuildKit'], 'v0.33.0')
+
+    def test_conflicting_header_node_identity_and_aliases_rejected(self):
+        valid = self.results()[1].stdout
+        for text in (valid.replace('Driver:        docker\n', 'Driver: docker\nDriver: remote\n'),
+                     valid.replace('Nodes:\n', 'Name: another\nNodes:\n'),
+                     valid.replace('Features:\n', 'Name: second-node\nFeatures:\n'),
+                     valid.replace('Features:\n', 'Endpoint: tcp://remote:2375\nFeatures:\n'),
+                     valid.replace('Features:\n', 'BuildKit: v0.33.0\nFeatures:\n'),
+                     valid.replace('Features:\n', 'Driver: remote\nFeatures:\n'),
+                     valid.replace('Features:\n', 'Name : another\nFeatures:\n'),
+                     valid.replace('Features:\n', 'Error: unavailable\nFeatures:\n')):
+            responses = self.results()
+            responses[1].stdout = text
+            with self.subTest(text=text), \
+                    mock.patch.object(self.module.subprocess, 'run', side_effect=responses) as run:
+                with self.assertRaises(self.module.Rejected):
+                    self.module.main(self.args)
+                self.assertEqual(run.call_count, 2)
+
+    def test_metadata_cannot_supply_or_override_identity(self):
+        valid = self.results()[1].stdout
+        for section in ('Features:\n', 'Labels:\n', 'GC Policy rule#0:\n'):
+            for key, value in (('Name', 'default'), ('Driver', 'docker'), ('Endpoint', 'default'),
+                               ('Status', 'running'), ('Platforms', 'linux/arm64'),
+                               ('BuildKit version', 'v0.33.0')):
+                for text in (valid.replace(section, section + f' {key}: {value}\n'),
+                             valid.replace(section, section + f'{key}: {value}\n')):
+                    with self.subTest(section=section, key=key), self.assertRaises(self.module.Rejected):
+                        self.module.builder_record(text)
+        without_endpoint = '\n'.join(line for line in valid.splitlines() if not line.startswith('Endpoint:')) + '\n'
+        with self.assertRaises(self.module.Rejected):
+            self.module.builder_record(without_endpoint.replace('Labels:\n', 'Labels:\n Endpoint: default\n'))
+
+    def test_unexpected_platforms_rejected_before_store(self):
+        node = self.builder['Nodes'][0]
+        for platforms in ('linux/amd64', 'linux/arm64, linux/amd64', 'linux/arm64/v8',
+                          'linux/arm64*', '', 'unknown'):
+            node['Platforms'] = platforms
+            with self.subTest(platforms=platforms), \
+                    mock.patch.object(self.module.subprocess, 'run', side_effect=self.results()) as run:
+                with self.assertRaises(self.module.Rejected):
+                    self.module.main(self.args)
+                self.assertEqual(run.call_count, 2)
+
+    def test_unexpected_endpoints_and_node_names_rejected_before_store(self):
+        node = self.builder['Nodes'][0]
+        for key, value in (('Endpoint', 'tcp://remote:2375'), ('Endpoint', 'ssh://remote'),
+                           ('Endpoint', 'other-context'), ('Endpoint', 'unix:///tmp/docker.sock'),
+                           ('Name', 'another'), ('Status', 'stopped')):
+            original = node[key]
+            node[key] = value
+            with self.subTest(key=key, value=value), \
+                    mock.patch.object(self.module.subprocess, 'run', side_effect=self.results()) as run:
+                with self.assertRaises(self.module.Rejected):
+                    self.module.main(self.args)
+                self.assertEqual(run.call_count, 2)
+            node[key] = original
+
+    def test_missing_required_node_fields_rejected(self):
+        for key in tuple(self.builder['Nodes'][0]):
+            value = self.builder['Nodes'][0].pop(key)
+            with self.subTest(key=key), self.assertRaises(self.module.Rejected):
+                self.module.builder_record(self.results()[1].stdout)
+            self.builder['Nodes'][0][key] = value
+
+    def test_duplicate_sections_unscoped_metadata_and_controls_rejected(self):
+        valid = self.results()[1].stdout
+        for text in (valid + BUILDX_METADATA, valid + 'GC Policy rule#0:\n All: true\n',
+                     valid.replace('Features:\n', 'Unknown section:\n'),
+                     valid.replace('Features:\n', ' Features:\n'),
+                     valid.replace('Labels:\n', 'Nodes:\nLabels:\n'),
+                     valid.replace('Cache export:', 'Cache\x1b export:'),
+                     valid.replace('docker\n', 'docker\r\n'),
+                     valid.replace('docker\n', 'docker\x7f\n')):
+            with self.subTest(text=text), self.assertRaises(self.module.Rejected):
+                self.module.builder_record(text)
+
     def test_wrong_selected_builder_rejected(self):
         self.builder['Name'] = 'another'
         with mock.patch.object(self.module.subprocess, 'run', side_effect=self.results()) as run:
@@ -698,8 +856,42 @@ class BuildPreflightTests(unittest.TestCase):
                 self.assertNotIn('--bootstrap', call.args[0])
                 self.assertNotIn('build', call.args[0])
                 self.assertNotIn('pull', call.args[0])
-                self.assertEqual(call.kwargs['env']['DOCKER_CONFIG'], '/nonexistent')
+                config = call.kwargs['env']['DOCKER_CONFIG']
+                if call.args[0][3:5] == ('buildx', 'inspect'):
+                    self.assertTrue(Path(config).name.startswith('gateway-build-inspect-'))
+                    self.assertFalse(Path(config).exists())
+                else:
+                    self.assertEqual(config, '/nonexistent')
                 self.assertNotIn('shell', call.kwargs)
+
+    def test_builder_client_config_private_empty_and_removed_after_inspection(self):
+        configs = []
+        response = self.results()[1]
+        def inspect(argv, **kwargs):
+            config = Path(kwargs['env']['DOCKER_CONFIG'])
+            configs.append(config)
+            self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o700)
+            self.assertEqual(list(config.iterdir()), [])
+            self.assertEqual(kwargs['env']['HOME'], '/nonexistent')
+            self.assertEqual(set(kwargs['env']), {'PATH', 'HOME', 'LANG', 'LC_ALL', 'DOCKER_CONFIG'})
+            self.assertEqual(argv, self.module.DOCKER + ('buildx', 'inspect', 'default'))
+            (config / 'buildx').mkdir()  # Simulate Buildx's local initialization.
+            return response
+        with mock.patch.object(self.module.subprocess, 'run', side_effect=inspect):
+            self.assertEqual(self.module.query(('buildx', 'inspect', 'default'), structured=False), response.stdout)
+        self.assertEqual(len(configs), 1)
+        self.assertFalse(configs[0].exists())
+
+    def test_builder_client_config_removed_after_query_failure(self):
+        configs = []
+        def unavailable(argv, **kwargs):
+            configs.append(Path(kwargs['env']['DOCKER_CONFIG']))
+            raise subprocess.TimeoutExpired('docker', 5)
+        with mock.patch.object(self.module.subprocess, 'run', side_effect=unavailable):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.module.query(('buildx', 'inspect', 'default'), structured=False)
+        self.assertEqual(len(configs), 1)
+        self.assertFalse(configs[0].exists())
 
     def test_query_rejects_mutating_commands(self):
         with mock.patch.object(self.module.subprocess, 'run') as run:
