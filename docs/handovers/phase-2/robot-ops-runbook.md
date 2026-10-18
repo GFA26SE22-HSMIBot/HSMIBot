@@ -693,6 +693,9 @@ actual Python 3.10/image compatibility remains unverified.
 
 ### ROBO-OPS-02D-FIX-01 parser and memory-controller diagnostics
 
+The following live-host diagnostics are previously recorded evidence, not
+observations repeated in this Codex handover session.
+
 On 2026-10-18 the parser accepted the live Docker 29.8.0 / Buildx 0.37.1 /
 BuildKit 0.33.0 default docker-driver builder, endpoint `default`, running on
 `linux/arm64`. Exact approved image ID, repository digest association and daemon
@@ -768,17 +771,83 @@ fields; an additional regression proves traversal and invalid escapes reach
 `mount_path` rather than failing earlier on record shape. Both Gateway scripts
 pass `bash -n`; operations Python and both embedded programs pass Python 3.10
 grammar checks. Actual Python 3.10 execution remains unverified. Git whitespace
-checks pass. The staged payload/manifest and unrelated untracked `tructure"`
-remain unchanged. No commit is authorized or prepared for release.
+checks pass. At that diagnostic checkpoint, the staged payload/manifest and
+unrelated untracked `tructure"` remained unchanged; no release was prepared.
+The reviewed fix was subsequently committed as
+`9367fff32a42625edc9dec407154c4bcf70defaf` in this handover session.
 
 Remaining build gates are an approved memory-isolation plan, strict resolver
 isolation or explicit controlled-network approval, and a separately reviewed
 execution path that does not silently bypass the wrapper's final block.
 
+### ROBO-OPS-02E Mac-to-Pi Gateway image deployment handover
+
+Recorded on 2026-10-18. **Evidence source:** the deployment results and identifiers
+below are user-supplied terminal evidence reported as verified. This Codex session
+did not repeat the Mac build, export, transfer, Pi import or live image/container
+inspection; deployment PASS here records that supplied evidence.
+
+On a MacBook Pro M4 Pro using Docker Desktop Linux ARM64, the Gateway image was
+successfully built through an explicitly approved Mac-local temporary Dockerfile
+differing from the repository Dockerfile only in `FROM`. The original repository
+Dockerfile remained unchanged. Seven pinned Python wheels installed offline,
+the ROS 2 `robot_gateway` colcon build passed, and image import verification passed
+without starting Gateway. Base-layer prefix verification passed: 12 base layers
+and 24 Gateway layers.
+
+| Artifact / identifier type | User-supplied value |
+|---|---|
+| Gateway tag | `gfa26se22-hsmibot-gateway:mac-m4pro-local-base-01` |
+| Mac BuildKit image/index ID | `sha256:6098eba4a7883218ab42535e2b6cdafac9ac44cba4e28adbc22b9b0a0c407683` |
+| Exported image config digest | `sha256:b430cdb3fe70ea7a3a63e1c3f5ac242ecfc39eb6ace8a4d766d831c1d702d44b` |
+| Imported Pi image manifest ID | `sha256:78e30d9e5155fefd30c0a6d111b4c4764f282cdb55653fcea7eee7a08a8b4e31` |
+| Archive SHA256 | `9df662a1edf9050f4d62c89477a5e356c4a6b63e1894ae041f52a5b1612d622a` |
+
+These identifiers describe different objects and are not interchangeable. The
+archive imported successfully on the Pi and the Gateway tag was assigned.
+All 24 ordered RootFS layers matched between Mac and Pi, and critical runtime
+fields matched. Eleven additional Docker Config differences were missing/default
+metadata fields; **raw Config equality is not claimed**. Final image transfer
+verification: **PASS**, according to the supplied terminal evidence.
+
+The supplied Pi evidence reports the ROS container unchanged and intentionally
+exited. No Gateway container was created and **Gateway was NOT started**.
+**Backend production E2E remains UNVERIFIED.** This completes image delivery for
+this artifact, not runtime activation or production acceptance.
+
+This approved temporary build does not establish a general solution to the
+original Dockerfile's digest-based build guard or builder-locality/resolver
+isolation. `gateway-build.sh` remains fail-closed for both `--preflight` and
+`--build`; its final block is unchanged. No future build bypass is authorized.
+The Pi memory-controller limitation recorded above remains unresolved.
+
+**Direct verification in this Codex session:** complete diff review against
+starting HEAD `9d0beca`; `PYTHONPATH=ops python3 -B -m unittest discover -s ops/tests -v`
+passed **171 tests in 1.958 seconds: 77 deployment tests and 94 passive-inspection
+regressions, 0 failures, 0 errors, 0 skips**, on Python 3.13.5. All 160 prior test
+methods remain, with 11 added. Both Gateway shell scripts passed `bash -n`;
+operations Python and both embedded programs passed Python 3.10 grammar parsing;
+Git whitespace checks passed. Actual Python 3.10 execution was not repeated here.
+The tests verify shipped production flags remain disabled and existing contracts
+remain intact. No Docker commands, Gateway/Agent/ROS execution, hardware tests or
+boot configuration changes were performed in this session. Additional pytest
+suites were not run because pytest is unavailable in the host interpreter.
+The unrelated untracked `tructure"` was preserved; no image, archive, wheel or
+local evidence directory is included in these commits.
+
+**ROBO-OPS-03 preparation only:** review process ownership and singleton policy,
+explicit manual lifecycle authority, failure/cleanup behavior, persistent mount
+and UID permissions, state backup/migration compatibility, DDS/domain isolation
+and resource limits before runtime work. Backend authentication/readiness and
+production E2E remain open gates. All Gateway production flags remain disabled.
+ROBO-OPS-03 implementation and Gateway activation have not begun.
+
 ## Following patches and release gates
 
 - **ROBO-OPS-02:** derivative image/launcher and offline evidence above; image
-  build, actual import verification, independent review and deployment remain gated.
+  build/import/transfer completed for the specific ROBO-OPS-02E artifact according
+  to user-supplied evidence above. General builds, runtime activation and
+  production acceptance remain gated.
 - **ROBO-OPS-03:** review process ownership, singleton enforcement, manual
   lifecycle and safe failure/cleanup. Observation PIDs are not signal authority;
   unknown Agent execution state must block unsafe shutdown assumptions.
