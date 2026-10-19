@@ -46,9 +46,9 @@ COMPONENTS = (
          sources=('ros2_ws/src/driver/ros_robot_controller/launch/ros_robot_controller.launch.py',
                   'ros2_ws/src/driver/ros_robot_controller/ros_robot_controller/ros_robot_controller_node.py'),
          cadence='continuous', environment='pyserial, controller SDK/messages, exclusive configured board port',
-         readiness='Fresh board telemetry with a separately verified motion inhibit',
-         shutdown='Owned driver; hardware stop policy requires separate review',
-         conflict='Constructor writes servo offsets and zero motor speeds; violates no actuator writes at startup'),
+         readiness='Fresh board telemetry, Backend-only new-motion fence and independent emergency stop verification',
+         shutdown='Owned driver; preserve independent emergency stop and safe motor-zero behavior',
+         conflict='Constructor writes servo offsets and motor-zero; retain safe zero, but unsolicited servo setup and motion authority need review'),
     dict(name='lidar', full='required', minimal='excluded', depends_on=('ros_runtime',),
          sources=('ros2_ws/src/peripherals/launch/lidar.launch.py',
                   'ros2_ws/src/peripherals/launch/include/sllidar_a1.launch.py'),
@@ -76,9 +76,9 @@ COMPONENTS = (
                   'ros2_ws/src/navigation/launch/include/bringup.launch.py',
                   'ros2_ws/src/navigation/launch/include/navigation_base.launch.py'), cadence='continuous',
          environment='Nav2 plugins/config, need_compile, HOST, MASTER, TF/scan/odom; reviewed command fence',
-         readiness='Required lifecycle nodes active and action server available while motion remains inhibited',
+         readiness='Required lifecycle nodes active; new goals only from authorized Backend via Gateway/Agent; startup initiates no movement',
          shutdown='Owned Nav2 graph only after authorized cancellation and proven termination',
-         conflict='Top-level launch already composes base; autostart true and fixed delay are not readiness or motion safety'),
+         conflict='Top-level launch composes base; teleop/app/raw velocity and direct Nav2 goals can bypass Backend authority'),
     dict(name='camera', full='required', minimal='excluded', depends_on=('ros_runtime',),
          sources=('deptrum_ws/src/deptrum-ros-driver/launch_aurora930/launch/aurora930_launch.py',),
          cadence='continuous', environment='Sourced deptrum overlay, ARM64 Aurora930 SDK, USB access and reviewed stream options',
@@ -142,6 +142,11 @@ GATES = (
     ('resources', 'UNVERIFIED', 'PI_MEMORY_CGROUP_AND_PROFILE_BUDGET_UNVERIFIED'),
     ('timeouts', 'UNVERIFIED', 'STARTUP_DRAIN_CLEANUP_DEADLINES_UNAPPROVED'),
     ('motion_safety', 'BLOCKED', 'NO_VERIFIED_NON_MOTION_COMMAND_FENCE'),
+    ('motion_authority', 'BLOCKED', 'BACKEND_ONLY_NEW_MOTION_AUTHORITY_UNVERIFIED'),
+    ('emergency_stop', 'UNVERIFIED', 'INDEPENDENT_ESTOP_AND_SAFE_MOTOR_ZERO_UNVERIFIED'),
+    ('command_freshness', 'UNVERIFIED', 'END_TO_END_STALE_MOTION_REJECTION_UNVERIFIED'),
+    ('cancellation', 'UNVERIFIED', 'CANCEL_ACK_IS_NOT_CONFIRMED_MOTION_TERMINATION'),
+    ('connectivity_loss', 'BLOCKED', 'ACTIVE_MOTION_ON_DISCONNECT_POLICY_UNVERIFIED'),
     ('authorization', 'BLOCKED', 'SB01_OFFLINE_ONLY_NO_LIVE_AUTHORIZATION'),
     ('backend', 'UNVERIFIED', 'NO_AUTHENTICATED_NON_MOTION_E2E_EVIDENCE'),
 )
@@ -175,7 +180,7 @@ def inspect(command, profile='full', supervisor=None):
         if row['requirement'] == 'excluded':
             row.update(status='DISABLED', code='EXCLUDED_FROM_MINIMAL_GRAPH')
         elif row['name'] == 'rrc':
-            row.update(status='BLOCKED', code='RRC_CONSTRUCTOR_WRITES_MOTOR_AND_SERVO')
+            row.update(status='BLOCKED', code='RRC_SERVO_INITIALIZATION_AND_MOTION_FENCE_UNVERIFIED')
         elif row['name'] == 'face_recognition':
             row['code'] = 'CONDITIONAL_DEPLOYMENT_SELECTION_UNVERIFIED'
         report['components'].append(row)

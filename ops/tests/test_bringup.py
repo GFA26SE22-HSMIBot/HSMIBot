@@ -198,11 +198,12 @@ class BringupTests(unittest.TestCase):
         self.assertFalse(report['backend_command_ready'])
         self.assertFalse(report['command_ready'])
 
-    def test_motor_side_effect_is_full_blocker_and_excluded_from_minimal(self):
+    def test_rrc_setup_is_full_blocker_without_forbidding_safe_motor_zero(self):
         full = self.report()
-        self.assertIn('RRC_CONSTRUCTOR_WRITES_MOTOR_AND_SERVO', full['blockers'])
+        self.assertIn('RRC_SERVO_INITIALIZATION_AND_MOTION_FENCE_UNVERIFIED', full['blockers'])
+        self.assertIn('safe motor-zero', self.rows(full)['rrc']['shutdown'])
         minimal = self.report(profile='minimal')
-        self.assertNotIn('RRC_CONSTRUCTOR_WRITES_MOTOR_AND_SERVO', minimal['blockers'])
+        self.assertNotIn('RRC_SERVO_INITIALIZATION_AND_MOTION_FENCE_UNVERIFIED', minimal['blockers'])
         self.assertEqual(self.rows(minimal)['rrc']['status'], 'DISABLED')
         self.assertIn('NO_VERIFIED_NON_MOTION_COMMAND_FENCE', minimal['blockers'])
 

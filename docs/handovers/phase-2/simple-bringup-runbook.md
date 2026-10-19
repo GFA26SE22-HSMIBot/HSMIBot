@@ -6,6 +6,12 @@ Gateway container, and an on-demand host CLI manager. Runtime enrollment,
 lifecycle operations, hardware and production activation are **not approved**.
 No daemon, autostart, automatic restart, adoption or container recreation exists.
 
+The demo is Backend-driven: only an authorized Backend StepRequest through
+Gateway and Agent may create a new motion/navigation task. Terminal use is for
+bringup/status/shutdown, diagnostics and maintenance. Independent emergency stop
+and safe motor-zero remain required. This is an **unverified acceptance gate**;
+see the [alternate motion audit and demo acceptance criteria](backend-driven-demo-acceptance.md).
+
 The eventual product command is `./scripts/robot-up`, defaulting to FULL;
 `--minimal` selects a smaller non-motion E2E graph. **Neither starts anything in
 SB-01.** The lack of a verified FULL prerequisite never falls back to MINIMAL.
@@ -103,7 +109,7 @@ and separately authorized capability acceptance.
 | ROS/Humble: [Dockerfile](../../../docker/Dockerfile) | Image CMD is `/bin/bash`; `.bashrc` sources Humble/workspace for relevant interactive shells. SB-01 selected read-only Docker inspection verified the actual ROS container has null ENTRYPOINT and CMD `sleep infinity`, policy no, state exited. Explicit sourcing is needed for future noninteractive ROS processes. | The configured container start launches sleep only, with no default ROS nodes. External launchers/installed services remain UNVERIFIED; no live ROS discovery was performed. Container running is insufficient; shared container shutdown stays external. |
 | Agent: [main](../../../ros2_ws/src/robot_agent/robot_agent/agent_node.py), [registration](../../../ros2_ws/src/robot_agent/setup.py) | `ros2 run robot_agent robot_agent_node`; Humble/system Python 3.10, ament, TF, Nav2/action/std messages, sensor_msgs, cv_bridge/OpenCV, YAML, valid installed World Model. Continuous. | VERIFIED implementation; installed dependency closure/idle evidence UNVERIFIED. Manifest omits some imported camera/OpenCV dependencies. Own child before signaling; close waits for worker. |
 | Gateway: [launcher](../../../ops/container/gateway-entrypoint.sh), [node](../../../ros2_ws/src/robot_gateway/robot_gateway/node.py) | Image default is launcher `--help`. Explicit launcher `--run --config ABS --state-mount ABS --media-mount ABS` invokes the private venv/overlay console script. Continuous, separate container. | BLOCKED pending identity/storage/DDS/resource review. Starts Store/worker/subscription even when features disabled. Owner drains/closes Gateway after Agent results. |
-| RRC: [launch](../../../ros2_ws/src/driver/ros_robot_controller/launch/ros_robot_controller.launch.py), [driver](../../../ros2_ws/src/driver/ros_robot_controller/ros_robot_controller/ros_robot_controller_node.py), [SDK](../../../ros2_ws/src/driver/ros_robot_controller/ros_robot_controller/ros_robot_controller_sdk.py) | `ros2 launch ros_robot_controller ros_robot_controller.launch.py`; pyserial/messages/SDK, `RRC_DEVICE` defaults `/dev/rrc`, 1,000,000 baud. Continuous board telemetry. | **BLOCKED:** constructor opens serial, writes configured servo offsets and sends motor-zero commands. Even zero commands violate this task's startup prohibition. Fresh telemetry/init service is insufficient to prove motion inhibit. Driver shutdown can also write motor-zero. |
+| RRC: [launch](../../../ros2_ws/src/driver/ros_robot_controller/launch/ros_robot_controller.launch.py), [driver](../../../ros2_ws/src/driver/ros_robot_controller/ros_robot_controller/ros_robot_controller_node.py), [SDK](../../../ros2_ws/src/driver/ros_robot_controller/ros_robot_controller/ros_robot_controller_sdk.py) | `ros2 launch ros_robot_controller ros_robot_controller.launch.py`; pyserial/messages/SDK, `RRC_DEVICE` defaults `/dev/rrc`, 1,000,000 baud. Continuous board telemetry. | **BLOCKED:** constructor opens serial, writes configured servo offsets and sends motor-zero. The additional demo requirement preserves safe zero/independent stop; unsolicited servo setup and motion-authority fencing still need review. No hardware write is executed by SB-01. Fresh telemetry/init service is insufficient to prove motion inhibit or emergency stop. |
 | LiDAR: [selector](../../../ros2_ws/src/peripherals/launch/lidar.launch.py) | `ros2 launch peripherals lidar.launch.py`; `need_compile`, `LIDAR_TYPE`, actual matching driver, serial access. A1 selects sllidar node at `/dev/lidar`, 115200. G4/LD19 branches exist; [MS200 include](../../../ros2_ws/src/peripherals/launch/include/ms200_scan.launch.py) selects oradar_scan at `/dev/ldlidar`, 230400. LD14P explicitly unsupported. Continuous. | UNVERIFIED hardware selection/install. Require fresh LaserScan/frame/rate on actual scan topic; aliases differ by branch. Single owner closes serial; never launch twice with navigation base. |
 | Odometry/TF: [controller](../../../ros2_ws/src/driver/controller/launch/controller.launch.py), [odom composition](../../../ros2_ws/src/driver/controller/launch/odom_publisher.launch.py), [rf2o](../../../ros2_ws/src/driver/controller/launch/rf2o_laser_odometry.launch.py), [EKF](../../../ros2_ws/src/driver/controller/config/ekf.yaml) | `ros2 launch controller controller.launch.py` composes RRC, robot description/joint state, odom publisher, IMU calibration/filter and EKF. `MACHINE_TYPE`/`need_compile` required. LiDAR branch also needs rf2o (`/scan_raw -> /odom_rf2o`). EKF consumes rf2o and IMU, publishes TF. | BLOCKED by RRC side effects and missing motion fence; TF/estimator validity UNVERIFIED. Require fresh unique odom->base/static TF, valid calibration and sensor inputs. Odom's Twist callbacks publish motor/servo commands; it is not a passive odometer. Own composed graph once. |
 | Localization/maps: [localization](../../../ros2_ws/src/navigation/launch/include/localization.launch.py), [map YAML](../../../ros2_ws/src/slam/maps/map_classroom_2.yaml), [World Model](../../../ros2_ws/src/robot_agent/config/world_model.json) | Loads map_server, AMCL and localization lifecycle manager into nav2_container. Needs map image, params, scan, odom/TF. Continuous. | UNVERIFIED explicit map choice/hash/pose quality. Navigation defaults map_01; World Model says map_classroom_2. Require active lifecycle and fresh map->odom. No pose reset or map switching as cleanup. |
@@ -182,12 +188,16 @@ runtime dependency. Preserve the legacy container without adopting/modifying it.
    deadline 30 s/component, safe WAIT E2E observation 15 s, shutdown drain 15 s;
    these are unvalidated design values. Timeout must report BLOCKED/unknown
    cleanup, with no force-kill, automatic retry, adoption, deletion or recreation.
-6. Establish a reviewed non-motion admission boundary. For FULL, fix/review RRC
-   constructor actuator writes and every alternate velocity/servo/goal producer,
-   including joystick, app/legacy nodes, Nav2 and remote DDS participants. No
-   startup cmd_vel, goals, servo or motor commands are allowed. Motion can become
-   available only after explicit authorized workflow admission. Existing firmware/
-   drivers do not establish that guarantee by themselves. Resolve map identity,
+6. Establish reviewed Backend-only new-motion authority. For FULL, review RRC
+   servo initialization and every alternate velocity/servo/goal producer,
+   including keyboard/joystick, app/legacy nodes, Nav2 and remote DDS participants.
+   Startup must initiate no movement or new goal. Preserve independently available
+   emergency stop and safe motor-zero; neither grants permission to resume motion.
+   Only validated authorized Backend workflows through Gateway/Agent may initiate
+   new tasks. Validate stale-command rejection, cancellation termination and bounded
+   safe behavior after connectivity loss; current disconnect does not stop an active
+   Agent task. Existing firmware/drivers do not establish these guarantees. See the
+   [demo acceptance gate](backend-driven-demo-acceptance.md). Resolve map identity,
    unknown/gray occupancy and boundary limits in [navigation limitations](navigation-map-limitations.md).
 7. Approve a synthetic staging Backend endpoint/auth/TLS/token/session-fencing
    and ACK/idempotency/reconciliation plan. A future MINIMAL test needs explicitly
