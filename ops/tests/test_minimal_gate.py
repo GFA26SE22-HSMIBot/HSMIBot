@@ -67,7 +67,9 @@ class MinimalGateTests(unittest.TestCase):
         # This is a constructor trace, not proof that the full Agent is WAIT-only.
         self.assertIn('NavigateStep', invoked)
         self.assertIn('ExecuteActionStep', invoked)
-        self.assertIn('self.create_subscription', invoked)
+        self.assertIn('self._initialize_request_pipeline', invoked)
+        shared = calls(method(AGENT / 'request_pipeline.py', 'AgentRequestPipeline', '_initialize_request_pipeline'))
+        self.assertIn('self.create_subscription', shared)
 
     def test_serial_and_i2c_constructors_do_not_open_devices(self):
         serial = calls(method(AGENT / 'adapters/serial_environment.py', 'SerialEnvironmentAdapter', '__init__'))

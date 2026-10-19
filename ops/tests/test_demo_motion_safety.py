@@ -149,8 +149,8 @@ class DemoMotionSafetyTests(unittest.TestCase):
                                 _active_step_id='step', _active_step_type=active_type,
                                 _active_communicate_input_type='TEXT', _navigation=mock.Mock(),
                                 _publish_cancel_result=mock.Mock(), get_logger=mock.Mock())
-        callback = definitions(AGENT / 'agent_node.py', ('_cancel_callback',),
-                               dict(json=json), owner='RobotAgentNode')['_cancel_callback']
+        callback = definitions(AGENT / 'request_pipeline.py', ('_cancel_callback',),
+                               dict(json=json), owner='AgentRequestPipeline')['_cancel_callback']
         callback(agent, SimpleNamespace(data=json.dumps(dict(workflow_id=workflow, step_id=step))))
         return agent
 

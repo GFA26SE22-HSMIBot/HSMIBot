@@ -1,5 +1,16 @@
 # SB-02A-FINAL: first controlled MINIMAL bringup
 
+**SB-02B-PREP update (2026-10-20):** the opt-in
+`robot_agent_wait_only_test_node` source entrypoint is now implemented. It uses
+the shared real Agent request/result pipeline, admits only integer one-second
+CONDITION/WAIT and imports/constructs no optional adapters. The standard Agent
+and its unbounded normal WAIT behavior remain unchanged. Source implementation
+removes that code-design blocker; installed identity/DDS isolation, staging
+Gateway, storage/resources and owned rollback still make live MINIMAL **NO-GO**.
+See [implemented mechanism, preflight checks and staging proposal](isolated-minimal-prep.md).
+The SB-02A trace below records the earlier standard-Agent baseline; its proposed
+WAIT-only fix is superseded by this explicit test entrypoint, not by a new default.
+
 Source assessment from starting HEAD `e20f80e`, 2026-10-20.
 **NO-GO for live `robot-up --minimal`; separately NO-GO for Backend E2E.**
 GO only for the offline dependency plan/tests. Authorization alone cannot make

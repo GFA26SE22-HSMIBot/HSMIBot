@@ -1,5 +1,14 @@
 # SB-01: FULL and MINIMAL simple bringup
 
+**Current SB-02B-PREP status:** isolated WAIT-only Agent source is implemented
+behind explicit `robot_agent_wait_only_test_node` selection. Its minimal import
+closure is rclpy/std_msgs plus pure Agent modules; normal Agent/World Model/Nav2/
+camera imports are not required by that entrypoint. This does not install/start
+it or change robot-up/down. Live MINIMAL and Backend E2E remain **NO-GO** pending
+deployment identity, DDS/storage/resources, owned cleanup and staging Gateway
+approvals. See the [current preparation handover](isolated-minimal-prep.md).
+Earlier source-audit rows below describe the normal Agent unless stated otherwise.
+
 SB-01 implements **offline preparation only**. A1/A2 architecture is approved:
 one Pi Docker host, Agent in `gfa26se22-hsmibot-ros`, a separate unprivileged
 Gateway container, and an on-demand host CLI manager. Runtime enrollment,

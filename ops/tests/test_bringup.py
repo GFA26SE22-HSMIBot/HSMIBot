@@ -60,7 +60,8 @@ class BringupTests(unittest.TestCase):
             if name not in MINIMUM:
                 self.assertEqual(row['requirement'], 'excluded')
                 self.assertEqual(row['status'], 'DISABLED')
-        self.assertIn('Nav2/action messages', self.rows(report)['agent_dependencies']['environment'])
+        self.assertIn('rclpy/std_msgs', self.rows(report)['agent_dependencies']['environment'])
+        self.assertNotIn('Nav2/action messages', self.rows(report)['agent_dependencies']['environment'])
 
     def test_both_graphs_are_closed_and_topologically_ordered(self):
         for profile in ('full', 'minimal'):
@@ -205,7 +206,7 @@ class BringupTests(unittest.TestCase):
         minimal = self.report(profile='minimal')
         self.assertNotIn('RRC_SERVO_INITIALIZATION_AND_MOTION_FENCE_UNVERIFIED', minimal['blockers'])
         self.assertEqual(self.rows(minimal)['rrc']['status'], 'DISABLED')
-        self.assertIn('WAIT_ONLY_ADMISSION_AND_ACTUATOR_ISOLATION_UNVERIFIED', minimal['blockers'])
+        self.assertIn('ISOLATED_WAIT_DEPLOYMENT_AND_DDS_BOUNDARY_UNVERIFIED', minimal['blockers'])
 
     def test_up_down_are_pure_dry_run_and_never_query_system(self):
         with fixtures.passive_write_guard(self, []):

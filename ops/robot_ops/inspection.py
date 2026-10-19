@@ -393,6 +393,8 @@ def _process_role(argv):
         'gateway': '/lib/robot_gateway/robot_gateway_node',
         'camera': '/lib/deptrum-ros-driver-aurora930/aurora930_node',
     }
+    if target.startswith('/') and target.endswith('/lib/robot_agent/robot_agent_wait_only_test_node'):
+        return 'agent'  # Candidate only; profile/source/ownership are not attested.
     for role, suffix in console.items():
         if target.startswith('/') and target.endswith(suffix):
             return role

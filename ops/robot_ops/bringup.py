@@ -150,7 +150,7 @@ GATES = (
     ('authorization', 'BLOCKED', 'SB01_OFFLINE_ONLY_NO_LIVE_AUTHORIZATION'),
     ('backend', 'UNVERIFIED', 'NO_AUTHENTICATED_NON_MOTION_E2E_EVIDENCE'),
     ('gateway_backend_mode', 'BLOCKED', 'APPROVED_LAUNCHER_REJECTS_BACKEND_CONFIGURATION'),
-    ('minimal_isolation', 'BLOCKED', 'WAIT_ONLY_ADMISSION_AND_ACTUATOR_ISOLATION_UNVERIFIED'),
+    ('minimal_isolation', 'BLOCKED', 'ISOLATED_WAIT_DEPLOYMENT_AND_DDS_BOUNDARY_UNVERIFIED'),
 )
 
 # FULL physical-motion acceptance is not a prerequisite for a proven isolated
@@ -190,6 +190,17 @@ def inspect(command, profile='full', supervisor=None):
                    audit_scope='repository_source_only', status='UNVERIFIED',
                    observation_state='READINESS_UNVERIFIED',
                    code='NO_APPROVED_COMPONENT_READINESS_PROBE')
+        if profile == 'minimal' and row['name'] == 'agent_dependencies':
+            row.update(environment='Approved Python 3.10, rclpy/std_msgs and pure Agent pipeline/CONDITION modules',
+                       readiness='Installed isolated entrypoint/source identity and DDS; no optional adapters or World Model required',
+                       conflict='Source isolation is implemented; installed overlay and DDS/actuator boundary remain unverified',
+                       sources=['ros2_ws/src/robot_agent/robot_agent/wait_only_test_node.py',
+                                'ros2_ws/src/robot_agent/robot_agent/request_pipeline.py',
+                                'ros2_ws/src/robot_agent/robot_agent/isolated_wait.py'])
+        if profile == 'minimal' and row['name'] == 'agent':
+            row.update(environment='Explicit robot_agent_wait_only_test_node selection in existing ROS container; never normal Agent entrypoint',
+                       readiness='Enrolled test entrypoint/source identity, singleton and isolated request/result DDS graph',
+                       conflict='WAIT is noncancellable and bounded to one second; process shutdown/ownership still unverified')
         if row['requirement'] == 'excluded':
             row.update(status='DISABLED', code='EXCLUDED_FROM_MINIMAL_GRAPH')
         elif row['name'] == 'rrc':
