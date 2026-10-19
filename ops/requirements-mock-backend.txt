@@ -1,0 +1,4 @@
+# Mac-only future isolated venv. No ROS packages; pip resolves schema dependencies.
+# Same direct dependency versions as the real Gateway transport/schema contract.
+websockets==16.1.1
+jsonschema==4.25.1

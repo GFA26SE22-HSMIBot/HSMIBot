@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Future operator-selected staging WSS server. No default execution mode."""
+
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root / 'ros2_ws/src/robot_gateway'))
+sys.path.insert(0, str(root / 'ops'))
+
+from robot_ops.mock_backend import main
+
+if __name__ == '__main__':
+    sys.exit(main())

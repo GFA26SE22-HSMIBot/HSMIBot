@@ -1,0 +1,14 @@
+{
+  "profile": "SB02C_WAIT_ONLY",
+  "staging_authorized": true,
+  "robot_id": "OPERATOR_ROBOT_ID",
+  "run_id": "OPERATOR_UNIQUE_RUN_ID",
+  "listen_host": "OPERATOR_MAC_PRIVATE_IP",
+  "wss_url": "OPERATOR_WSS_URL",
+  "token_file": "/OPERATOR_PRIVATE_DIRECTORY/token",
+  "cert_file": "/OPERATOR_PRIVATE_DIRECTORY/server-chain.pem",
+  "key_file": "/OPERATOR_PRIVATE_DIRECTORY/server-key.pem",
+  "evidence_file": "/OPERATOR_PRIVATE_EVIDENCE_DIRECTORY/NEW_RUN.jsonl",
+  "expires_at": "OPERATOR_UTC_EXPIRY",
+  "timeout_seconds": 45
+}

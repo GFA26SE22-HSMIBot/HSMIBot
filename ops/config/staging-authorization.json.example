@@ -1,0 +1,13 @@
+{
+  "profile": "SB02C_WAIT_ONLY",
+  "authorize_realtime": true,
+  "authorize_commands": true,
+  "dds_isolation_reviewed": true,
+  "robot_id": "OPERATOR_ROBOT_ID",
+  "run_id": "OPERATOR_UNIQUE_RUN_ID",
+  "realtime_url": "OPERATOR_WSS_URL",
+  "config_sha256": "OPERATOR_GATEWAY_CONFIG_SHA256",
+  "expires_at": "OPERATOR_UTC_EXPIRY",
+  "ros_domain_id": null,
+  "rmw_implementation": "OPERATOR_RMW_IMPLEMENTATION"
+}

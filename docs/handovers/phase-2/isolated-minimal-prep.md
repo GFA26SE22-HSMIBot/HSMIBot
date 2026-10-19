@@ -63,6 +63,10 @@ process ownership or live readiness. 03A still blocks unreviewed extra container
 
 ## Staging Gateway: concrete proposal only, no runnable bypass
 
+Historical SB-02B section. [SB-02C](staging-gateway-mock-backend.md) now implements
+the separate staging source/recipe and one-WAIT mock; artifact deployment and
+live activation remain unapproved/unverified. Production guards remain unchanged.
+
 The production [launcher](../../../ops/container/gateway-entrypoint.sh),
 [Dockerfile](../../../docker/robot-gateway.Dockerfile), gateway.yaml and all five
 production defaults remain unchanged. Existing --run still requires all flags

@@ -1,6 +1,14 @@
 # SB-01: FULL and MINIMAL simple bringup
 
-**Current SB-02B-PREP status:** isolated WAIT-only Agent source is implemented
+**Current SB-02C status: NO-GO for live MINIMAL.** The one-WAIT WSS Mock Backend
+and separate staging Gateway launcher/image recipe are implemented and tested
+offline. No staging artifact was built/deployed; no runtime/Backend test ran.
+Artifact mapping/build approval, installed Agent, DDS peer isolation, trial storage
+initialization, resources, creator-owned bounded cleanup and separate one-WAIT
+authorization remain required. Production five-flag guards stay unchanged;
+robot-up/down remain plans. See [current staging usage and future Mac/Pi sequence](staging-gateway-mock-backend.md).
+
+**SB-02B-PREP source baseline:** isolated WAIT-only Agent source is implemented
 behind explicit `robot_agent_wait_only_test_node` selection. Its minimal import
 closure is rclpy/std_msgs plus pure Agent modules; normal Agent/World Model/Nav2/
 camera imports are not required by that entrypoint. This does not install/start
