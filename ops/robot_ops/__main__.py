@@ -30,13 +30,24 @@ def main(argv=None, inspector=None, stdout=None, stderr=None, supervisor=None):
         child.add_argument('--profile', default=None, help='Observation-only profile name (default: observation).')
     child = sub.add_parser('supervise', help='Assess passive ownership/singleton evidence; never recover processes.')
     child.add_argument('--json', action='store_true', help='Emit the separate passive supervision schema 1.0.')
+    for command in ('up', 'down', 'bringup-status'):
+        child = sub.add_parser(command, help='SB-01 offline plan/passive status only; lifecycle unavailable.')
+        child.add_argument('--json', action='store_true', help='Emit the separate simple bringup schema 1.0.')
+        selection = child.add_mutually_exclusive_group()
+        selection.add_argument('--minimal', action='store_true', help='Select minimal non-motion E2E dependencies.')
+        selection.add_argument('--profile', default=None, help='full (default) or minimal; no runtime activation.')
     options = None
     supervision_requested = bool(args and args[0] == 'supervise')
+    bringup_requested = bool(args and args[0] in ('up', 'down', 'bringup-status'))
     try:
         options = parser.parse_args(args)
         if options.command == 'supervise':
             from robot_ops.supervision import Supervisor
             report = (supervisor if supervisor is not None else Supervisor()).inspect()
+        elif bringup_requested:
+            from robot_ops import bringup
+            profile = 'minimal' if options.minimal else options.profile if options.profile is not None else 'full'
+            report = bringup.inspect(options.command, profile, supervisor=supervisor)
         else:
             report = (inspector if inspector is not None else Inspector()).inspect(options.command, options.profile)
     except InspectionError as exc:
@@ -45,6 +56,9 @@ def main(argv=None, inspector=None, stdout=None, stderr=None, supervisor=None):
         if supervision_requested:
             from robot_ops.supervision import error_report as supervision_error
             report = supervision_error(code)
+        elif bringup_requested:
+            from robot_ops.bringup import error_report as bringup_error
+            report = bringup_error(code, args[0])
         else:
             report = error_report(code, options.command if options else 'status')
         print('robot-ops: ' + code + '; use --help or review the profile file.', file=stderr)
@@ -53,12 +67,26 @@ def main(argv=None, inspector=None, stdout=None, stderr=None, supervisor=None):
         if supervision_requested:
             from robot_ops.supervision import error_report as supervision_error
             report = supervision_error('INTERNAL_INSPECTION_ERROR', 70)
+        elif bringup_requested:
+            from robot_ops.bringup import error_report as bringup_error
+            report = bringup_error('INTERNAL_INSPECTION_ERROR', args[0], exit_code=70)
         else:
             report = error_report('INTERNAL_INSPECTION_ERROR', options.command if options else 'status')
         report['exit_code'] = 70
         print('robot-ops: INTERNAL_INSPECTION_ERROR; no remediation attempted.', file=stderr)
     if '--json' in args:
         print(json.dumps(report, sort_keys=True, allow_nan=False), file=stdout)
+    elif report.get('report_kind') == 'simple_bringup':
+        print('robot-ops {command}: {overall_status} (profile={profile}); LIVE LIFECYCLE UNAVAILABLE'.format(**report), file=stdout)
+        if report['dry_run']:
+            print('DRY-RUN dependency review only. No processes started or stopped.', file=stdout)
+        for row in report['components']:
+            print('  {name}: {status} [{requirement}]; observed={observation_state}; {code}'.format(**row), file=stdout)
+        for row in report['gates']:
+            print('  gate {name}: {status}; {code}'.format(**row), file=stdout)
+        for code in report['blockers']:
+            print('  blocker: ' + code, file=stdout)
+        print('FULL_READY=false; MINIMAL_READY=false; BACKEND_COMMAND_READY=false; control_authorized=false', file=stdout)
     elif report.get('report_kind') == 'passive_supervision':
         print('robot-ops supervise: ' + report['overall_status'], file=stdout)
         print('  gateway image: ' + report['image_state'], file=stdout)

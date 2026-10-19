@@ -1,5 +1,10 @@
 # ROBO-OPS-01: passive operations inspection
 
+For the additive SB-01 FULL/MINIMAL dependency plans and safe wrappers, see the
+[Simple Bringup runbook](simple-bringup-runbook.md). Its up/down interfaces are
+offline stubs; active lifecycle remains unavailable. The historical evidence
+and passive inspection contracts below remain unchanged.
+
 Baseline: `cbe0524` on `feat/robot-ops-bringup`. This patch implements an
 observation-only CLI. It does not implement startup, shutdown, deployment,
 remediation, device testing or Backend verification. Agent/Gateway source,
