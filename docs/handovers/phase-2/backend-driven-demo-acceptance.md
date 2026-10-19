@@ -95,7 +95,11 @@ authorize controlled hardware acceptance. SB-01 authorizes neither live stage.
 | MINIMAL first E2E | Authenticated correlated CONDITION/WAIT result and durable ACK, with physical task admission excluded. This proves neither navigation nor emergency-stop readiness. |
 
 The CLI exposes motion-authority and connectivity-loss BLOCKED gates and
-emergency-stop, freshness and cancellation UNVERIFIED gates for both profiles.
+emergency-stop, freshness and cancellation UNVERIFIED evidence. SB-02A separates
+FULL physical-motion acceptance from MINIMAL: those FULL-only gates are marked
+not required for MINIMAL, which instead requires proved WAIT-only admission and
+actuator isolation. Command freshness remains required for both. See the
+[MINIMAL GO/NO-GO assessment](minimal-bringup-go-no-go.md).
 It cannot attest enforcement from a running process or an image. Both ready
 booleans and control_authorized remain false. `robot-down` remains an offline
 stub; it is not an emergency-stop mechanism.

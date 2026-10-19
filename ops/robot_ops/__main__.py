@@ -83,7 +83,7 @@ def main(argv=None, inspector=None, stdout=None, stderr=None, supervisor=None):
         for row in report['components']:
             print('  {name}: {status} [{requirement}]; observed={observation_state}; {code}'.format(**row), file=stdout)
         for row in report['gates']:
-            print('  gate {name}: {status}; {code}'.format(**row), file=stdout)
+            print('  gate {name}: {status}; required_for_profile={required_for_profile}; {code}'.format(**row), file=stdout)
         for code in report['blockers']:
             print('  blocker: ' + code, file=stdout)
         print('FULL_READY=false; MINIMAL_READY=false; BACKEND_COMMAND_READY=false; control_authorized=false', file=stdout)

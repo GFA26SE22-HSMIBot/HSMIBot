@@ -149,7 +149,14 @@ GATES = (
     ('connectivity_loss', 'BLOCKED', 'ACTIVE_MOTION_ON_DISCONNECT_POLICY_UNVERIFIED'),
     ('authorization', 'BLOCKED', 'SB01_OFFLINE_ONLY_NO_LIVE_AUTHORIZATION'),
     ('backend', 'UNVERIFIED', 'NO_AUTHENTICATED_NON_MOTION_E2E_EVIDENCE'),
+    ('gateway_backend_mode', 'BLOCKED', 'APPROVED_LAUNCHER_REJECTS_BACKEND_CONFIGURATION'),
+    ('minimal_isolation', 'BLOCKED', 'WAIT_ONLY_ADMISSION_AND_ACTUATOR_ISOLATION_UNVERIFIED'),
 )
+
+# FULL physical-motion acceptance is not a prerequisite for a proven isolated
+# WAIT-only test. This changes plan applicability, never grants isolation.
+FULL_DEMO_GATES = frozenset(('motion_safety', 'motion_authority', 'emergency_stop',
+                             'cancellation', 'connectivity_loss'))
 
 
 def error_report(code, command, profile=None, exit_code=64):
@@ -169,7 +176,13 @@ def inspect(command, profile='full', supervisor=None):
         raise InspectionError('UNKNOWN_PROFILE')
     report = error_report('LIVE_LIFECYCLE_UNAVAILABLE_SB01', command, profile, 2)
     report['target_readiness'] = 'FULL_READY' if profile == 'full' else 'MINIMAL_READY'
-    report['gates'] = [dict(name=name, status=status, code=code) for name, status, code in GATES]
+    for name, status, code in GATES:
+        scope = ('full_demo' if name in FULL_DEMO_GATES else
+                 'minimal_test' if name == 'minimal_isolation' else 'both_profiles')
+        required = ((scope != 'full_demo' or profile == 'full') and
+                    (scope != 'minimal_test' or profile == 'minimal'))
+        report['gates'].append(dict(name=name, status=status, code=code,
+                                    scope=scope, required_for_profile=required))
     for spec in COMPONENTS:
         row = {key: list(value) if isinstance(value, tuple) else value
                for key, value in spec.items() if key not in ('full', 'minimal')}
@@ -221,7 +234,8 @@ def inspect(command, profile='full', supervisor=None):
         if passive['exit_code'] in (64, 70):
             report['blockers'].append('PASSIVE_SUPERVISION_FAILED')
             report['exit_code'] = passive['exit_code']
-    report['blockers'] += [row['code'] for row in report['gates'] if row['status'] == 'BLOCKED']
+    report['blockers'] += [row['code'] for row in report['gates']
+                           if row['status'] == 'BLOCKED' and row['required_for_profile']]
     report['blockers'] += [row['code'] for row in report['components']
                            if row['status'] == 'BLOCKED' and row['requirement'] != 'excluded']
     report['blockers'] = sorted(set(report['blockers']))

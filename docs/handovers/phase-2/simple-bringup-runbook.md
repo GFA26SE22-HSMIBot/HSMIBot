@@ -6,6 +6,19 @@ Gateway container, and an on-demand host CLI manager. Runtime enrollment,
 lifecycle operations, hardware and production activation are **not approved**.
 No daemon, autostart, automatic restart, adoption or container recreation exists.
 
+**SB-02A-FINAL decision (2026-10-20): NO-GO for live MINIMAL bringup and Backend
+E2E; GO for offline plans/tests only.** Agent source initialization/one-second
+WAIT needs no physical controller/Nav2 server/actuator command, but the Agent is
+not isolated to WAIT, lifecycle ownership/stop remains missing and the approved
+Gateway launcher rejects Backend configuration. DDS/storage/import/resource
+evidence is still missing. FULL motion approval is not a prerequisite for a
+proved isolated trial; a separate MINIMAL isolation gate now applies. See the
+[concrete gates, exact contexts and future checkpoint sequence](minimal-bringup-go-no-go.md).
+Gate JSON now includes `scope` and `required_for_profile`. FULL-only gate evidence
+remains visible but is excluded from MINIMAL blockers; MINIMAL isolation and the
+Gateway Backend launcher restriction remain explicit blockers. No isolation or
+authorization is inferred by this applicability change.
+
 The demo is Backend-driven: only an authorized Backend StepRequest through
 Gateway and Agent may create a new motion/navigation task. Terminal use is for
 bringup/status/shutdown, diagnostics and maintenance. Independent emergency stop

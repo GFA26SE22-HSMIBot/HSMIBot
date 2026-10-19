@@ -205,7 +205,7 @@ class BringupTests(unittest.TestCase):
         minimal = self.report(profile='minimal')
         self.assertNotIn('RRC_SERVO_INITIALIZATION_AND_MOTION_FENCE_UNVERIFIED', minimal['blockers'])
         self.assertEqual(self.rows(minimal)['rrc']['status'], 'DISABLED')
-        self.assertIn('NO_VERIFIED_NON_MOTION_COMMAND_FENCE', minimal['blockers'])
+        self.assertIn('WAIT_ONLY_ADMISSION_AND_ACTUATOR_ISOLATION_UNVERIFIED', minimal['blockers'])
 
     def test_up_down_are_pure_dry_run_and_never_query_system(self):
         with fixtures.passive_write_guard(self, []):
