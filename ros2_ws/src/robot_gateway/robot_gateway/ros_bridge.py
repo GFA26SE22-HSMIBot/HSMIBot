@@ -29,11 +29,11 @@ class RealtimeBridge:
         self.zone_future = None
         self.next_zone_write = 0
         try:
-            self.store = RealtimeStore(config)
+            self.store = self.create_store(config)
             self.store.acquire()
             self.store.disconnect()  # Recover without replaying any command.
             self.journal = JournalWorker(config.realtime_work_queue, self.fault, node.log)
-            self.session = RealtimeSession(config, self.store, self.journal,
+            self.session = self.create_session(config, self.store, self.journal,
                 self.enqueue, self.fault, node.log, transport=transport)
             self.step_publisher = node.create_publisher(String, '/robot_agent/step_request', 10)
             self.cancel_publisher = node.create_publisher(String, '/robot_agent/cancel_request', 10)
@@ -54,6 +54,12 @@ class RealtimeBridge:
         except BaseException:
             self.close()
             raise
+
+    def create_store(self, config):
+        return RealtimeStore(config)
+
+    def create_session(self, *args, **kwargs):
+        return RealtimeSession(*args, **kwargs)
 
     def enqueue(self, ident):
         try:

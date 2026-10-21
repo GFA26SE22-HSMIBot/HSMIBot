@@ -1,4 +1,4 @@
-"""Explicit SB-02C and G1 staging policies. Importing starts nothing."""
+"""Explicit SB-02C, G1 and G4 staging policies. Importing starts nothing."""
 
 import fcntl
 import hashlib
@@ -21,6 +21,8 @@ AUTH_FIELDS = {'profile', 'authorize_realtime', 'authorize_commands', 'robot_id'
                'ros_domain_id', 'rmw_implementation', 'dds_isolation_reviewed'}
 G1_URL = 'wss://thanhnhs-macbook-pro.tailefcec3.ts.net/api/v1/robot/realtime'
 G1_STATE = '/var/lib/robot-gateway-g1/state'
+G4_STATE = '/var/lib/robot-gateway-g4/state'
+G4_AUTH_FIELDS = AUTH_FIELDS | {'authorize_agent', 'workflow_id', 'step_id', 'max_executions'}
 
 
 class G1RuntimeError(RuntimeError):
@@ -44,23 +46,44 @@ def production_helpers():
     return scope
 
 
+def check_g4_runtime():
+    # Import compatibility and immutable files only; no ROS/Agent constructors.
+    from robot_gateway.node import GatewayNode
+    from robot_gateway.ros_bridge import RealtimeBridge
+    from robot_gateway.realtime_store import RealtimeStore
+    require(callable(getattr(GatewayNode, 'create_realtime', None)))
+    require(all(callable(getattr(RealtimeBridge, key, None)) for key in ('create_store', 'create_session')))
+    require(callable(getattr(RealtimeStore, 'admission_error', None)))
+    files = ['staging/gateway_g4_policy.py', 'staging/gateway_g4_runtime.py']
+    files += ['g4-agent/robot_agent/' + name + '.py' for name in
+              ('__init__', 'models', 'dispatcher', 'registry', 'request_pipeline',
+               'isolated_wait', 'wait_only_test_node', 'steps/__init__', 'steps/base', 'steps/condition')]
+    for name in files:
+        path = PREFIX / name
+        require(path.resolve(strict=True) == path)
+        info = path.stat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+
+
 def validate_policy(mapping, authorization, config_bytes, environment, now, epoch):
-    require(isinstance(authorization, dict) and set(authorization) == AUTH_FIELDS)
+    require(isinstance(authorization, dict))
     a = authorization
-    require(a['profile'] in ('SB02C_WAIT_ONLY', 'G1_CONNECT_ONLY'))
+    g4 = a.get('profile') == 'G4_WAIT_1S_ONLY'
+    require(set(a) == (G4_AUTH_FIELDS if g4 else AUTH_FIELDS))
+    require(a['profile'] in ('SB02C_WAIT_ONLY', 'G1_CONNECT_ONLY', 'G4_WAIT_1S_ONLY'))
     g1 = a['profile'] == 'G1_CONNECT_ONLY'
     require(all(a[k] is True for k in
                 ('authorize_realtime', 'dds_isolation_reviewed')))
     require(a['authorize_commands'] is (False if g1 else True))
     require(isinstance(a['run_id'], str) and re.fullmatch(r'[A-Za-z0-9_-]{1,64}', a['run_id']))
     require(a['config_sha256'] == hashlib.sha256(config_bytes).hexdigest())
-    require(60 < epoch(a['expires_at']) - now <= (900 if g1 else 3600))
+    require(60 < epoch(a['expires_at']) - now <= (900 if g1 or g4 else 3600))
     require(type(a['ros_domain_id']) is int and 1 <= a['ros_domain_id'] <= 232)
     require(isinstance(a['rmw_implementation'], str) and
             re.fullmatch(r'rmw_[a-z0-9_]+', a['rmw_implementation']))
     require(environment.get('ROS_DOMAIN_ID') == str(a['ros_domain_id']))
     require(environment.get('RMW_IMPLEMENTATION') == a['rmw_implementation'])
-    require(environment.get('ROS_LOCALHOST_ONLY') == ('1' if g1 else '0'))
+    require(environment.get('ROS_LOCALHOST_ONLY') == ('1' if g1 or g4 else '0'))
     require(all(mapping.get(k) is False for k in
                 ('upload_enabled', 'map_telemetry_enabled', 'catalog_sync_enabled')))
     require(mapping.get('realtime_enabled') is True)
@@ -77,15 +100,20 @@ def validate_policy(mapping, authorization, config_bytes, environment, now, epoc
                          ('realtime_connect_timeout', 10), ('realtime_close_timeout', 5)):
         value = mapping.get(key)
         require(type(value) in (int, float) and 0 < value <= maximum)
-    if g1:
+    if g1 or g4:
         require(mapping['robot_id'] == 'hsmibot' and mapping['realtime_url'] == G1_URL)
-        require(mapping['state_dir'] == G1_STATE)
+        require(mapping['state_dir'] == (G4_STATE if g4 else G1_STATE))
         # Explicit resource bounds, included in the authorized config hash.
         for key, maximum in (('max_jobs', 32), ('max_state_bytes', 4194304),
                              ('realtime_max_records', 128),
                              ('realtime_max_state_bytes', 4194304),
                              ('realtime_work_queue', 4)):
             require(type(mapping.get(key)) is int and 0 < mapping[key] <= maximum)
+    if g4:
+        require(a['authorize_agent'] is True)
+        require(type(a['max_executions']) is int and a['max_executions'] == 1)
+        for key in ('workflow_id', 'step_id'):
+            require(isinstance(a[key], str) and re.fullmatch(r'[A-Za-z0-9_-]{1,64}', a[key]))
     return mapping
 
 
@@ -116,12 +144,17 @@ def sealed_exec(guard, mapping):
 
 
 def bounded_g1_run(guard, mapping, expires_at):
-    # Only the G1 child is supervised. Never signal/adopt an external process.
+    return bounded_run(guard, mapping, expires_at)
+
+
+def bounded_run(guard, mapping, expires_at, g4_bundle=None):
+    # Only this staging child is supervised. Never signal/adopt an external process.
     # Persist SQLite/WAL evidence; cleanup means stop/reap, never delete/reset.
     lifetime = expires_at - time.time()
     require(0 < lifetime <= 900)
     deadline = time.monotonic() + lifetime
-    fd = sealed_config(mapping)
+    profile = 'G4' if g4_bundle is not None else 'G1'
+    fd = sealed_config(g4_bundle if g4_bundle is not None else mapping)
     child = None
     previous = {}
     stopping = False
@@ -134,15 +167,17 @@ def bounded_g1_run(guard, mapping, expires_at):
     try:
         for sig in (signal.SIGINT, signal.SIGTERM):
             previous[sig] = signal.signal(sig, interrupted)
+        executable = PREFIX / 'staging/gateway_g4_runtime.py' if g4_bundle is not None else guard['EXECUTABLE']
+        option = '--bundle' if g4_bundle is not None else '--config'
         child = subprocess.Popen(
-            [str(guard['PYTHON']), str(guard['EXECUTABLE']), '--config', f'/proc/self/fd/{fd}'],
+            [str(guard['PYTHON']), str(executable), option, f'/proc/self/fd/{fd}'],
             pass_fds=(fd,), start_new_session=True)
         os.close(fd)
         fd = None
         while not stopping:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                print('G1_AUTHORIZATION_EXPIRED; STOPPING', flush=True)
+                print(profile + '_AUTHORIZATION_EXPIRED; STOPPING', flush=True)
                 return 124
             try:
                 return child.wait(timeout=min(1, remaining))
@@ -152,7 +187,7 @@ def bounded_g1_run(guard, mapping, expires_at):
     except KeyboardInterrupt:
         return 130
     except Exception as exc:
-        raise G1RuntimeError('G1_RUNTIME_FAILED') from exc
+        raise G1RuntimeError(profile + '_RUNTIME_FAILED') from exc
     finally:
         # Repeated stop signals cannot interrupt the bounded cleanup.
         for sig in previous:
@@ -172,7 +207,7 @@ def bounded_g1_run(guard, mapping, expires_at):
                         pass
                     child.wait(timeout=5)
         except Exception as exc:
-            raise G1RuntimeError('G1_CLEANUP_UNCONFIRMED') from exc
+            raise G1RuntimeError(profile + '_CLEANUP_UNCONFIRMED') from exc
         finally:
             if fd is not None:
                 os.close(fd)
@@ -208,6 +243,9 @@ def main(argv):
     if authorization['profile'] == 'G1_CONNECT_ONLY':
         # A separate persistent mount, never the production/SB02C state mount.
         require(argv[6] == '/var/lib/robot-gateway-g1')
+    if authorization['profile'] == 'G4_WAIT_1S_ONLY':
+        require(argv[6] == '/var/lib/robot-gateway-g4')
+        check_g4_runtime()
     require(guard['read_mountinfo']() == mountinfo)
     if argv[0] == '--verify':
         print('STAGING_CONFIGURATION_VERIFIED; NOT_STARTED; DDS_BACKEND_UNVERIFIED')
@@ -216,6 +254,9 @@ def main(argv):
     validate_policy(mapping, authorization, raw, os.environ, time.time(), epoch)
     if authorization['profile'] == 'G1_CONNECT_ONLY':
         return bounded_g1_run(guard, mapping, epoch(authorization['expires_at']))
+    if authorization['profile'] == 'G4_WAIT_1S_ONLY':
+        return bounded_run(guard, mapping, epoch(authorization['expires_at']),
+            g4_bundle=dict(config=mapping, authorization=authorization, config_text=raw.decode('utf-8')))
     sealed_exec(guard, mapping)
 
 

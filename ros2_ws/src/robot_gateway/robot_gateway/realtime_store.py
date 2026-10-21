@@ -155,6 +155,10 @@ class RealtimeStore:
             result['body'] = json.loads(result['body'])
             return result
 
+    def admission_error(self, message):
+        # Opt-in staging subclasses may narrow admission inside this transaction.
+        return None
+
     def receive(self, message, allow_steps=True):
         ident, body, kind = message['message_id'], message['payload'], message['type']
         digest = command_hash(message)
@@ -165,7 +169,7 @@ class RealtimeStore:
                     raise RealtimeError('ID_CONFLICT')
                 return old, False
             self.capacity(reserve=True)
-            error = command_error(message, self.config, self.clock())
+            error = command_error(message, self.config, self.clock()) or self.admission_error(message)
             if kind == 'step.dispatch':
                 previous = self.db.execute('''SELECT i.state FROM executions e
                     JOIN inbox i ON e.command_id=i.id WHERE e.workflow=? AND e.step=?''',

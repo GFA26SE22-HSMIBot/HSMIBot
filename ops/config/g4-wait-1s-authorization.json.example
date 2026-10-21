@@ -1,0 +1,17 @@
+{
+  "profile": "G4_WAIT_1S_ONLY",
+  "authorize_realtime": true,
+  "authorize_commands": true,
+  "authorize_agent": true,
+  "dds_isolation_reviewed": true,
+  "robot_id": "hsmibot",
+  "run_id": "OPERATOR_UNIQUE_RUN_ID",
+  "workflow_id": "OPERATOR_APPROVED_WORKFLOW_ID",
+  "step_id": "OPERATOR_APPROVED_STEP_ID",
+  "max_executions": 1,
+  "realtime_url": "wss://thanhnhs-macbook-pro.tailefcec3.ts.net/api/v1/robot/realtime",
+  "config_sha256": "OPERATOR_GATEWAY_CONFIG_SHA256",
+  "expires_at": "OPERATOR_UTC_EXPIRY_WITHIN_15_MINUTES",
+  "ros_domain_id": 200,
+  "rmw_implementation": "rmw_fastrtps_cpp"
+}

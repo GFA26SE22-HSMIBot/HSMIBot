@@ -37,8 +37,7 @@ class GatewayNode(Node):
             self.health_timer = self.create_timer(30.0, self.health)
             if config.realtime_enabled:
                 try:
-                    from robot_gateway.ros_bridge import RealtimeBridge
-                    self.realtime = RealtimeBridge(self, config, realtime_transport)
+                    self.realtime = self.create_realtime(config, realtime_transport)
                 except Exception:
                     self.realtime_failure = True
                     self.log(event='realtime_unavailable', code='INITIALIZATION_FAILED')
@@ -48,6 +47,10 @@ class GatewayNode(Node):
             self.destroy_node()
             raise
         self.log(event='gateway_started', upload_enabled=config.upload_enabled)
+
+    def create_realtime(self, config, transport):
+        from robot_gateway.ros_bridge import RealtimeBridge
+        return RealtimeBridge(self, config, transport)
 
     def on_step_result(self, message):
         try:

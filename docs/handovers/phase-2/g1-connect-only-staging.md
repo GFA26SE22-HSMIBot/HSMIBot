@@ -1,8 +1,8 @@
 # G1_CONNECT_ONLY staging
 
-Implemented on `feat/robot-ops-bringup` for offline review. No commit, image
-build, container activation, Gateway/ROS runtime, hardware process or live E2E
-test is part of this change. The reported Mac/Pi WSS probes and backend V35
+Implemented on `feat/robot-ops-bringup`, reviewed and committed as `c397a1a` after
+385 offline tests. No image build, container activation, Gateway/ROS runtime,
+hardware process or live E2E test is part of this change. The reported Mac/Pi WSS probes and backend V35
 startup are supplied context; they do not establish actual Gateway negotiation.
 
 The separate staging entrypoint accepts an authorization with profile
@@ -61,7 +61,8 @@ remain active. These are application limits, not hard filesystem or RSS quotas.
 
 `--verify` imports and validates without constructing the Gateway, initializing
 SQLite or opening a socket. `--run` passes a write-sealed config memfd to the
-same real console entrypoint. Only G1 uses a parent supervisor: an initial
+same real console entrypoint. G1 uses a parent supervisor (now shared by the
+separately authorized G4 profile); SB02C keeps its exec path. An initial
 wall-clock expiry becomes a monotonic deadline so clock rollback cannot extend
 the run. Stop signals are polled within one second, including signals arriving
 during child creation. At expiry or stop, the parent signals its own Gateway
@@ -124,6 +125,10 @@ tructure"             a3d4df27ccadbd4b6f2ef8c56a15f65e1606ee2197b14f7c42ef4a260e
 ```
 
 ## Proposed live commands — separate approval required; not executed
+
+The [combined G1/G4 runbook](staging-g1-g4-runbook.md) adds exact evidence and
+rollback commands for both profiles. G4 preparation does not authorize G1 or G4
+activation or change G1's command-disabled policy.
 
 These commands target the Pi. First approve/build/load a separate staging image
 with these changes using the existing staging recipe and resolver guards.

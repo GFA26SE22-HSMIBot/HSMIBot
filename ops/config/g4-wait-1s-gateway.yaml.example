@@ -1,0 +1,33 @@
+# G4_WAIT_1S_ONLY: requires separate Agent/command authorization and scoped IDs.
+# Inert until private token/CA files, storage and authorization are provisioned.
+# Dedicated G4 state mount; never reuse production or SB02C SQLite state.
+robot_id: "hsmibot"
+producer_media_root: "/var/lib/robot-gateway-g4-media"
+media_root: "/var/lib/robot-gateway-g4-media"
+state_dir: "/var/lib/robot-gateway-g4/state"
+realtime_enabled: true
+commands_enabled: true
+upload_enabled: false
+map_telemetry_enabled: false
+catalog_sync_enabled: false
+upload_url: ""
+token_file: ""
+ca_file: ""
+map_id: ""
+map_catalog_file: ""
+realtime_url: "wss://thanhnhs-macbook-pro.tailefcec3.ts.net/api/v1/robot/realtime"
+realtime_token_file: "/etc/robot-ops/g4/token"
+realtime_ca_file: "/etc/robot-ops/g4/ca.pem"
+realtime_command_ttl: 5
+realtime_clock_skew: 2
+realtime_heartbeat_interval: 2
+realtime_ack_timeout: 3
+realtime_connect_timeout: 5
+realtime_close_timeout: 2
+realtime_backoff_base: 1
+realtime_backoff_cap: 2
+realtime_work_queue: 4
+realtime_max_records: 128
+realtime_max_state_bytes: 4194304
+max_jobs: 32
+max_state_bytes: 4194304
