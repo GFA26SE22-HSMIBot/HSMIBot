@@ -65,7 +65,7 @@ COMPONENTS = (
          conflict='Controller composes RRC; velocity callbacks publish motor/servo commands; duplicate TF/odom risks'),
     dict(name='localization', full='required', minimal='excluded', depends_on=('odometry_tf', 'lidar'),
          sources=('ros2_ws/src/navigation/launch/include/localization.launch.py',
-                  'ros2_ws/src/slam/maps/map_classroom_2.yaml',
+                  'ops/config/active-map.json',
                   'ros2_ws/src/robot_agent/config/world_model.json'), cadence='continuous',
          environment='Explicit approved map YAML/image and World Model identity; nav2 map_server/amcl; consistent frames',
          readiness='Map/hash identity, active localization lifecycle, fresh map->odom and bounded pose quality',
