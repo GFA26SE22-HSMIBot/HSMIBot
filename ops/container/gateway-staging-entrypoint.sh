@@ -2,7 +2,7 @@
 # Explicit entrypoint in the separate staging artifact; never the image default.
 set -eo pipefail
 if [[ $# == 0 || ( $# == 1 && $1 == --help ) ]]; then
-    echo 'SB02C staging NOT_STARTED. Explicit --verify/--run --authorization ABS_PATH --config ABS_PATH --state-mount ABS_PATH --media-mount ABS_PATH required.'
+    echo 'SB02C_WAIT_ONLY / G1_CONNECT_ONLY staging NOT_STARTED. Explicit --verify/--run --authorization ABS_PATH --config ABS_PATH --state-mount ABS_PATH --media-mount ABS_PATH required.'
     exit 0
 fi
 case "$1" in

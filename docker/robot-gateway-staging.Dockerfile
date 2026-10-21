@@ -10,6 +10,7 @@ RUN /usr/bin/python3 -B -c 'import re,sys; assert sys.argv[1] == "gfa26se22-hsmi
 COPY ops/container/gateway_staging.py ops/container/gateway-staging-entrypoint.sh /opt/robot-gateway/staging/
 RUN chmod 0555 /opt/robot-gateway/staging/gateway-staging-entrypoint.sh && chmod 0444 /opt/robot-gateway/staging/gateway_staging.py
 LABEL org.hsmibot.profile="SB02C_WAIT_ONLY" org.opencontainers.image.revision="${STAGING_SOURCE_REVISION}"
+LABEL org.hsmibot.supported_profiles="SB02C_WAIT_ONLY,G1_CONNECT_ONLY"
 USER ubuntu
 # Inherit the original guarded production ENTRYPOINT and --help CMD. Staging
 # requires explicit --entrypoint /opt/robot-gateway/staging/gateway-staging-entrypoint.sh.

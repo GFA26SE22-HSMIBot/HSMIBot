@@ -1,0 +1,13 @@
+{
+  "profile": "G1_CONNECT_ONLY",
+  "authorize_realtime": true,
+  "authorize_commands": false,
+  "dds_isolation_reviewed": true,
+  "robot_id": "hsmibot",
+  "run_id": "OPERATOR_UNIQUE_RUN_ID",
+  "realtime_url": "wss://thanhnhs-macbook-pro.tailefcec3.ts.net/api/v1/robot/realtime",
+  "config_sha256": "OPERATOR_GATEWAY_CONFIG_SHA256",
+  "expires_at": "OPERATOR_UTC_EXPIRY_WITHIN_15_MINUTES",
+  "ros_domain_id": 199,
+  "rmw_implementation": "rmw_fastrtps_cpp"
+}
