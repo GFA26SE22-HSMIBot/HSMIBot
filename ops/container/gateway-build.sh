@@ -111,7 +111,7 @@ GATEWAY_REF = 'gfa26se22-hsmibot-gateway@' + GATEWAY_ID
 
 
 def verify_layout(layout):
-    """Hash the complete local graph; image config identity is not a manifest digest."""
+    """Hash the complete OCI graph rooted at the independently pinned manifest."""
     def blob(descriptor):
         digest = descriptor['digest']
         require(re.fullmatch(r'sha256:[0-9a-f]{64}', digest) is not None)
@@ -128,8 +128,10 @@ def verify_layout(layout):
     index = json.loads((layout / 'index.json').read_text(), object_pairs_hook=unique)
     require(index['schemaVersion'] == 2 and len(index['manifests']) == 1)
     descriptor = index['manifests'][0]
+    # This approved Docker 29/containerd image ID is the OCI manifest digest.
+    require(descriptor['digest'] == GATEWAY_ID)
     manifest = json.loads(blob(descriptor).read_text(), object_pairs_hook=unique)
-    require(manifest['schemaVersion'] == 2 and manifest['config']['digest'] == GATEWAY_ID)
+    require(manifest['schemaVersion'] == 2)
     config = json.loads(blob(manifest['config']).read_text(), object_pairs_hook=unique)
     require(config['os'] == 'linux' and config['architecture'] == 'arm64')
     require(len(config['rootfs']['diff_ids']) == len(manifest['layers']))

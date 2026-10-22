@@ -920,7 +920,7 @@ class BuildPreflightTests(unittest.TestCase):
                     self.module.main(changed)
                 run.assert_not_called()
 
-    def test_local_oci_requires_complete_hash_graph_and_pinned_config(self):
+    def test_local_oci_requires_complete_hash_graph_and_pinned_manifest(self):
         import hashlib
         with tempfile.TemporaryDirectory() as tmp:
             layout = Path(tmp)
@@ -936,8 +936,8 @@ class BuildPreflightTests(unittest.TestCase):
             manifest = put(dict(schemaVersion=2, config=config, layers=[layer]))
             (layout / 'index.json').write_text(json.dumps(dict(schemaVersion=2, manifests=[manifest])))
             with self.assertRaises(self.module.Rejected):
-                self.module.verify_layout(layout)  # Wrong independently pinned config.
-            with mock.patch.object(self.module, 'GATEWAY_ID', config['digest']):
+                self.module.verify_layout(layout)  # Wrong independently pinned manifest.
+            with mock.patch.object(self.module, 'GATEWAY_ID', manifest['digest']):
                 self.assertEqual(self.module.verify_layout(layout), manifest['digest'])
                 path = layout / 'blobs/sha256' / layer['digest'][7:]
                 original = path.read_bytes()
