@@ -1,6 +1,4 @@
-# FUTURE BUILD ONLY: independent build authorization/local resolver review required.
-# Do not use gateway-build.sh to bypass its current BUILDER_LOCAL_ONLY_UNPROVEN gate.
-# Extend the approved real Gateway artifact; never retag/overwrite production.
+# Staging only: gateway-build.sh supplies a hashed local OCI parent and denies remote sources.
 ARG GATEWAY_PRODUCTION_IMAGE
 FROM ${GATEWAY_PRODUCTION_IMAGE}
 ARG GATEWAY_PRODUCTION_IMAGE

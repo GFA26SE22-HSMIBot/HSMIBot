@@ -907,6 +907,48 @@ class BuildPreflightTests(unittest.TestCase):
                 with self.assertRaises((self.module.Rejected, ValueError)):
                     self.module.main(self.args)
 
+    def test_staging_arguments_cannot_select_unapproved_parent_or_profile(self):
+        args = ['--build-staging', '--base-image', self.module.GATEWAY_REF,
+                '--approved-image-id', self.module.GATEWAY_ID, '--builder', 'default',
+                '--profile', 'g4', '--evidence-dir', '/tmp/unused-staging-evidence']
+        for index, value in ((2, 'parent:latest'), (4, 'sha256:' + '0' * 64),
+                             (6, 'remote'), (8, 'production'), (10, 'relative')):
+            changed = args[:]
+            changed[index] = value
+            with mock.patch.object(self.module.subprocess, 'run') as run:
+                with self.assertRaises(self.module.Rejected):
+                    self.module.main(changed)
+                run.assert_not_called()
+
+    def test_local_oci_requires_complete_hash_graph_and_pinned_config(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = Path(tmp)
+            (layout / 'blobs/sha256').mkdir(parents=True)
+            (layout / 'oci-layout').write_text('{"imageLayoutVersion":"1.0.0"}')
+            def put(data):
+                raw = json.dumps(data).encode()
+                digest = hashlib.sha256(raw).hexdigest()
+                (layout / 'blobs/sha256' / digest).write_bytes(raw)
+                return dict(digest='sha256:' + digest, size=len(raw))
+            layer = put({'example': 'layer bytes'})
+            config = put(dict(os='linux', architecture='arm64', rootfs=dict(diff_ids=['sha256:x'])))
+            manifest = put(dict(schemaVersion=2, config=config, layers=[layer]))
+            (layout / 'index.json').write_text(json.dumps(dict(schemaVersion=2, manifests=[manifest])))
+            with self.assertRaises(self.module.Rejected):
+                self.module.verify_layout(layout)  # Wrong independently pinned config.
+            with mock.patch.object(self.module, 'GATEWAY_ID', config['digest']):
+                self.assertEqual(self.module.verify_layout(layout), manifest['digest'])
+                path = layout / 'blobs/sha256' / layer['digest'][7:]
+                original = path.read_bytes()
+                path.write_bytes(b'x' * len(original))
+                with self.assertRaises(self.module.Rejected):
+                    self.module.verify_layout(layout)
+                path.unlink()
+                path.symlink_to(layout / 'oci-layout')
+                with self.assertRaises(self.module.Rejected):
+                    self.module.verify_layout(layout)
+
     def test_python_310_shell_syntax_and_dockerfile_gate_notice(self):
         ast.parse(self.code, feature_version=(3, 10))
         result = subprocess.run(['/bin/bash', '-n', str(self.path)],

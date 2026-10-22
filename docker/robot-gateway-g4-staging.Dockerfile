@@ -1,5 +1,4 @@
-# FUTURE BUILD ONLY. Existing local resolver/build approval guards still apply.
-# A separate artifact; never retag or replace the production or G1 artifact.
+# Staging only: gateway-build.sh supplies a hashed local OCI parent and denies remote sources.
 ARG GATEWAY_PRODUCTION_IMAGE
 FROM ${GATEWAY_PRODUCTION_IMAGE}
 ARG GATEWAY_PRODUCTION_IMAGE
