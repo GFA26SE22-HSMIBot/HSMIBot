@@ -29,6 +29,24 @@ class G1RuntimeError(RuntimeError):
     pass
 
 
+def diagnostic(event, exc=None, *, code=None):
+    """Fixed event plus bounded identifiers only; never exception text/locals."""
+    fields = [event]
+    if exc is not None:
+        tb = exc.__traceback__
+        while tb is not None and tb.tb_next is not None:
+            tb = tb.tb_next
+        name = re.sub(r'[^A-Za-z0-9_.-]', '_', type(exc).__name__)[:80]
+        location = 'unknown:0'
+        if tb is not None:
+            filename = re.sub(r'[^A-Za-z0-9_.-]', '_', Path(tb.tb_frame.f_code.co_filename).name)[:80]
+            location = f'{filename}:{tb.tb_lineno}'
+        fields += ['ERROR_TYPE=' + name, 'ERROR_AT=' + location]
+    if code is not None:
+        fields.append('EXIT_CODE=' + str(int(code)))
+    print('; '.join(fields + ['STATE_PRESERVED']), file=sys.stderr, flush=True)
+
+
 def require(condition):
     if not condition:
         raise ValueError('STAGING_POLICY_REJECTED')
@@ -183,13 +201,17 @@ def bounded_run(guard, mapping, expires_at, g4_bundle=None):
                 print(profile + '_AUTHORIZATION_EXPIRED; STOPPING', flush=True)
                 return 124
             try:
-                return child.wait(timeout=min(1, remaining))
+                code = child.wait(timeout=min(1, remaining))
+                if code != 0:
+                    diagnostic(profile + '_CHILD_EXITED', code=code)
+                return code
             except subprocess.TimeoutExpired:
                 pass
         return 130
     except KeyboardInterrupt:
         return 130
     except Exception as exc:
+        diagnostic(profile + ('_LAUNCH_FAILED' if child is None else '_SUPERVISION_FAILED'), exc)
         raise G1RuntimeError(profile + '_RUNTIME_FAILED') from exc
     finally:
         # Repeated stop signals cannot interrupt the bounded cleanup.
@@ -210,6 +232,7 @@ def bounded_run(guard, mapping, expires_at, g4_bundle=None):
                         pass
                     child.wait(timeout=5)
         except Exception as exc:
+            diagnostic(profile + '_CLEANUP_UNCONFIRMED', exc)
             raise G1RuntimeError(profile + '_CLEANUP_UNCONFIRMED') from exc
         finally:
             if fd is not None:
@@ -263,12 +286,16 @@ def main(argv):
     sealed_exec(guard, mapping)
 
 
-if __name__ == '__main__':
+def cli(argv):
     try:
-        sys.exit(main(sys.argv[1:]))
+        return main(argv)
     except G1RuntimeError as exc:
-        print(str(exc) + '; INSPECT_CONTAINER; STATE_PRESERVED', file=sys.stderr)
-        sys.exit(70)
-    except Exception:
-        print('STAGING_VERIFICATION_REJECTED; NOT_STARTED', file=sys.stderr)
-        sys.exit(64)
+        diagnostic('STAGING_RUNTIME_FAILED', exc, code=70)
+        return 70
+    except Exception as exc:
+        diagnostic('STAGING_VERIFICATION_REJECTED; NOT_STARTED', exc, code=64)
+        return 64
+
+
+if __name__ == '__main__':
+    sys.exit(cli(sys.argv[1:]))

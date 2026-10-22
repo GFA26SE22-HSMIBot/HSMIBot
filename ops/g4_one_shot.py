@@ -29,6 +29,10 @@ ROOT = Path('/var/lib/robot-gateway-g4')
 PRIVATE = Path('/etc/robot-ops/g4')
 MEDIA = Path('/var/lib/robot-gateway-g4-media')
 NAME = 'hsmibot-g4-wait-1s'
+CONTAINER_ROOT, CONTAINER_PRIVATE, CONTAINER_MEDIA = ROOT, PRIVATE, MEDIA
+PREVIOUS_IMAGE = IMAGE
+SOURCE_REVISION = None
+ATTEMPT = None
 DOCKER = ('/usr/bin/docker', '--host', 'unix:///var/run/docker.sock')
 ENTRY = '/opt/robot-gateway/staging/gateway-staging-entrypoint.sh'
 MAX_PACKET = 65536
@@ -41,6 +45,21 @@ class Refused(Exception):
 def require(ok):
     if not ok:
         raise Refused('G4_REFUSED')
+
+
+def select_attempt(attempt, image, revision=None):
+    """Explicit separate host identity; canonical container policy stays fixed."""
+    global ROOT, PRIVATE, MEDIA, NAME, IMAGE, SOURCE_REVISION, ATTEMPT
+    require(isinstance(attempt, str) and re.fullmatch(r'[a-z][a-z0-9-]{0,31}', attempt))
+    require(isinstance(image, str) and re.fullmatch(r'sha256:[0-9a-f]{64}', image))
+    require(image not in (PREVIOUS_IMAGE,
+        'sha256:854c4f58c3a3a7f8424fbf30e6c4f7ca857851826a4e632d72376c87233d7f93'))
+    require(revision is None or re.fullmatch(r'[0-9a-f]{40}', revision))
+    ROOT = Path(str(CONTAINER_ROOT) + '-' + attempt)
+    PRIVATE = Path(str(CONTAINER_PRIVATE) + '-' + attempt)
+    MEDIA = Path(str(CONTAINER_MEDIA) + '-' + attempt)
+    NAME = 'hsmibot-g4-wait-1s-' + attempt
+    IMAGE, SOURCE_REVISION, ATTEMPT = image, revision, attempt
 
 
 def unique(pairs):
@@ -86,23 +105,24 @@ def positive(value):
     return type(value) is int and 0 < value <= 2**63 - 1
 
 
-def runtime_ids(response):
+def runtime_ids(response, workflow_id=1, task_step_id=1):
     """Never infer runtime identity from workflowId/taskStepId or sequence values."""
     data = response['data']
-    require(type(data['workflowId']) is int and data['workflowId'] == 1)
+    require(positive(workflow_id) and positive(task_step_id))
+    require(type(data['workflowId']) is int and data['workflowId'] == workflow_id)
     require(type(data['robotId']) is int and data['robotId'] == 1 and data['status'] == 'RUNNING')
     require(positive(data['runId']) and len(data['tasks']) == 1)
     task = data['tasks'][0]
     require(len(task['steps']) == 1)
     step = task['steps'][0]
-    require(positive(step['stepRunId']) and type(step['taskStepId']) is int and step['taskStepId'] == 1)
+    require(positive(step['stepRunId']) and type(step['taskStepId']) is int and step['taskStepId'] == task_step_id)
     require(step['stepType'] == 'CONDITION' and step['action'] == 'WAIT' and step['status'] == 'QUEUED')
     require(type(step['attempt']) is int and step['attempt'] == 0)
     return 'workflow-run:' + str(data['runId']), 'step-run:' + str(step['stepRunId'])
 
 
-def probe_identity(response):
-    runtime_ids(response)
+def probe_identity(response, workflow_id=1, task_step_id=1):
+    runtime_ids(response, workflow_id, task_step_id)
     return dict(runId=response['data']['runId'],
                 stepRunId=response['data']['tasks'][0]['steps'][0]['stepRunId'])
 
@@ -147,6 +167,15 @@ def docker(*args, timeout=10):
     return command(DOCKER + args, timeout)
 
 
+def docker_logs(cid, timeout=5):
+    # Docker routes container stderr to its own stderr. Keeping stdout alone
+    # silently erased Python failure diagnostics from the previous evidence.
+    result = subprocess.run(DOCKER + ('logs', '--timestamps', cid),
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+    require(result.returncode == 0)
+    return result.stdout
+
+
 def container_args():
     return ('--pull=never', '--restart=no', '--stop-signal=SIGTERM', '--stop-timeout=20',
         '--user=1000:1000', '--network=host', '--ipc=private', '--read-only',
@@ -155,14 +184,15 @@ def container_args():
         '--log-opt=max-size=5m', '--log-opt=max-file=2',
         '--env=ROS_DOMAIN_ID=200', '--env=ROS_LOCALHOST_ONLY=1',
         '--env=RMW_IMPLEMENTATION=rmw_fastrtps_cpp', '--env=ROS_HOME=/tmp/ros',
-        '--mount', f'type=bind,source={PRIVATE},target={PRIVATE},readonly',
-        '--mount', f'type=bind,source={ROOT},target={ROOT}',
-        '--mount', f'type=bind,source={MEDIA},target={MEDIA},readonly')
+        '--mount', f'type=bind,source={PRIVATE},target={CONTAINER_PRIVATE},readonly',
+        '--mount', f'type=bind,source={ROOT},target={CONTAINER_ROOT}',
+        '--mount', f'type=bind,source={MEDIA},target={CONTAINER_MEDIA},readonly')
 
 
 def invocation(mode, auth):
     return ('--entrypoint', ENTRY, IMAGE, mode, '--authorization', str(auth),
-        '--config', str(PRIVATE / 'gateway.yaml'), '--state-mount', str(ROOT), '--media-mount', str(MEDIA))
+        '--config', str(CONTAINER_PRIVATE / 'gateway.yaml'), '--state-mount', str(CONTAINER_ROOT),
+        '--media-mount', str(CONTAINER_MEDIA))
 
 
 def tls_check(ca):
@@ -243,6 +273,8 @@ def copied_journal(evidence, ids, run):
 def pi_session(reader, writer):
     require(os.geteuid() == 1000 and Path.cwd().resolve() == REPO)
     require(not command(('/usr/bin/git', 'diff', 'HEAD', '--name-only')).strip())
+    if SOURCE_REVISION is not None:
+        require(command(('/usr/bin/git', 'rev-parse', 'HEAD')).decode().strip() == SOURCE_REVISION)
     for directory in (ROOT, ROOT / 'state', PRIVATE):
         require(directory.resolve(strict=True) == directory and directory.is_dir())
         st = directory.stat()
@@ -275,7 +307,11 @@ def pi_session(reader, writer):
         require(image['Config']['User'] == 'ubuntu' and image['Config']['Cmd'] == ['--help'] and
                 image['Config']['Entrypoint'] == ['/opt/robot-gateway/gateway-entrypoint.sh'])
         require(image['Config']['Labels']['org.hsmibot.profile'] == 'G4_WAIT_1S_ONLY')
+        if SOURCE_REVISION is not None:
+            require(image['Config']['Labels']['org.opencontainers.image.revision'] == SOURCE_REVISION)
         write_new(evidence / 'image.json', encode({k: image[k] for k in ('Id', 'Os', 'Architecture', 'RootFS')}))
+        write_new(evidence / 'attempt.json', encode(dict(attempt=ATTEMPT, image=IMAGE,
+            source_revision=SOURCE_REVISION, container_name=NAME)))
         write_new(evidence / 'processes-before.txt', command(('/usr/bin/ps', '-eo', 'pid,comm')))
         digest = hashlib.sha256((PRIVATE / 'gateway.yaml').read_bytes()).hexdigest()
         ca_digest = hashlib.sha256((PRIVATE / 'ca.pem').read_bytes()).hexdigest()
@@ -295,11 +331,12 @@ def pi_session(reader, writer):
         (preflight / 'authorization.json').chmod(0)
         created = docker('create', '--name', NAME, '--label', 'org.hsmibot.g4-enrollment=' + run,
                          '--cidfile', str(ROOT / 'gateway.cid'),
-                         *container_args(), *invocation('--run', PRIVATE / 'authorization.json'))
+                         *container_args(), *invocation('--run', CONTAINER_PRIVATE / 'authorization.json'))
         cid = created.decode().strip()
         require(re.fullmatch(r'[0-9a-f]{64}', cid) and (ROOT / 'gateway.cid').read_text().strip() == cid)
         packet_send(writer, dict(type='ready', run_id=run, image=IMAGE,
             script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            attempt=ATTEMPT, source_revision=SOURCE_REVISION,
             dds='CONFIGURATION_VERIFIED_RUNTIME_GRAPH_PENDING'))
         begin = packet_read(reader, 120)
         require(begin == dict(type='begin', run_id=run))
@@ -332,7 +369,7 @@ def pi_session(reader, writer):
                 timeout=min(2, max(0.01, 25 - (time.monotonic() - started)))))
             require(state['Running'] is True and state['OOMKilled'] is False)
             require(time.monotonic() - started < 25)
-            logs = docker('logs', '--timestamps', cid,
+            logs = docker_logs(cid,
                 timeout=min(2, max(0.01, 25 - (time.monotonic() - started))))
             lines = logs.decode(errors='replace').splitlines()
             require(len(lines) >= seen_lines)
@@ -375,9 +412,10 @@ def pi_session(reader, writer):
                 state = stop_enrolled(cid, run)
                 stopped = True
                 write_new(evidence / 'stopped.json', encode(state))
-                write_new(evidence / 'runtime.log', docker('logs', '--timestamps', cid, timeout=5))
+                write_new(evidence / 'runtime.log', docker_logs(cid, timeout=5))
                 require(state['OOMKilled'] is False)
                 restart = docker('inspect', '--format', '{{.RestartCount}} {{.HostConfig.RestartPolicy.Name}}', cid, timeout=3)
+                write_new(evidence / 'restart-policy.txt', restart)
                 require(restart.strip() == b'0 no')
         finally:
             if live_auth:
@@ -448,9 +486,13 @@ def check_owner_jwt(token):
 def mac_session(args):
     require(re.fullmatch(r'[A-Za-z0-9_.@:-]+', args.pi) and not args.pi.startswith('-'))
     require(args.ca_file.resolve(strict=True) == args.ca_file and args.ca_file.is_file())
+    require(positive(args.workflow_id) and positive(args.task_step_id))
     args.evidence_dir.mkdir(mode=0o700)  # A fresh Mac attempt, never overwrite.
     token = owner_login(args.password_file, args.ca_file)
-    remote = f'cd {REPO} && exec /usr/bin/python3 -I -B ops/g4_one_shot.py pi --live-approved --dds-isolation-reviewed'
+    # Only validated fixed-alphabet values enter this remote shell command.
+    remote = (f'cd {REPO} && exec /usr/bin/python3 -I -B ops/g4_one_shot.py pi '
+        f'--live-approved --dds-isolation-reviewed --attempt {ATTEMPT} '
+        f'--image-id {IMAGE} --source-revision {SOURCE_REVISION}')
     ssh = None
     try:
         with (args.evidence_dir / 'ssh.stderr').open('xb') as err:
@@ -459,6 +501,7 @@ def mac_session(args):
                 args.pi, remote), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err)
             ready = packet_read(ssh.stdout, 60)
             require(ready['type'] == 'ready' and ready['image'] == IMAGE and
+                    ready['attempt'] == ATTEMPT and ready['source_revision'] == SOURCE_REVISION and
                     ready['script_sha256'] == hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
             run = ready['run_id']
             check_owner_jwt(token)
@@ -476,9 +519,9 @@ def mac_session(args):
             write_new(args.evidence_dir / 'clock-bound.json', encode(dict(round_trip_seconds=rtt,
                 worst_case_clock_difference_seconds=abs(ack['wall_time'] - (sent_wall + received_wall) / 2) + rtt / 2)))
             response = post_json('/api/houses/1/robot-realtime/wait-probe',
-                dict(workflowId=1), args.ca_file, token)
-            ids = runtime_ids(response)
-            identity = probe_identity(response)
+                dict(workflowId=args.workflow_id), args.ca_file, token)
+            ids = runtime_ids(response, args.workflow_id, args.task_step_id)
+            identity = probe_identity(response, args.workflow_id, args.task_step_id)
             write_new(args.evidence_dir / 'runtime-ids.json', encode(identity))
             packet_send(ssh.stdin, dict(type='runtime_ids', run_id=run, **identity))
             finished = packet_read(ssh.stdout, 85)
@@ -510,14 +553,22 @@ def main(argv=None):
     sub = parser.add_subparsers(dest='mode', required=True)
     pi = sub.add_parser('pi')
     mac = sub.add_parser('mac')
-    sub.add_parser('stop')
+    stop = sub.add_parser('stop')
     for child in (pi, mac):
         child.add_argument('--live-approved', required=True, action='store_true')
         child.add_argument('--dds-isolation-reviewed', required=True, action='store_true')
+        child.add_argument('--attempt', required=True)
+        child.add_argument('--image-id', required=True)
+        child.add_argument('--source-revision', required=True)
+    # Bare stop retains the original enrollment's stop-only behavior.
+    stop.add_argument('--attempt')
+    stop.add_argument('--image-id')
     mac.add_argument('--pi', required=True)
     mac.add_argument('--password-file', required=True, type=Path)
     mac.add_argument('--ca-file', required=True, type=Path)
     mac.add_argument('--evidence-dir', required=True, type=Path)
+    mac.add_argument('--workflow-id', required=True, type=int)
+    mac.add_argument('--task-step-id', required=True, type=int)
     args = parser.parse_args(argv)
     require(sys.version_info >= (3, 10))
     os.umask(0o077)
@@ -526,6 +577,11 @@ def main(argv=None):
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, interrupted)
     try:
+        if args.mode != 'stop':
+            require(re.fullmatch(r'[0-9a-f]{40}', args.source_revision))
+            select_attempt(args.attempt, args.image_id, args.source_revision)
+        elif args.attempt is not None or args.image_id is not None:
+            select_attempt(args.attempt, args.image_id)
         if args.mode == 'pi':
             pi_session(sys.stdin.buffer, sys.stdout.buffer)
         elif args.mode == 'stop':

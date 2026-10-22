@@ -7,6 +7,7 @@ import sys
 import time
 
 from gateway_g4_policy import AgentReadiness, G4Session, G4Store, wait_error
+from gateway_staging import diagnostic
 
 
 def agent_type():
@@ -44,6 +45,29 @@ def graph_ready(agent, gateway):
         agent._cancel_result_publisher.get_subscription_count() == 1)
 
 
+def cleanup_owned(readiness, executor, agent, gateway, store, ros):
+    """Disarm first; attempt every owned close and report incomplete cleanup."""
+    readiness.confirm(False)
+    actions = []
+    if executor is not None:
+        actions.append(lambda: executor.shutdown(timeout_sec=2))
+    for node in (agent, gateway):
+        if node is not None:
+            actions.extend((node.close, node.destroy_node))
+    if store is not None:
+        actions.append(store.close)
+    actions.append(lambda: ros.shutdown() if ros.ok() else None)
+    failed = False
+    for close in actions:
+        try:
+            close()
+        except Exception as exc:
+            diagnostic('G4_CLEANUP_FAILED', exc)
+            failed = True
+    if failed:
+        raise RuntimeError('G4_CLEANUP_UNCONFIRMED')
+
+
 def run_bundle(bundle):
     # Defense in depth: revalidate the sealed authorization/config before ROS init.
     import gateway_staging as staging
@@ -79,8 +103,8 @@ def run_bundle(bundle):
         def create_realtime(self, config, transport):
             return G4Bridge(self, config, transport)
 
-    rclpy.init(args=[])
     try:
+        rclpy.init(args=[])
         store = G4Store(config, authorization, readiness)
         agent = agent_type()(store)
         gateway = G4Gateway(config)
@@ -106,20 +130,12 @@ def run_bundle(bundle):
                 return 124
     except KeyboardInterrupt:
         return 130
+    except Exception as exc:
+        diagnostic('G4_EXECUTION_FAILED', exc)
+        raise
     finally:
-        readiness.confirm(False)
-        if executor is not None:
-            executor.shutdown(timeout_sec=2)
-        if agent is not None:
-            agent.close()
-            agent.destroy_node()
-        if gateway is not None:
-            gateway.close()
-            gateway.destroy_node()
-        if store is not None:
-            store.close()
-        if rclpy.ok():
-            rclpy.shutdown()
+        # Parent supervision still bounds/reaps this process if a close stalls.
+        cleanup_owned(readiness, executor, agent, gateway, store, rclpy)
 
 
 def main(argv):
@@ -131,27 +147,13 @@ def main(argv):
     return run_bundle(loads(raw, limit=262144))
 
 
-if __name__ == '__main__':
+def cli(argv):
     try:
-        sys.exit(main(sys.argv[1:]))
+        return main(argv)
     except Exception as exc:
-        tb = exc.__traceback__
-        while tb is not None and tb.tb_next is not None:
-            tb = tb.tb_next
+        diagnostic('G4_RUNTIME_FAILED', exc, code=70)
+        return 70
 
-        location = "unknown:0"
-        if tb is not None:
-            location = (
-                f"{Path(tb.tb_frame.f_code.co_filename).name}:"
-                f"{tb.tb_lineno}"
-            )
 
-        print(
-            f"G4_RUNTIME_FAILED; "
-            f"ERROR_TYPE={type(exc).__name__}; "
-            f"ERROR_AT={location}; "
-            f"STATE_PRESERVED",
-            file=sys.stderr,
-            flush=True,
-        )
-        sys.exit(70)
+if __name__ == '__main__':
+    sys.exit(cli(sys.argv[1:]))

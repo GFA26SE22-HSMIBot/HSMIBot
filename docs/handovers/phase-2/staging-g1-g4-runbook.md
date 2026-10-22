@@ -1,6 +1,7 @@
 # G1/G4 live command proposal and evidence
 
-G4 update: use the [final one-shot procedure](g4-final-one-shot.md) and its corrected
+G4 update: use [fresh-attempt preparation](g4-fresh-attempt.md) after the consumed
+first enrollment. The [first-attempt procedure](g4-final-one-shot.md) and its corrected
 immutable image. The manual G4 blocks below are historical proposals, superseded
 by the Mac/Pi orchestration. The old G4 artifact rejected Backend-prefixed IDs.
 G1 live results were supplied by the operator after this document was written;

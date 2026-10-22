@@ -1,5 +1,10 @@
 # Final G4 WAIT-only one-shot procedure
 
+**Historical first-attempt procedure. That enrollment has been consumed.** Use
+[fresh-attempt preparation](g4-fresh-attempt.md) for subsequent work. Preserve
+this record and the original image, container, authorization, state and evidence;
+the old commands below are not instructions to replay the first attempt.
+
 **PREPARATION ONLY. No G4 login, TLS preflight, trigger, ROS, Gateway or Agent
 runtime was executed while preparing this procedure.** Run the live command only
 after separate explicit approval covering preflight, the single REST trigger,

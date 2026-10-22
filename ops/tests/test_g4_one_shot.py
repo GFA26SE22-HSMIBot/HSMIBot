@@ -10,6 +10,7 @@ from pathlib import Path
 import sqlite3
 import stat
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -59,6 +60,14 @@ class IdentityTests(unittest.TestCase):
                        dict(type='response'), dict(stepRunId=0)):
             with self.assertRaises(g4.Refused):
                 g4.received_ids(dict(packet, **change), 'g4_fixture')
+
+    def test_separately_approved_fresh_definition_still_requires_new_runtime_ids(self):
+        value = response()
+        value['data']['workflowId'] = 41
+        value['data']['tasks'][0]['steps'][0]['taskStepId'] = 61
+        self.assertEqual(g4.runtime_ids(value, 41, 61), ('workflow-run:501', 'step-run:701'))
+        with self.assertRaises(g4.Refused):
+            g4.runtime_ids(value, 1, 1)
 
     def test_duplicates_nonfinite_oversize_and_unexpected_frames_rejected(self):
         for raw in ('{"runId":1,"runId":2}', '{"x":NaN}', ' ' * 65537):
@@ -112,10 +121,60 @@ class IdentityTests(unittest.TestCase):
             run.assert_not_called()
             popen.assert_not_called()
         with mock.patch.object(g4, 'pi_session', side_effect=ValueError('SYNTHETIC_SECRET')), \
+                mock.patch.object(g4, 'select_attempt'), \
                 mock.patch.object(g4.signal, 'signal'), mock.patch.object(g4.os, 'umask'), \
                 contextlib.redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(g4.main(['pi', '--live-approved', '--dds-isolation-reviewed']), 2)
+            self.assertEqual(g4.main(['pi', '--live-approved', '--dds-isolation-reviewed',
+                '--attempt', 'fresh', '--image-id', 'sha256:' + 'b' * 64,
+                '--source-revision', 'c' * 40]), 2)
             self.assertNotIn('SYNTHETIC_SECRET', err.getvalue())
+
+
+class FreshAttemptTests(unittest.TestCase):
+    def test_explicit_new_identity_maps_to_unchanged_container_policy(self):
+        original = {k: getattr(g4, k) for k in
+                    ('ROOT', 'PRIVATE', 'MEDIA', 'NAME', 'IMAGE', 'SOURCE_REVISION', 'ATTEMPT')}
+        with mock.patch.multiple(g4, **original), \
+                mock.patch.object(g4, 'write_new') as write, mock.patch.object(g4, 'docker') as docker:
+            g4.select_attempt('fresh-20261023', 'sha256:' + 'b' * 64, 'c' * 40)
+            self.assertEqual(str(g4.ROOT), str(g4.CONTAINER_ROOT) + '-fresh-20261023')
+            self.assertEqual(g4.NAME, 'hsmibot-g4-wait-1s-fresh-20261023')
+            args = g4.container_args()
+            for host, target in ((g4.ROOT, g4.CONTAINER_ROOT), (g4.PRIVATE, g4.CONTAINER_PRIVATE),
+                                 (g4.MEDIA, g4.CONTAINER_MEDIA)):
+                self.assertTrue(any(f'source={host},target={target}' in arg for arg in args))
+            invocation = g4.invocation('--run', g4.CONTAINER_PRIVATE / 'authorization.json')
+            self.assertIn(str(g4.CONTAINER_ROOT), invocation)
+            self.assertNotIn(str(g4.ROOT), invocation)
+            write.assert_not_called()
+            docker.assert_not_called()
+
+    def test_unsafe_or_old_image_selection_fails_before_mutation(self):
+        original = (g4.ROOT, g4.PRIVATE, g4.MEDIA, g4.NAME, g4.IMAGE)
+        for attempt, image, revision in (('', 'sha256:' + 'b' * 64, 'c' * 40),
+                ('../g4', 'sha256:' + 'b' * 64, 'c' * 40), ('fresh;id', 'sha256:' + 'b' * 64, 'c' * 40),
+                ('fresh', g4.PREVIOUS_IMAGE, 'c' * 40), ('fresh', 'tag:latest', 'c' * 40),
+                ('fresh', 'sha256:' + 'b' * 64, 'HEAD;id')):
+            with self.subTest(attempt=attempt, image=image), self.assertRaises(g4.Refused):
+                g4.select_attempt(attempt, image, revision)
+            self.assertEqual((g4.ROOT, g4.PRIVATE, g4.MEDIA, g4.NAME, g4.IMAGE), original)
+
+    def test_docker_logs_keeps_stderr_only_failures_and_other_commands_stay_structured(self):
+        # A local Python fixture replaces Docker itself and emits only stderr.
+        # Reproduce the old empty evidence and verify the repaired capture.
+        fixture = (sys.executable, '-c', 'import sys; print("G4_RUNTIME_FAILED", file=sys.stderr)')
+        with mock.patch.object(g4, 'DOCKER', fixture):
+            self.assertEqual(g4.docker('logs', 'a' * 64), b'')
+            self.assertEqual(g4.docker_logs('a' * 64), b'G4_RUNTIME_FAILED\n')
+        with mock.patch.object(g4.subprocess, 'run', return_value=SimpleNamespace(
+                returncode=0, stdout=b'G4_RUNTIME_FAILED; ERROR_AT=fixture.py:7\n')) as run:
+            self.assertIn(b'ERROR_AT=fixture.py:7', g4.docker_logs('a' * 64))
+            self.assertEqual(run.call_args.kwargs['stderr'], subprocess.STDOUT)
+            self.assertEqual(run.call_args.args[0], g4.DOCKER + ('logs', '--timestamps', 'a' * 64))
+        with mock.patch.object(g4.subprocess, 'run', return_value=SimpleNamespace(
+                returncode=0, stdout=b'{"Running":false}', stderr=b'ignored')) as run:
+            self.assertEqual(g4.command(('fixture',)), b'{"Running":false}')
+            self.assertTrue(run.call_args.kwargs['capture_output'])
 
 
 
@@ -193,6 +252,12 @@ class HttpTests(unittest.TestCase):
 
 
 class MacTests(unittest.TestCase):
+    def setUp(self):
+        selected = mock.patch.multiple(g4, ATTEMPT='fresh', IMAGE='sha256:' + 'b' * 64,
+                                       SOURCE_REVISION='c' * 40)
+        selected.start()
+        self.addCleanup(selected.stop)
+
     def exercise(self, root, fail=None):
         evidence = root / 'evidence'
         ca = root / 'ca'
@@ -207,14 +272,18 @@ class MacTests(unittest.TestCase):
         finished = dict(type='finished', status='LOCAL_ACKED_WAIT', stopped=True, run_id='g4_fixture',
                         workflow_id='workflow-run:501', step_id='step-run:701')
         ready = dict(type='ready', run_id='g4_fixture', image=g4.IMAGE,
+            attempt=g4.ATTEMPT, source_revision=g4.SOURCE_REVISION,
             script_sha256=g4.hashlib.sha256(Path(g4.__file__).read_bytes()).hexdigest())
         if fail == 'image':
             ready['image'] = 'bad'
         if fail == 'script':
             ready['script_sha256'] = 'bad'
+        if fail in ('attempt', 'source_revision'):
+            ready[fail] = 'bad'
         values = [ready, dict(type='begin_ack', run_id='g4_fixture',
             wall_time=g4.time.time() - (10 if fail == 'clock' else 0)), finished]
-        kwargs = dict(pi='hsmibot@pi', ca_file=ca, password_file=root / 'password', evidence_dir=evidence)
+        kwargs = dict(pi='hsmibot@pi', ca_file=ca, password_file=root / 'password', evidence_dir=evidence,
+                      workflow_id=1, task_step_id=1)
         with mock.patch.object(g4, 'owner_login', return_value='SYNTHETIC_OWNER_JWT'), \
                 mock.patch.object(g4, 'check_owner_jwt'), \
                 mock.patch.object(g4.signal, 'signal'), \
@@ -228,11 +297,13 @@ class MacTests(unittest.TestCase):
             else:
                 g4.mac_session(SimpleNamespace(**kwargs))
             self.assertLessEqual(post.call_count, 1)
-            if fail not in ('image', 'script', 'clock'):
+            if fail not in ('image', 'script', 'clock', 'attempt', 'source_revision'):
                 self.assertEqual(post.call_count, 1)
                 self.assertTrue((evidence / 'trigger.attempted').is_file())
             self.assertIn('StrictHostKeyChecking=yes', popen.call_args.args[0])
             self.assertIn('BatchMode=yes', popen.call_args.args[0])
+            self.assertIn('--attempt fresh', popen.call_args.args[0][-1])
+            self.assertIn('--source-revision ' + 'c' * 40, popen.call_args.args[0][-1])
         self.assertTrue(child.stdin.closed)
         self.assertNotIn('SYNTHETIC_OWNER_JWT', json.dumps(sent))
         for packet in sent:
@@ -245,7 +316,7 @@ class MacTests(unittest.TestCase):
             self.assertEqual(sent[-1], dict(type='runtime_ids', run_id='g4_fixture', runId=501, stepRunId=701))
 
     def test_uncertain_http_and_preflight_mismatch_never_retry(self):
-        for fail in ('http', 'image', 'script', 'clock'):
+        for fail in ('http', 'image', 'script', 'clock', 'attempt', 'source_revision'):
             with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
                 sent = self.exercise(Path(tmp), fail)
                 self.assertFalse(any(x['type'] == 'runtime_ids' for x in sent))
@@ -258,6 +329,8 @@ class PiTests(unittest.TestCase):
             p.mkdir(mode=0o700)
         for n, raw in (('gateway.yaml', b'fixture-config'), ('token', b'SYNTHETIC_ROBOT_TOKEN'), ('ca.pem', b'public CA')):
             g4.write_new(private / n, raw)
+        if fault == 'enrolled':
+            g4.write_new(root / 'one-shot.enrolled', b'previous enrollment')
         output = io.BytesIO()
         now = [0.0]
         calls = []
@@ -278,7 +351,9 @@ class PiTests(unittest.TestCase):
             if args[:2] == ('image', 'inspect'):
                 return g4.encode(dict(Id=g4.IMAGE, Os='linux', Architecture='arm64', RootFS=dict(Layers=[]),
                     Config=dict(User='ubuntu', Cmd=['--help'], Entrypoint=['/opt/robot-gateway/gateway-entrypoint.sh'],
-                                Labels={'org.hsmibot.profile':'G4_WAIT_1S_ONLY'})))
+                                Labels={'org.hsmibot.profile':'G4_WAIT_1S_ONLY',
+                                    'org.opencontainers.image.revision':
+                                    'wrong-revision' if fault == 'image-revision' else 'c' * 40})))
             if args[0] == 'ps':
                 return b''
             if args[0] == 'run':
@@ -297,6 +372,9 @@ class PiTests(unittest.TestCase):
                 self.make_db(root / 'state/realtime.sqlite3', auth, unacked=fault == 'unacked')
                 live[0] = True
                 stored_logs[0] = logs()
+                if fault == 'child-exit':
+                    live[0] = False
+                    stored_logs[0] = b'G4_RUNTIME_FAILED; ERROR_TYPE=ValueError; ERROR_AT=fixture.py:7; STATE_PRESERVED\n'
                 if fault == 'start':
                     raise subprocess.TimeoutExpired('docker', 3)
                 return cid.encode()
@@ -328,9 +406,12 @@ class PiTests(unittest.TestCase):
             return packet
         def sleep(_):
             now[0] += 12.5  # Two monitor passes, including replayed initial false log.
-        with mock.patch.multiple(g4, ROOT=root, PRIVATE=private, MEDIA=media, REPO=Path.cwd()), \
+        with mock.patch.multiple(g4, ROOT=root, PRIVATE=private, MEDIA=media, REPO=Path.cwd(),
+                SOURCE_REVISION='c' * 40, ATTEMPT='fresh', IMAGE='sha256:' + 'b' * 64), \
                 mock.patch.object(g4, 'docker', side_effect=docker), \
-                mock.patch.object(g4, 'command', return_value=b''), \
+                mock.patch.object(g4, 'docker_logs', side_effect=lambda cid, **kw: stored_logs[0]), \
+                mock.patch.object(g4, 'command', side_effect=lambda args: b'c' * 40
+                    if args[:2] == ('/usr/bin/git', 'rev-parse') else b''), \
                 mock.patch.object(g4, 'tls_check', return_value=dict(tls='fixture')), \
                 mock.patch.object(g4, 'packet_read', side_effect=packet_read), \
                 mock.patch.object(g4.time, 'monotonic', side_effect=lambda: now[0]), \
@@ -338,13 +419,18 @@ class PiTests(unittest.TestCase):
                 mock.patch.object(g4.signal, 'signal'), \
                 mock.patch.object(g4.select, 'select', return_value=([1], [], []) if fault == 'disconnect' else ([], [], [])):
             if fault:
-                with self.assertRaises((g4.Refused, subprocess.TimeoutExpired)):
+                with self.assertRaises((g4.Refused, subprocess.TimeoutExpired, FileExistsError)):
                     g4.pi_session(io.BytesIO(), output)
             else:
                 g4.pi_session(io.BytesIO(), output)
             self.assertTrue((root / 'one-shot.enrolled').is_file())
             self.assertFalse(live[0])
-            self.assertEqual(sum(x[0] == 'start' for x in calls), 0 if fault in ('late','bad-id','drift') else 1)
+            self.assertEqual(sum(x[0] == 'start' for x in calls),
+                0 if fault in ('late','bad-id','drift','enrolled','image-revision') else 1)
+            if fault == 'enrolled':
+                self.assertEqual((root / 'one-shot.enrolled').read_bytes(), b'previous enrollment')
+            if fault == 'child-exit':
+                self.assertEqual(list((root / 'evidence').glob('*/runtime.log'))[0].read_bytes(), stored_logs[0])
             if (private / 'authorization.json').exists():
                 self.assertEqual(stat.S_IMODE((private / 'authorization.json').stat().st_mode), 0)
             if any(x[0] == 'start' for x in calls):
@@ -376,7 +462,8 @@ class PiTests(unittest.TestCase):
             self.assertNotIn('SYNTHETIC_ROBOT_TOKEN', json.dumps(events))
 
     def test_late_bad_response_config_drift_start_uncertainty_loss_and_missing_ack_fail_closed(self):
-        for fault in ('late','bad-id','drift','start','disconnect','readiness','unacked'):
+        for fault in ('late','bad-id','drift','start','disconnect','readiness','unacked',
+                      'child-exit','enrolled','image-revision'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 self.exercise(Path(tmp), fault)
 
