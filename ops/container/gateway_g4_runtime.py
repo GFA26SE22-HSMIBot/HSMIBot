@@ -134,6 +134,24 @@ def main(argv):
 if __name__ == '__main__':
     try:
         sys.exit(main(sys.argv[1:]))
-    except Exception:
-        print('G4_RUNTIME_FAILED; STATE_PRESERVED', file=sys.stderr)
+    except Exception as exc:
+        tb = exc.__traceback__
+        while tb is not None and tb.tb_next is not None:
+            tb = tb.tb_next
+
+        location = "unknown:0"
+        if tb is not None:
+            location = (
+                f"{Path(tb.tb_frame.f_code.co_filename).name}:"
+                f"{tb.tb_lineno}"
+            )
+
+        print(
+            f"G4_RUNTIME_FAILED; "
+            f"ERROR_TYPE={type(exc).__name__}; "
+            f"ERROR_AT={location}; "
+            f"STATE_PRESERVED",
+            file=sys.stderr,
+            flush=True,
+        )
         sys.exit(70)
