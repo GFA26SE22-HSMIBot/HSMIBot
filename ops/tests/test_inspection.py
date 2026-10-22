@@ -60,6 +60,16 @@ def passive_write_guard(test, calls):
         for name in mutations:
             if hasattr(os, name):
                 stack.enter_context(mock.patch.object(os, name, side_effect=AssertionError('filesystem mutation')))
+        # Python 3.10 pathlib caches I/O functions on its accessor. Intercept that
+        # boundary too; patching os/io alone otherwise permits pathlib writes.
+        accessor = getattr(Path, '_accessor', None)
+        if accessor is not None:
+            stack.enter_context(mock.patch.object(accessor, 'open',
+                side_effect=AssertionError('forbidden I/O')))
+            for name in mutations:
+                if hasattr(accessor, name):
+                    stack.enter_context(mock.patch.object(accessor, name,
+                        side_effect=AssertionError('filesystem mutation')))
         yield
 
 

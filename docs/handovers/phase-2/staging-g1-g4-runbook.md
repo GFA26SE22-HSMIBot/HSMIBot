@@ -7,8 +7,10 @@ container is modified. G4 uses one child with the real Gateway and existing
 WAIT-only Agent; G1 starts only the real Gateway. Both stop at authorization
 expiry without removing their container/state.
 
-Before approving a window, approve/build/load and attest separate immutable image
-IDs. The G1 recipe is `docker/robot-gateway-staging.Dockerfile`; the G4 recipe is
+The 2026-10-22 native Pi builds and offline verification are recorded in
+[g1-g4-build-verification-2026-10-22.md](g1-g4-build-verification-2026-10-22.md).
+Live runtime and dispatch still need separate explicit approval. Before a window,
+select the recorded separate immutable image IDs. The G1 recipe is `docker/robot-gateway-staging.Dockerfile`; the G4 recipe is
 `docker/robot-gateway-g4-staging.Dockerfile`. Existing local resolver/build guards
 still apply. Verify exact source revision, Python 3.10/ARM64 imports, pinned
 dependencies and actual image contents; no image IDs are invented here.
@@ -33,14 +35,30 @@ graph check. Do not launch stationary bringup or normal robot-up/Agent/hardware.
 
 ## Select exact inputs and capture pre-run evidence
 
-Use this in a new Bash shell. Set `STAGING_PROFILE=g1` for G1, or `g4` only for an
+Use this in a new Bash shell. The built IDs are:
+
+```bash
+export G1_IMAGE_ID=sha256:2b5e5ae2e5438742f87468153e3b8f933456814321c3f218b6494b4cfbf5eeb5
+export G4_IMAGE_ID=sha256:854c4f58c3a3a7f8424fbf30e6c4f7ca857851826a4e632d72376c87233d7f93
+```
+
+For G4, complete static preparation before the **separately approved** Backend
+wait-probe trigger. That trigger creates/starts the runs and arms only a 30-second
+gate. Immediately bind the response's `runId` / `stepRunId` as
+`workflow-run:<runId>` / `step-run:<stepRunId>`, generate fresh authorization, then
+launch the image within that gate and the actual queued-command expiry. Do not
+use fixture `workflow_id=1` / `task_step_id=1` as wire IDs. Do not start G4 with
+invented runtime IDs. Exact trigger and authorization commands are in the build
+verification report linked above. No second trigger or blind retry is permitted.
+
+Set `STAGING_PROFILE=g1` for G1, or `g4` only for an
 approved G4 window. Set the matching image variable to its approved full local
 image ID. The shell variables below are reused by the remaining blocks.
 
 ```bash
 set -euo pipefail
 umask 077
-STAGING_PROFILE=g1
+STAGING_PROFILE=${STAGING_PROFILE:-g1}
 case "$STAGING_PROFILE" in
   g1)
     STAGING_IMAGE_ID=${G1_IMAGE_ID:?Approved G1 full image ID required}
@@ -118,16 +136,20 @@ docker --host unix:///var/run/docker.sock logs --timestamps "$STAGING_CID" > "$E
 ```
 
 For G1, review ONLINE negotiation and backend `commands_ready=false`; do not
-dispatch anything. For G4, require fresh `g4_agent_readiness` with `ready=true`
-for the approved IDs plus ONLINE/backend readiness evidence before a **separately
-approved** real backend dispatch. Send only that one CONDITION/WAIT request with
+dispatch anything. For G4, require the matching `g4_agent_readiness` true transition, current ONLINE
+session, and fresh Backend-observed `commands_ready=true` heartbeat for that
+session. Local proof refreshes each executor iteration; the log records only
+transitions. The separately approved wait-probe already authorizes its one
+automatic dispatch after resume/readiness; there is no second manual dispatch.
+The Backend must send only that one CONDITION/WAIT request with
 integer duration 1, optionally the existing reason enum. Do not send cancel,
 another ID, ROS CLI requests or a manual fake publisher. Observe actual correlated
 SUCCEEDED output and backend durable ACK; no retry if delivery is uncertain.
 
-The repository does not define a verified backend HTTP trigger/export API. Use
-the backend's reviewed operator workflow for the approved workflow/step IDs;
-no invented curl endpoint or message-injection command is supplied. Record its
+The read-only Backend snapshot now verifies the staging trigger
+`POST /api/houses/1/robot-realtime/wait-probe` with `{"workflowId":1}`.
+Use the exact approved procedure in the build verification report. Backend
+receipt/history export remains an operator workflow; do not inject WSS messages. Record its
 sanitized hello/resume, heartbeat, dispatch/ACK, correlated result and result ACK
 evidence without bearer headers. Local G4 readiness is explicit even though the
 unchanged wire schema requires `agent_readiness=UNKNOWN`.

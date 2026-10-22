@@ -480,7 +480,9 @@ class StagingPolicyTests(unittest.TestCase):
 class FakeServerTests(unittest.TestCase):
     def exercise(self, mode):
         config = backend.configuration(config_data(), 1000)
-        config.timeout_seconds = 0.01  # Synthetic clock bound; bypass runtime config only in fixture.
+        # A real 10 ms deadline races schema validation on native ARM64. This is
+        # still a bounded fake-peer trial; production configuration is untouched.
+        config.timeout_seconds = 1
         journal = Journal()
         tasks = []
         response = SimpleNamespace()

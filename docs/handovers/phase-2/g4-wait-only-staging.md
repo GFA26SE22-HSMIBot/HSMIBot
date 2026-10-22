@@ -1,5 +1,10 @@
 # G4_WAIT_1S_ONLY preparation
 
+2026-10-22 update: native ARM64 images are built and import/content verified; see
+[build verification and live preparation](g1-g4-build-verification-2026-10-22.md).
+Earlier no-build statements below describe the original preparation milestone.
+Live runtime remains unexecuted.
+
 G1 was reviewed, reran 385 offline tests, passed credential-pattern and immutable
 production launcher checks, and was committed as `c397a1a`. G4 is a separate
 opt-in policy on `feat/robot-ops-bringup`. No image, Docker/ROS/Gateway/Agent

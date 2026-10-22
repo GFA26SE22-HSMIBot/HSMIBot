@@ -1,0 +1,354 @@
+{
+  "date": "2026-10-22",
+  "build_source_revision": "f1abe7d6371221fe212743e64e915d3e234aa911",
+  "image_attestation": {
+    "g1": {
+      "Id": "sha256:2b5e5ae2e5438742f87468153e3b8f933456814321c3f218b6494b4cfbf5eeb5",
+      "RepoTags": [
+        "gfa26se22-hsmibot-gateway:g1-staging-f1abe7d63712"
+      ],
+      "RepoDigests": [
+        "gfa26se22-hsmibot-gateway@sha256:2b5e5ae2e5438742f87468153e3b8f933456814321c3f218b6494b4cfbf5eeb5"
+      ],
+      "Os": "linux",
+      "Architecture": "arm64",
+      "Descriptor": {
+        "mediaType": "application/vnd.oci.image.index.v1+json",
+        "digest": "sha256:2b5e5ae2e5438742f87468153e3b8f933456814321c3f218b6494b4cfbf5eeb5",
+        "size": 856
+      },
+      "RootFS": {
+        "Type": "layers",
+        "Layers": [
+          "sha256:9a355ff6975d1085f6e6db84acabe804ee5500cdbb5118523220e2ff35d2e2ea",
+          "sha256:09217fc9866a29185f4fe8a52e3710b51148baeb6285d6fa3023489c8dea3bdb",
+          "sha256:a4919871aed0d4c44f8028c719bf358127578adefffabb067ffd1dafef1f92ca",
+          "sha256:7d4febc2d10eacbc08cf63f59392469a723ffc304cd8c0b0aef529bbea9811de",
+          "sha256:a330493401dfe417a1269eff5605584cd65acabcff1fca6bb6677fe6dd8534e1",
+          "sha256:271c49778fd5aef290e475899a90e0120b3a1d4fb3b1664e00c618ec4e2e8f4e",
+          "sha256:27d534870909675720025ed13848226f6f7d9b4bd25579ff369028aa341437da",
+          "sha256:3701d77d2f35286e68cc69b0020c134edaee396471c7e2561166b84451d1edb0",
+          "sha256:67d723645b432c5147c3a3139d4ac74360192df40c39e9f27fa1bf0f7e0c9530",
+          "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+          "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+          "sha256:6b4725ed0d1f3a475553b430e747cb44c57cccb6c9f24181457ed14aead8270a",
+          "sha256:cbf54d0f7569692239f72f3da55db3387322d10f1076a35b2ee28405646949f3",
+          "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+          "sha256:c363eba4e446ef43513ff2856386e921f5f14a19159dee5fef0e008845b6261e",
+          "sha256:4c5af5d6e2e33da17ad091b692566130daf1b808ccca07d2d9e1ae6b334459fb",
+          "sha256:38b69a211b94ebad89ba5195af3ad75c5b41d172556a4e2d7bd0e9fe973edc33",
+          "sha256:77f892b3646dba9cca65c98fb26203d18abbb7a1832250898dbc64f17673fa0d",
+          "sha256:8885c0ea0cfcf570d9b3c839ff7af6dfb50b733baeef508c1b4a3a61e004da3c",
+          "sha256:5fc34614de164d22cda1167e3abf897469edc5a718ecbfd00f7d53532be955a1",
+          "sha256:89104fec12518a1b4da7c71be6b0ee87a9294850b2ead949c5b188786e2cc4fb",
+          "sha256:71ecfd2dd85695ddd65e42a6e4000c8f6acecf00392f40086f959a81624184fa",
+          "sha256:c591de136ef3312d97a7cfbd6567c38e5d3899739f06038a4cb047bd2167da8b",
+          "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+          "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+          "sha256:05210469c1f8a5739c5fd19c7e1e7308f54e087bc27df7bc71ede11f55fb4caa",
+          "sha256:5359d1591f3870453ea7ed1263c62c1b60cf63e2822bd9806ebb3307d8b8815d"
+        ]
+      },
+      "config": {
+        "User": "ubuntu",
+        "Env": [
+          "ROS_DOMAIN_ID=0",
+          "MACHINE_TYPE=MentorPi_Mecanum",
+          "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+          "DEBIAN_FRONTEND=noninteractive",
+          "LANG=en_US.UTF-8",
+          "LC_ALL=en_US.UTF-8",
+          "PYTHONDONTWRITEBYTECODE=1",
+          "PYTHONNOUSERSITE=1"
+        ],
+        "Entrypoint": [
+          "/opt/robot-gateway/gateway-entrypoint.sh"
+        ],
+        "Cmd": [
+          "--help"
+        ],
+        "WorkingDir": "/opt/robot-gateway",
+        "Labels": {
+          "org.hsmibot.profile": "SB02C_WAIT_ONLY",
+          "org.hsmibot.supported_profiles": "SB02C_WAIT_ONLY,G1_CONNECT_ONLY",
+          "org.opencontainers.image.revision": "f1abe7d6371221fe212743e64e915d3e234aa911",
+          "org.opencontainers.image.version": "22.04"
+        },
+        "ArgsEscaped": true,
+        "Shell": [
+          "/bin/bash",
+          "-e",
+          "-o",
+          "pipefail",
+          "-c"
+        ]
+      }
+    },
+    "g4": {
+      "Id": "sha256:854c4f58c3a3a7f8424fbf30e6c4f7ca857851826a4e632d72376c87233d7f93",
+      "RepoTags": [
+        "gfa26se22-hsmibot-gateway:g4-staging-f1abe7d63712"
+      ],
+      "RepoDigests": [
+        "gfa26se22-hsmibot-gateway@sha256:854c4f58c3a3a7f8424fbf30e6c4f7ca857851826a4e632d72376c87233d7f93"
+      ],
+      "Os": "linux",
+      "Architecture": "arm64",
+      "Descriptor": {
+        "mediaType": "application/vnd.oci.image.index.v1+json",
+        "digest": "sha256:854c4f58c3a3a7f8424fbf30e6c4f7ca857851826a4e632d72376c87233d7f93",
+        "size": 856
+      },
+      "RootFS": {
+        "Type": "layers",
+        "Layers": [
+          "sha256:9a355ff6975d1085f6e6db84acabe804ee5500cdbb5118523220e2ff35d2e2ea",
+          "sha256:09217fc9866a29185f4fe8a52e3710b51148baeb6285d6fa3023489c8dea3bdb",
+          "sha256:a4919871aed0d4c44f8028c719bf358127578adefffabb067ffd1dafef1f92ca",
+          "sha256:7d4febc2d10eacbc08cf63f59392469a723ffc304cd8c0b0aef529bbea9811de",
+          "sha256:a330493401dfe417a1269eff5605584cd65acabcff1fca6bb6677fe6dd8534e1",
+          "sha256:271c49778fd5aef290e475899a90e0120b3a1d4fb3b1664e00c618ec4e2e8f4e",
+          "sha256:27d534870909675720025ed13848226f6f7d9b4bd25579ff369028aa341437da",
+          "sha256:3701d77d2f35286e68cc69b0020c134edaee396471c7e2561166b84451d1edb0",
+          "sha256:67d723645b432c5147c3a3139d4ac74360192df40c39e9f27fa1bf0f7e0c9530",
+          "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+          "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+          "sha256:6b4725ed0d1f3a475553b430e747cb44c57cccb6c9f24181457ed14aead8270a",
+          "sha256:cbf54d0f7569692239f72f3da55db3387322d10f1076a35b2ee28405646949f3",
+          "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+          "sha256:c363eba4e446ef43513ff2856386e921f5f14a19159dee5fef0e008845b6261e",
+          "sha256:4c5af5d6e2e33da17ad091b692566130daf1b808ccca07d2d9e1ae6b334459fb",
+          "sha256:38b69a211b94ebad89ba5195af3ad75c5b41d172556a4e2d7bd0e9fe973edc33",
+          "sha256:77f892b3646dba9cca65c98fb26203d18abbb7a1832250898dbc64f17673fa0d",
+          "sha256:8885c0ea0cfcf570d9b3c839ff7af6dfb50b733baeef508c1b4a3a61e004da3c",
+          "sha256:5fc34614de164d22cda1167e3abf897469edc5a718ecbfd00f7d53532be955a1",
+          "sha256:89104fec12518a1b4da7c71be6b0ee87a9294850b2ead949c5b188786e2cc4fb",
+          "sha256:71ecfd2dd85695ddd65e42a6e4000c8f6acecf00392f40086f959a81624184fa",
+          "sha256:c591de136ef3312d97a7cfbd6567c38e5d3899739f06038a4cb047bd2167da8b",
+          "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+          "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+          "sha256:d5d81c9341a25df2a9acbe43db68d35b47e127b266b1328a5c694f219e1e731c",
+          "sha256:9f82bce0767b81753fbf5f67d18dff5fc499665e114e5a7544d7c63ef6056b42",
+          "sha256:033bc5ae2dc6effabd3849768a4d286cb11c2b909bd02b4a794f4169d9b18c85",
+          "sha256:0a7fdad8df5dbc1e20ddafed9a93bce3e4847a0b031558fb49efb77a26a7313b",
+          "sha256:c657eda829a43aba8917e2bde9bb419d847d0b4ce69d96136e8389f1470d7c2b",
+          "sha256:f5566de82ccce0aab7547f146766dc53a705e1317bc276f80b8e52a312eaad2a"
+        ]
+      },
+      "config": {
+        "User": "ubuntu",
+        "Env": [
+          "ROS_DOMAIN_ID=0",
+          "MACHINE_TYPE=MentorPi_Mecanum",
+          "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+          "DEBIAN_FRONTEND=noninteractive",
+          "LANG=en_US.UTF-8",
+          "LC_ALL=en_US.UTF-8",
+          "PYTHONDONTWRITEBYTECODE=1",
+          "PYTHONNOUSERSITE=1"
+        ],
+        "Entrypoint": [
+          "/opt/robot-gateway/gateway-entrypoint.sh"
+        ],
+        "Cmd": [
+          "--help"
+        ],
+        "WorkingDir": "/opt/robot-gateway",
+        "Labels": {
+          "org.hsmibot.profile": "G4_WAIT_1S_ONLY",
+          "org.opencontainers.image.revision": "f1abe7d6371221fe212743e64e915d3e234aa911",
+          "org.opencontainers.image.version": "22.04"
+        },
+        "ArgsEscaped": true,
+        "Shell": [
+          "/bin/bash",
+          "-e",
+          "-o",
+          "pipefail",
+          "-c"
+        ]
+      }
+    }
+  },
+  "import_and_content_verification": {
+    "g1": {
+      "profile": "g1",
+      "python": "3.10.12 (main, Aug 31 2026, 10:18:17) [GCC 11.4.0]",
+      "machine": "aarch64",
+      "uid": 1000,
+      "pinned_dependencies": {
+        "websockets": "16.1.1",
+        "jsonschema": "4.25.1",
+        "attrs": "26.1.0",
+        "jsonschema-specifications": "2025.9.1",
+        "referencing": "0.37.0",
+        "rpds-py": "0.30.0",
+        "typing_extensions": "4.16.0"
+      },
+      "verified_files": {
+        "staging/gateway_staging.py": "83c621bc501cf8bc258349c3c7761302eacb8af454222f3c30eb68b32bad2c1c",
+        "staging/gateway-staging-entrypoint.sh": "cb7e03381c78b7fd7c6d65a3752e346b6e23b86be47b84d5429a0c2cbf0e8b1b"
+      },
+      "gateway_module": "/opt/robot-gateway/install/robot_gateway/lib/python3.10/site-packages/robot_gateway/node.py",
+      "services_started": false
+    },
+    "g4": {
+      "profile": "g4",
+      "python": "3.10.12 (main, Aug 31 2026, 10:18:17) [GCC 11.4.0]",
+      "machine": "aarch64",
+      "uid": 1000,
+      "pinned_dependencies": {
+        "websockets": "16.1.1",
+        "jsonschema": "4.25.1",
+        "attrs": "26.1.0",
+        "jsonschema-specifications": "2025.9.1",
+        "referencing": "0.37.0",
+        "rpds-py": "0.30.0",
+        "typing_extensions": "4.16.0"
+      },
+      "verified_files": {
+        "staging/gateway_staging.py": "83c621bc501cf8bc258349c3c7761302eacb8af454222f3c30eb68b32bad2c1c",
+        "staging/gateway-staging-entrypoint.sh": "cb7e03381c78b7fd7c6d65a3752e346b6e23b86be47b84d5429a0c2cbf0e8b1b",
+        "staging/gateway_g4_policy.py": "118fa45d8a0234d0e59679a90c6c359428e7794615b62f68394b50691d544ec9",
+        "staging/gateway_g4_runtime.py": "84bc01a96893ec17e2ae70f0fd5be1625be5ee3341578a5bd00ef073c856a749",
+        "g4-agent/robot_agent/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "g4-agent/robot_agent/models.py": "631f8aef056d1d98e682c0afb390a8109cb1f1c62076d2cd8875eb28fbf73bc2",
+        "g4-agent/robot_agent/dispatcher.py": "99ab5a3930db43487f4c07612ce9a2a2f7dfa24a1bcec2221e9ff4286183e463",
+        "g4-agent/robot_agent/registry.py": "d472dfba9b511b4c82fe5ac7029115d183e7d7dc9fb1ffbe67d5d86db28520bc",
+        "g4-agent/robot_agent/request_pipeline.py": "ed081d8ad8dce10156138ade18a80c05be63881d4229973821ebc8f63be7027f",
+        "g4-agent/robot_agent/isolated_wait.py": "454aa8349929ef5fbb98497715d41c402b5d0a5ec6d40de3d79775acaa776ab4",
+        "g4-agent/robot_agent/wait_only_test_node.py": "5abf155cc1640c76d47aa1c022591e67365372bec4ad0488c08e770206479694",
+        "g4-agent/robot_agent/steps/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "g4-agent/robot_agent/steps/base.py": "86d1da294c87bddfd1e5497b58b768f6087ee803f802a068963830c12863d400",
+        "g4-agent/robot_agent/steps/condition.py": "ee3835ff6761594aad9c550eb590600f4ccd3dff136da92af624aba3cecac0ee"
+      },
+      "gateway_module": "/opt/robot-gateway/install/robot_gateway/lib/python3.10/site-packages/robot_gateway/node.py",
+      "services_started": false
+    }
+  },
+  "gateway_installed_file_hashes": {
+    "map_store.py": "03e56dd508425dd612fc230c5e02a6018f1aef7685daf716cc93baf4fa69f921",
+    "map_catalog.py": "d1ddfff5d03ac011fbd1a8ad0197d96da29aed90569026c8d51ff92b06b42d23",
+    "realtime_protocol.py": "e33534a1d840dc7c8fc91a7e389c07c89c332dbc3ead737e7f8a493b0a304393",
+    "map_protocol.py": "98557a6dbeaf780e2f325872c281df76afa921dfd26b139dd1c59f3803b9811c",
+    "events.py": "d60e02a24be27c6aee926fd9cf150690cd2e82797b1436d58d125867c46cb5a6",
+    "upload_client.py": "2766c3418381344498412dfb659acf9d8d5b0742af757252c84a0c55e3fd2248",
+    "store.py": "40880dfadfda50b07cac47979f6501d31f95d2a6ad846a79d94da239913daa1d",
+    "map_extension.py": "7e33b56bba4fd12affcb5340af306311fc457aef4db2219e3c80eecf436071eb",
+    "cli.py": "d76cc12c5d3ed9a3574a06cefdb161d868f59022e5d56168d422d767b647545b",
+    "service.py": "10c5cf5e367557edb5f003b9ea08ca3020b4c44b1fda4373e21d483b32a71e44",
+    "config.py": "cbe9c74852d47e408e1b2a70c6481bc760c0582263e95c31c62f0c6948e4db99",
+    "realtime_journal.py": "703116f8eb95f454b207d4c07b2f542723668a972c4521c82e0a82a6d24561bf",
+    "realtime_transport.py": "dd11a8759b03a085ed0001ae2e7949fabc30e129d4d8cd1eee5b2ed344ea4259",
+    "realtime_session.py": "bf76d1df9a31e66060000891dc678b7e72caba846289aecaffa8e5a5b8c4a6e0",
+    "worker.py": "9decf436f2a500b3bd84be5fef914878be058bdce5baed438f57aa91c891f1b6",
+    "node.py": "6f204556f350ee969bf9a9e782562b6385752f2cb96759d83538cf12bd9ff366",
+    "map_models.py": "a0ec43d6b4723109b9be571f862d4bfe04a52cc51e13021d496faacf627ce783",
+    "map_ros.py": "49042ee43303731233c7d2c78a9602354fbd7f0b028e9b0136f91640560ddd1a",
+    "__init__.py": "8bfc302ecabe815055596c24181a418e3f77ab24a5385110bab03215c16c4562",
+    "media_paths.py": "ac3978814949fcd18c42fe66c15f7c633338bc69a964f96d15d42040e51171e3",
+    "realtime_store.py": "bb32d7d96511d33a65d61770a2e78b9f683f84ad76150e5030052b0b8e6c79ac",
+    "ros_bridge.py": "e3584b9353b2678536a937ace739fe502e07fd034868e21a99ae54854b69bc4f",
+    "protocol/realtime-v1.schema.json": "7dfbed4e0e80d2b2584696f8498e47b41d11d2bc4d7a8d19b693a6d262c3f33b",
+    "protocol/realtime-v1.examples.json": "a550f522c12d752537dd0f77449ef4577aae9534af37fadf484fbb964b2e6a58",
+    "protocol/map-zone-v1.examples.json": "9c895427985d5aee9e720d4e5f53a6047e890be94e731e7153bdcc5886c01ed1",
+    "protocol/map-zone-v1.schema.json": "f9b5dbc67fc6943fd3c64ec2f7b50a92e7886a4107972dde785f732c9e94515e"
+  },
+  "backend_contract": {
+    "snapshot_sha256": "8f6af229eb9ce36b2a59253eb5883db3249f1b8a9afef626da7708b03ee03ba8",
+    "schema_sha256": "7dfbed4e0e80d2b2584696f8498e47b41d11d2bc4d7a8d19b693a6d262c3f33b",
+    "identical_schema": true,
+    "gateway_validated_backend_fixtures": {
+      "08-command-status.json": "PASS",
+      "09-step-result.json": "PASS",
+      "10-dispatch-ack.json": "PASS"
+    },
+    "backend_head_as_supplied": "7e26be2",
+    "includes_commit_as_supplied": "a8c333933617f750c965b81979db8d6817f6b934",
+    "snapshot_scope": "selected Java sources, contract documentation, schema and 3 fixtures; no Git history or complete Java build"
+  },
+  "backend_source_hashes": {
+    "docs/robot-realtime-g2.md": "039098ab32b9201cf411fcec27ae5810d193d7bdbaabe9e5b564e4e0a7c13579",
+    "src/main/java/com/hsmibot/robotgateway/realtime/RobotRealtimeWebSocketConfig.java": "a7c306868bed23a3bef2b3b00f2d22755fc6ad393408d52ae629ccaf7ba833af",
+    "src/main/java/com/hsmibot/robotgateway/realtime/RobotRealtimeStagingWaitService.java": "dca53e0237e335f73fe2ecd31750bd00b6c406f891271b438a3a348ef310d67b",
+    "src/main/java/com/hsmibot/robotgateway/realtime/RobotRealtimeStagingWaitPolicy.java": "a8e50bc6612977fa54effb8c73ae32beaa1d52812f654ea1b38beb85588fb0ce",
+    "src/main/java/com/hsmibot/robotgateway/realtime/RobotRealtimeStagingWaitController.java": "01f352e65863b5d6627cffa8f3d9ae9c6ef3b488bdbb63d51fd1a8c2d2291b6f",
+    "src/main/java/com/hsmibot/robotgateway/realtime/RobotRealtimeSettings.java": "41408af6214841442e87ef18f4ab16e99daed9d516a7932220b813c9f31dc39e",
+    "src/main/java/com/hsmibot/robotgateway/realtime/RobotRealtimeSessionHandler.java": "0e7365b99af944f01f145298b564746121a4c967857f143d9cb415a95f6341ba",
+    "src/main/java/com/hsmibot/robotgateway/realtime/RobotRealtimeRegistry.java": "fd502a07addbfe9c1697f205af3d7d4c3266f0d1ac155a4d5527236abe7525ed",
+    "src/main/java/com/hsmibot/robotgateway/realtime/RobotRealtimeReceiptStore.java": "5460cce7cebf1035dd1657ab4bb539e3c96994afb1d45b7128e877b44ae7ed38",
+    "src/main/java/com/hsmibot/robotgateway/realtime/RobotRealtimeHandshakeAuth.java": "e0c6c29b182046430441dec08818e3179fa866ea5fb7f0781e2884f291b1dd6d",
+    "src/main/java/com/hsmibot/robotgateway/realtime/RobotRealtimeCodec.java": "091c14836095fd07b8c7ad677098a4713feea232b3e1e582004379a883354dc8",
+    "src/main/java/com/hsmibot/workflow/service/RobotGatewayService.java": "61eb50358d6772bbcfb94de2798bfc535ea34f5a795adffa5b0f6de2282d6b73",
+    "src/test/resources/robot-realtime-contract/realtime-v1.schema.json": "7dfbed4e0e80d2b2584696f8498e47b41d11d2bc4d7a8d19b693a6d262c3f33b",
+    "src/test/resources/robot-realtime-contract/10-dispatch-ack.json": "1771482655302455d7704ebce0b00df800bcb53678f4320b78fa1be80a95c6f4",
+    "src/test/resources/robot-realtime-contract/09-step-result.json": "f3d18ed95e73e467a3bc8932cd8ca02c6a59f2b4a5a7912235eeecdec2cf3329",
+    "src/test/resources/robot-realtime-contract/08-command-status.json": "c6e0e8e3df4ea05a7944e3e56758f39546090ead86f8e121da9186c7ec95bfcb"
+  },
+  "regression": {
+    "host_python": "3.13",
+    "host_tests": 410,
+    "host_result": "PASS",
+    "native_python": "3.10.12",
+    "native_platform": "linux/arm64",
+    "native_tests": 410,
+    "native_result": "PASS",
+    "native_test_CA": "Explicit read-only public CA fixture; no network",
+    "earlier_native_profile_tests": 136,
+    "harness_changes": "Cached pathlib I/O intercepted for Python 3.10; fake peer deadline 1 s instead of 10 ms; no runtime changes"
+  },
+  "preservation": {
+    "existing_containers_unchanged": true,
+    "existing_containers_stopped": 6,
+    "running_containers": 0,
+    "immutable_file_hashes_unchanged": true,
+    "temporary_oci_directories_remaining": 0
+  },
+  "raw_evidence_directory": "/tmp/g1-g4-build-20261022",
+  "live_executed": false,
+  "raw_evidence_sha256": {
+    "preservation.json": "61b2680e6639cd7b00acfcad94aab84f0948a6e91cb85854713d95ba569a263a",
+    "containers.final": "4f6800e42d6df14dd7f335522a0f10ac4c791754f424607bd77edfb8e9f2c773",
+    "offline-final2.log": "9bff234bb64b7b5825acf147e84e8b4e32573a277ed53287e129198d3820d98a",
+    "offline-arm64-py310-final2.log": "b3f03b0ea15aee1af1aa784a80c61e76ac9ad4a8e0eebfed1f4ae85b9608071f",
+    "offline-arm64-py310-final.log": "ffc0911f99e7f9b5eb1c61d8c21d78b92b54cbde3bb865c5d3cfc72bad21361d",
+    "offline-final.log": "4bc4bb8ff6a74dd0a1821bd10d9846190831b396a718f7fab70a55ad4ac2ba8e",
+    "documentation-validation.txt": "39ca05cf91550802833485ce8a2b590ec24194d73583264f5a45abd35f361f5a",
+    "fake-peer-unthrottled.log": "392865bed229cece899354198e937686f17d43278a58bdc5a3862d2564c821ff",
+    "offline-arm64-profiles.log": "f3eb347668610512a293e62732979ced96887cc7d3b92e98c883f0e2c507cd6b",
+    "offline-arm64-py310.log": "dff1bf64e4f35eb92995e9b2e51e1221ae26951eb70d0950ae09d33d2d93ecf6",
+    "backend-contract.json": "0b99da53f2a79975834e7d40f5f8d75962552d4cf5614265b68cb1bdd312e17a",
+    "invariants.after": "7234af414df2e618803a1e83957434a820bd18a77bfc3f9b3bdebea0a0854097",
+    "containers.after": "4f6800e42d6df14dd7f335522a0f10ac4c791754f424607bd77edfb8e9f2c773",
+    "image-attestation.json": "78f00635f177a828f285091467c96a65838cd13214b6c7867ad71fc266aba713",
+    "g4-verification.json": "4271b51c993a3ee42e3f48bbe9570e4c9747ec64ba9e91e694f2857fcd592ed2",
+    "g1-verification.json": "6f37815e687257680ce3b425f4513262eb7e2fd72121c27513b1b1bca014c365",
+    "policy-test.json": "8b7cbbdf4f2519eaa139ea5a418c8e1506542f9ef423aff1a01b5e849032ffbe",
+    "save-metadata.txt": "fb7ee8e4cb21612871c028c9e453769314d1ee8aa21ae544dbcaeca912a2c4c5",
+    "expected.json": "a39667896e35e356a97eed286bf2544356e534cf2e254a58e2ec9db5ee4710c1",
+    "offline.log": "910528a9ae2359793528e265dbfd6b1a8ce66d3627ecc585091c9eff1a9be5a9",
+    "offline-initial.log": "c8a86c4e437b1099ad39524eea5dd14c84224962760d66dc710882d0c5207e86",
+    "containers.before": "5228834a5ff88987f54e91e100b3f0cff7c4eccdd6035032df6576e63e76e979",
+    "invariants.before": "7234af414df2e618803a1e83957434a820bd18a77bfc3f9b3bdebea0a0854097",
+    "g4/image.json": "11c73eee08bd92bda86487009cb1143d21b1e8d683e877250c765fa47dcd253b",
+    "g4/metadata.json": "8dbdc13071a1a89f9d6f0569a146e942cff311870bee286ae241868a885bfefb",
+    "g4/build.log": "db88188ef0442cb4eff86c6b9fca03da01a439c408d0811f9cccb53e3aa2c603",
+    "g4/policy-negative.log": "01742417ae80cf8d45c2fb7a84e4eb98a44d613994c0210c52dfc71aa11b94b8",
+    "g4/source-policy.json": "994f8b203a18830e07fdc3e12b2954442ed6932ef5b998f718cafe60b3a3beaf",
+    "g4/parent-manifest.digest": "fd85b2098205459d480c81cbcf2ec43a8038fec5d35e3be8525d23987a27d2ef",
+    "g4/save.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "g4/preflight.json": "a165301966493fc80ada5c31619405c705815e58b0a3e0d14f4c348a44f3e3c2",
+    "g1-attempt2/image.json": "32626fbeb6a2855d379b40f07fee0abda84d98f2670a083fed22a8fe9385548f",
+    "g1-attempt2/metadata.json": "ce3e2b8c8c09d763c54c1f27989f2bfa0f69e6c39e4eb91c5f02f137cf43ad58",
+    "g1-attempt2/build.log": "c5ea7345783c35014727d7b77c8d6a2b0079262ea5c9b965bcf598326b94ffdb",
+    "g1-attempt2/policy-negative.log": "01742417ae80cf8d45c2fb7a84e4eb98a44d613994c0210c52dfc71aa11b94b8",
+    "g1-attempt2/source-policy.json": "994f8b203a18830e07fdc3e12b2954442ed6932ef5b998f718cafe60b3a3beaf",
+    "g1-attempt2/parent-manifest.digest": "fd85b2098205459d480c81cbcf2ec43a8038fec5d35e3be8525d23987a27d2ef",
+    "g1-attempt2/save.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "g1-attempt2/preflight.json": "2bbc57a3da18316b87acab0235fd3a94992575243ca07cbb4a5e0dd42ffed263",
+    "g1-debug/save.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "g1-debug/preflight.json": "75734d68e5d7dee349fbed1454b9a5dd51073eea6d19f1ca99e71288a61b5aab",
+    "g1/save.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "g1/preflight.json": "75734d68e5d7dee349fbed1454b9a5dd51073eea6d19f1ca99e71288a61b5aab"
+  }
+}
