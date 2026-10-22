@@ -18,12 +18,16 @@ from unittest import mock
 
 import test_g1_connect_only as g1
 from test_gateway_deployment import ROOT, config_module, load_launcher
-from test_isolated_wait_agent import fake_ros_agent, payload
+from test_isolated_wait_agent import fake_ros_agent, payload as isolated_payload
 from test_staging_backend import staging, wire
 
 with mock.patch.object(sys, 'path', [str(ROOT / 'ops/container'), *sys.path]):
     import gateway_g4_policy as policy
     import gateway_g4_runtime as runtime
+
+
+def payload(**kwargs):
+    return isolated_payload(**dict({'workflow_id': 'workflow-run:501', 'step_id': 'step-run:701'}, **kwargs))
 
 
 class G4PolicyTests(unittest.TestCase):
@@ -36,7 +40,7 @@ class G4PolicyTests(unittest.TestCase):
             (ROOT / 'ops/config/g4-wait-1s-gateway.yaml.example').read_text())
         self.mapping.update(realtime_token_file=str(self.token), realtime_ca_file=str(self.ca))
         self.auth = json.loads((ROOT / 'ops/config/g4-wait-1s-authorization.json.example').read_text())
-        self.auth.update(run_id='offline-g4', workflow_id='workflow-1', step_id='wait-1',
+        self.auth.update(run_id='offline-g4', workflow_id='workflow-run:501', step_id='step-run:701',
                          expires_at=wire.utc_timestamp(1500))
         self.environment['ROS_DOMAIN_ID'] = '200'
         self.args[6], self.args[8] = '/var/lib/robot-gateway-g4', '/var/lib/robot-gateway-g4-media'
@@ -80,6 +84,17 @@ class G4PolicyTests(unittest.TestCase):
             del changed[key]
             with self.subTest(missing=key), self.assertRaises(ValueError):
                 staging.validate_policy(self.mapping, changed, self.raw, self.environment, 1000, wire.epoch)
+
+    def test_only_positive_backend_runtime_id_prefixes_are_accepted(self):
+        self.check()
+        for key, value in (('workflow_id', '1'), ('step_id', '1'),
+                ('workflow_id', 'workflow-1'), ('step_id', 'wait-1'),
+                ('workflow_id', 'workflow-run:0'), ('step_id', 'step-run:01'),
+                ('workflow_id', 'workflow-run:-1'), ('step_id', 'step-run:9223372036854775808'),
+                ('workflow_id', 'workflow-run:501;echo'), ('step_id', 'step-run:701\n')):
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                staging.validate_policy(self.mapping, dict(self.auth, **{key: value}), self.raw,
+                                        self.environment, 1000, wire.epoch)
 
     def test_g1_state_wrong_mount_features_endpoint_and_command_flags_rejected(self):
         original = self.mapping.copy()
@@ -160,7 +175,7 @@ class G4ContractTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.now, self.mono = 1000, 10
         self.auth = dict(profile='G4_WAIT_1S_ONLY', run_id='g4-fixture',
-                         workflow_id='workflow-1', step_id='wait-1', expires_at=wire.utc_timestamp(1500))
+                         workflow_id='workflow-run:501', step_id='step-run:701', expires_at=wire.utc_timestamp(1500))
         self.config = config_module().Config(realtime_enabled=True, commands_enabled=True,
             realtime_url=staging.G1_URL, realtime_token_file='/offline/token', min_free_bytes=0,
             state_dir=str(Path(self.temp.name) / 'state'))
@@ -190,7 +205,7 @@ class G4ContractTests(unittest.TestCase):
                 self.assertEqual(row['state'], 'REJECTED')
                 self.assertIsNone(self.store.begin_publish(row['id'], 'session-1'))
         self.assertEqual(self.store.db.execute('SELECT count(*) FROM executions').fetchone()[0], 0)
-        cancel = self.message(kind='step.cancel', body={'workflow_id': 'workflow-1', 'step_id': 'wait-1'})
+        cancel = self.message(kind='step.cancel', body={'workflow_id': 'workflow-run:501', 'step_id': 'step-run:701'})
         row, _ = self.store.receive(cancel)
         self.assertEqual(row['error'], 'G4_CANCEL_FORBIDDEN')
 
@@ -267,7 +282,7 @@ class G4ContractTests(unittest.TestCase):
             agent._worker.run_next()
             handler._sleep.assert_called_once_with(1)
             result = agent.publications['/robot_agent/step_result'][-1]
-            self.assertEqual(result, dict(workflow_id='workflow-1', step_id='wait-1', status='SUCCEEDED',
+            self.assertEqual(result, dict(workflow_id='workflow-run:501', step_id='step-run:701', status='SUCCEEDED',
                 error=None, output=dict(action='WAIT', duration_seconds=1, reason='USER_INSPECTION')))
             event_id = self.store.ingest_ros('step.result', json.dumps(result))
             outbox = self.store.db.execute('SELECT * FROM outbox WHERE id=?', (event_id,)).fetchone()
@@ -347,7 +362,7 @@ class G4ContractTests(unittest.TestCase):
                 elif kind == 'robot.heartbeat':
                     heartbeats.append(msg['payload']['commands_ready'])
                     for command_kind, body in (('step.dispatch', payload()),
-                            ('step.cancel', dict(workflow_id='workflow-1', step_id='wait-1'))):
+                            ('step.cancel', dict(workflow_id='workflow-run:501', step_id='step-run:701'))):
                         self.pending.put_nowait(wire.canonical(owner.message(
                             ident=command_kind + '-' + str(self.number), session=self.session_id,
                             kind=command_kind, body=body)))

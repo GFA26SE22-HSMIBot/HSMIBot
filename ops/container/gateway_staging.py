@@ -112,8 +112,11 @@ def validate_policy(mapping, authorization, config_bytes, environment, now, epoc
     if g4:
         require(a['authorize_agent'] is True)
         require(type(a['max_executions']) is int and a['max_executions'] == 1)
-        for key in ('workflow_id', 'step_id'):
-            require(isinstance(a[key], str) and re.fullmatch(r'[A-Za-z0-9_-]{1,64}', a[key]))
+        # Backend wire identity uses persisted runs, never definition IDs.
+        for key, prefix in (('workflow_id', 'workflow-run:'), ('step_id', 'step-run:')):
+            require(isinstance(a[key], str))
+            match = re.fullmatch(re.escape(prefix) + r'([1-9][0-9]{0,18})', a[key])
+            require(match is not None and int(match[1]) <= 2**63 - 1)
     return mapping
 
 
