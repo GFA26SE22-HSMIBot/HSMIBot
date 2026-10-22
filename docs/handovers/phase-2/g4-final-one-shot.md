@@ -39,6 +39,16 @@ See [sanitized evidence](g4-one-shot-evidence.json); raw records are under
 `/tmp/g4-one-shot-prep/`. Later script/docs commits do not change image source
 revision `dcad5532d813`.
 
+The subsequent OWNER login client correction passed **428 offline tests** on
+native Pi ARM64 Python 3.10.12 (unchanged image, network disabled, Python test
+entrypoint only) and host Python 3.13.5. Mocked HTTPS regression tests assert the
+exact login headers and unchanged WAIT probe request. Logs are under
+`/tmp/g4-owner-client-type-u7Gxd4/`. Mac Python 3.14 was unavailable here;
+runtime compatibility on that platform remains unverified. The corrected script
+SHA-256 is `02079af9e3fa852c73c890fd2950e609acc87befe8a317952f1f4a87a7fd52d3`.
+Copy this current script to Mac using the preparation commands below before any
+separately approved attempt. Preserve all previous failed-attempt evidence.
+
 ## Before the approved window
 
 G1 results supplied by the operator: approximately 41 seconds, ONLINE, no OOM or
@@ -113,6 +123,9 @@ On Mac, Python must be 3.10 or later. The existing password is
 `/Users/thanhnh/hsmibot-be-staging/.g4-wait-owner.password`, mode 0600. The script
 logs in once as `g4-wait-owner@staging.hsmibot.invalid` at `/api/auth/login` using
 `email`/`password`, reads `data.accessToken`, and keeps that JWT only in memory.
+Only this login request sends `X-Client-Type: mobile`. The operator confirmed
+HTTP 403 without it and HTTP 200 with it over verified HTTPS. The WAIT probe
+retains its existing JSON and Bearer headers without `X-Client-Type`.
 It requires subject `2`, more than 60 seconds remaining, and expiry within 15
 minutes; a different staging issuer TTL is a blocker before the probe, not a
 reason to bypass the check. JWT claim checks are sanity checks on the authenticated

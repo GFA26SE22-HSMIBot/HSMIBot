@@ -120,6 +120,34 @@ class IdentityTests(unittest.TestCase):
 
 
 class HttpTests(unittest.TestCase):
+    def test_owner_login_sends_mobile_client_type(self):
+        payload = base64.urlsafe_b64encode(g4.encode(dict(sub='2', exp=1120))).decode().rstrip('=')
+        token = 'header.' + payload + '.signature'
+        conn = mock.Mock()
+        conn.getresponse.return_value = SimpleNamespace(status=200,
+            read=lambda _: g4.encode(dict(data=dict(accessToken=token))))
+        with tempfile.TemporaryDirectory() as tmp:
+            password = Path(tmp) / 'password'
+            g4.write_new(password, b'synthetic-password\n')
+            with mock.patch.object(g4.ssl, 'create_default_context'), \
+                    mock.patch.object(g4.http.client, 'HTTPSConnection', return_value=conn), \
+                    mock.patch.object(g4.time, 'time', return_value=1000):
+                self.assertEqual(g4.owner_login(password, Path('/ca')), token)
+        conn.request.assert_called_once_with('POST', '/api/auth/login',
+            body=g4.encode(dict(email=g4.OWNER_EMAIL, password='synthetic-password')),
+            headers={'Content-Type': 'application/json', 'X-Client-Type': 'mobile'})
+
+    def test_wait_probe_request_has_no_client_type(self):
+        conn = mock.Mock()
+        conn.getresponse.return_value = SimpleNamespace(status=200, read=lambda _: g4.encode(response()))
+        with mock.patch.object(g4.ssl, 'create_default_context'), \
+                mock.patch.object(g4.http.client, 'HTTPSConnection', return_value=conn):
+            self.assertEqual(g4.post_json('/api/houses/1/robot-realtime/wait-probe',
+                dict(workflowId=1), Path('/ca'), 'synthetic-jwt'), response())
+        conn.request.assert_called_once_with('POST', '/api/houses/1/robot-realtime/wait-probe',
+            body=g4.encode(dict(workflowId=1)),
+            headers={'Content-Type': 'application/json', 'Authorization': 'Bearer synthetic-jwt'})
+
     def test_one_https_request_no_retry_redirect_or_credential_diagnostics(self):
         for status in (200, 302, 401, 500):
             conn = mock.Mock()

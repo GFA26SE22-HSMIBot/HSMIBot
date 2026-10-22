@@ -404,11 +404,13 @@ def deadline(seconds):
         signal.signal(signal.SIGALRM, previous)
 
 
-def post_json(path, payload, ca, bearer=None):
+def post_json(path, payload, ca, bearer=None, *, client_type=None):
     """One HTTPS request, no proxy/redirect/retry, no response/header diagnostics."""
     context = ssl.create_default_context(cafile=str(ca))
     conn = http.client.HTTPSConnection(HOST, 443, timeout=5, context=context)
     headers = {'Content-Type': 'application/json'}
+    if client_type is not None:
+        headers['X-Client-Type'] = client_type
     if bearer:
         headers['Authorization'] = 'Bearer ' + bearer
     try:
@@ -427,7 +429,8 @@ def owner_login(password_file, ca):
     require(private_file(password_file).stat().st_size <= 4096)
     password = password_file.read_text().removesuffix('\n')
     require(0 < len(password) <= 4096 and '\x00' not in password)
-    response = post_json('/api/auth/login', dict(email=OWNER_EMAIL, password=password), ca)
+    response = post_json('/api/auth/login', dict(email=OWNER_EMAIL, password=password), ca,
+                         client_type='mobile')
     token = response['data']['accessToken']
     check_owner_jwt(token)
     return token
