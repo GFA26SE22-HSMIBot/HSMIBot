@@ -1,5 +1,11 @@
 # G4_WAIT_1S_ONLY preparation
 
+G4 live update: the old image's authorization grammar rejected the Backend's
+prefixed runtime IDs. Use the corrected image and
+[final Mac/Pi one-shot procedure](g4-final-one-shot.md). Earlier G4 compatibility
+statements below missed that boundary and do not authorize a live attempt.
+
+
 2026-10-22 update: native ARM64 images are built and import/content verified; see
 [build verification and live preparation](g1-g4-build-verification-2026-10-22.md).
 Earlier no-build statements below describe the original preparation milestone.

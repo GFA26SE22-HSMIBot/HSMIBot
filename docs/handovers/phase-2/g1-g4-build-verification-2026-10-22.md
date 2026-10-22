@@ -1,5 +1,11 @@
 # G1/G4 native ARM64 build verification — 2026-10-22
 
+G4 live update: the old image's authorization grammar rejected the Backend's
+prefixed runtime IDs. Use the corrected image and
+[final Mac/Pi one-shot procedure](g4-final-one-shot.md). Earlier G4 compatibility
+statements below missed that boundary and do not authorize a live attempt.
+
+
 Both staging images were built on the Pi from committed revision
 `f1abe7d6371221fe212743e64e915d3e234aa911` and verified without starting Gateway,
 ROS, Agent, WSS, or hardware. Live execution remains separately authorized.

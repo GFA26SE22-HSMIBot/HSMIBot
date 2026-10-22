@@ -1,0 +1,132 @@
+{
+  "image_attestation": {
+    "image": {
+      "Id": "sha256:a9387431a4ee508ecc3850190023279c683b9e03653d123d8ba6286ee23bb545",
+      "RepoTags": [
+        "gfa26se22-hsmibot-gateway:g4-staging-dcad5532d813"
+      ],
+      "Os": "linux",
+      "Architecture": "arm64",
+      "RootFS": {
+        "Type": "layers",
+        "Layers": [
+          "sha256:9a355ff6975d1085f6e6db84acabe804ee5500cdbb5118523220e2ff35d2e2ea",
+          "sha256:09217fc9866a29185f4fe8a52e3710b51148baeb6285d6fa3023489c8dea3bdb",
+          "sha256:a4919871aed0d4c44f8028c719bf358127578adefffabb067ffd1dafef1f92ca",
+          "sha256:7d4febc2d10eacbc08cf63f59392469a723ffc304cd8c0b0aef529bbea9811de",
+          "sha256:a330493401dfe417a1269eff5605584cd65acabcff1fca6bb6677fe6dd8534e1",
+          "sha256:271c49778fd5aef290e475899a90e0120b3a1d4fb3b1664e00c618ec4e2e8f4e",
+          "sha256:27d534870909675720025ed13848226f6f7d9b4bd25579ff369028aa341437da",
+          "sha256:3701d77d2f35286e68cc69b0020c134edaee396471c7e2561166b84451d1edb0",
+          "sha256:67d723645b432c5147c3a3139d4ac74360192df40c39e9f27fa1bf0f7e0c9530",
+          "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+          "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+          "sha256:6b4725ed0d1f3a475553b430e747cb44c57cccb6c9f24181457ed14aead8270a",
+          "sha256:cbf54d0f7569692239f72f3da55db3387322d10f1076a35b2ee28405646949f3",
+          "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+          "sha256:c363eba4e446ef43513ff2856386e921f5f14a19159dee5fef0e008845b6261e",
+          "sha256:4c5af5d6e2e33da17ad091b692566130daf1b808ccca07d2d9e1ae6b334459fb",
+          "sha256:38b69a211b94ebad89ba5195af3ad75c5b41d172556a4e2d7bd0e9fe973edc33",
+          "sha256:77f892b3646dba9cca65c98fb26203d18abbb7a1832250898dbc64f17673fa0d",
+          "sha256:8885c0ea0cfcf570d9b3c839ff7af6dfb50b733baeef508c1b4a3a61e004da3c",
+          "sha256:5fc34614de164d22cda1167e3abf897469edc5a718ecbfd00f7d53532be955a1",
+          "sha256:89104fec12518a1b4da7c71be6b0ee87a9294850b2ead949c5b188786e2cc4fb",
+          "sha256:71ecfd2dd85695ddd65e42a6e4000c8f6acecf00392f40086f959a81624184fa",
+          "sha256:c591de136ef3312d97a7cfbd6567c38e5d3899739f06038a4cb047bd2167da8b",
+          "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+          "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+          "sha256:4cd0672b4eb773d76822a0fb07943c5513e303e388c34596ab65b953c868a42d",
+          "sha256:d6a4ef797bc85aee3874a2134b4692e0ebf116339788195c5e5438e0654c9260",
+          "sha256:7c58245b8ba4ac61876c01ed40ad4dfaa620eaa96b1f2510229408954332725b",
+          "sha256:fdf3d02501ea638c42eb3a3f98499c2aab132a04f30b506eba4202f472b8ed37",
+          "sha256:ffc1fb77c84b5f22b7e77adbba63c8604f1f6ce7a44bc8e059c6a074512e9551",
+          "sha256:95d9f490e5369d5970a8ac1a178786da9122895843d06261c218e203372d38e6"
+        ]
+      }
+    },
+    "image_source_revision": "dcad5532d813cece7f0dd6068bf83bd28fa1f0f1",
+    "production_layer_prefix_verified": true,
+    "guarded_defaults_verified": true,
+    "old_image_preserved": "sha256:854c4f58c3a3a7f8424fbf30e6c4f7ca857851826a4e632d72376c87233d7f93",
+    "running_containers": 0,
+    "invariant_hashes_unchanged": true,
+    "no_temporary_oci_inputs": true
+  },
+  "image_verification": {
+    "profile": "g4",
+    "python": "3.10.12 (main, Aug 31 2026, 10:18:17) [GCC 11.4.0]",
+    "machine": "aarch64",
+    "uid": 1000,
+    "pinned_dependencies": {
+      "websockets": "16.1.1",
+      "jsonschema": "4.25.1",
+      "attrs": "26.1.0",
+      "jsonschema-specifications": "2025.9.1",
+      "referencing": "0.37.0",
+      "rpds-py": "0.30.0",
+      "typing_extensions": "4.16.0"
+    },
+    "verified_files": {
+      "staging/gateway_staging.py": "50ea0c7a38f41f68dd48880de398ce026877bf2c2df65ab5053c48ca47dee8e7",
+      "staging/gateway-staging-entrypoint.sh": "cb7e03381c78b7fd7c6d65a3752e346b6e23b86be47b84d5429a0c2cbf0e8b1b",
+      "staging/gateway_g4_policy.py": "118fa45d8a0234d0e59679a90c6c359428e7794615b62f68394b50691d544ec9",
+      "staging/gateway_g4_runtime.py": "84bc01a96893ec17e2ae70f0fd5be1625be5ee3341578a5bd00ef073c856a749",
+      "g4-agent/robot_agent/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "g4-agent/robot_agent/models.py": "631f8aef056d1d98e682c0afb390a8109cb1f1c62076d2cd8875eb28fbf73bc2",
+      "g4-agent/robot_agent/dispatcher.py": "99ab5a3930db43487f4c07612ce9a2a2f7dfa24a1bcec2221e9ff4286183e463",
+      "g4-agent/robot_agent/registry.py": "d472dfba9b511b4c82fe5ac7029115d183e7d7dc9fb1ffbe67d5d86db28520bc",
+      "g4-agent/robot_agent/request_pipeline.py": "ed081d8ad8dce10156138ade18a80c05be63881d4229973821ebc8f63be7027f",
+      "g4-agent/robot_agent/isolated_wait.py": "454aa8349929ef5fbb98497715d41c402b5d0a5ec6d40de3d79775acaa776ab4",
+      "g4-agent/robot_agent/wait_only_test_node.py": "5abf155cc1640c76d47aa1c022591e67365372bec4ad0488c08e770206479694",
+      "g4-agent/robot_agent/steps/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "g4-agent/robot_agent/steps/base.py": "86d1da294c87bddfd1e5497b58b768f6087ee803f802a068963830c12863d400",
+      "g4-agent/robot_agent/steps/condition.py": "ee3835ff6761594aad9c550eb590600f4ccd3dff136da92af624aba3cecac0ee"
+    },
+    "gateway_module": "/opt/robot-gateway/install/robot_gateway/lib/python3.10/site-packages/robot_gateway/node.py",
+    "services_started": false
+  },
+  "old_image_id_contract": {
+    "image": "original",
+    "backend_runtime_ids_accepted": false,
+    "no_runtime_started": true
+  },
+  "corrected_image_id_contract": {
+    "image": "corrected",
+    "backend_runtime_ids_accepted": true,
+    "no_runtime_started": true
+  },
+  "script_sha256": "ac526c4f1c6d1d9f3e0f06feeb7f93ba59fd4c5f94184c8378eb9770882ca442",
+  "offline_tests": {
+    "host_python": "3.13",
+    "native_python": "3.10.12",
+    "tests_each": 426,
+    "result_each": "PASS",
+    "new_orchestration_tests": 15,
+    "boundaries": "External HTTPS, SSH, Docker, ROS and hardware mocked in orchestration tests; image checks/imports are real, network disabled."
+  },
+  "raw_evidence_directory": "/tmp/g4-one-shot-prep",
+  "live_g4_runtime_executed": false,
+  "live_preflight_executed": false,
+  "authentication_or_probe_requests_executed": false,
+  "real_credentials_read": false,
+  "raw_evidence_sha256": {
+    "attestation.json": "bd453f92600fe97222bcb5228b1daea52c59a0e0ca3ce3b95c5d8fec95c9800d",
+    "native-final.log": "83700e57a88c959df3a40788c72463ee6fd794b816388ade02b0e68bb11865da",
+    "host-final.log": "5e832ba48771791285f9ad38a245b45d01423431c4f67d08094ee71b6da5154b",
+    "native-offline.log": "e89b08684726553dd73157597b03ccfc8373f115154c7edff3137a65515052c5",
+    "host-offline.log": "89d5970dcad6ba3d8b90f93e51a0d1df79f3725aa0e52fcf09e7064c2185bbe5",
+    "image-verification.json": "bc8861cf0c3f57bde4c0788f01d0bfd1e04ed547f4da9519c43075df7ea86774",
+    "corrected-id-contract.json": "8063ef635582c8ba5e090b4b8f41aba354e2d9d2703516d6a556273964bc6bb8",
+    "original-id-contract.json": "63de54b76cced3df8ed5547d85301ddbcae416b599c4ed68c3d6b441d120a1b9",
+    "expected.json": "dbad8fecef6bfe606d510566160e5ad17b4cd64bf3a0c4ff20b65a015fc7b3be",
+    "offline-before-build.log": "d65bb288c7b48ae8a2981083988198a2d4dc2ce408f9fea825a64c37c7a70cc4",
+    "build/image.json": "00ea31efe000353085f157efddd9b0727ff61588c351a33aaf7108fabb28a2eb",
+    "build/metadata.json": "415f48d92cc6461ce7aaca98752140eb9361a1622ef55195754851c1c2f98a76",
+    "build/build.log": "3973d57eee0f9af757b69802f4effd2227f34cd0412c6260653232effe092388",
+    "build/policy-negative.log": "01742417ae80cf8d45c2fb7a84e4eb98a44d613994c0210c52dfc71aa11b94b8",
+    "build/source-policy.json": "994f8b203a18830e07fdc3e12b2954442ed6932ef5b998f718cafe60b3a3beaf",
+    "build/parent-manifest.digest": "fd85b2098205459d480c81cbcf2ec43a8038fec5d35e3be8525d23987a27d2ef",
+    "build/save.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "build/preflight.json": "40c6282532eecda28ed85a90a02f84eb756cb7e368d452a8b50bee7db9da3e89"
+  }
+}

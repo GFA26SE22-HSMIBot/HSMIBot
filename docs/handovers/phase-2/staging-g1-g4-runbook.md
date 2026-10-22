@@ -1,5 +1,12 @@
 # G1/G4 live command proposal and evidence
 
+G4 update: use the [final one-shot procedure](g4-final-one-shot.md) and its corrected
+immutable image. The manual G4 blocks below are historical proposals, superseded
+by the Mac/Pi orchestration. The old G4 artifact rejected Backend-prefixed IDs.
+G1 live results were supplied by the operator after this document was written;
+Backend heartbeat persistence remains unverified.
+
+
 **Review only. None of these live commands was executed.** No build, runtime or
 backend dispatch is authorized by committing this preparation. Commands target
 the Pi's local Docker socket. No production tag, launcher, volume or hardware
@@ -39,7 +46,7 @@ Use this in a new Bash shell. The built IDs are:
 
 ```bash
 export G1_IMAGE_ID=sha256:2b5e5ae2e5438742f87468153e3b8f933456814321c3f218b6494b4cfbf5eeb5
-export G4_IMAGE_ID=sha256:854c4f58c3a3a7f8424fbf30e6c4f7ca857851826a4e632d72376c87233d7f93
+export G4_IMAGE_ID=sha256:a9387431a4ee508ecc3850190023279c683b9e03653d123d8ba6286ee23bb545
 ```
 
 For G4, complete static preparation before the **separately approved** Backend
