@@ -189,11 +189,15 @@ def inspect(command, profile='full', supervisor=None):
                                 'ros2_ws/src/robot_agent/robot_agent/request_pipeline.py',
                                 'ros2_ws/src/robot_agent/robot_agent/isolated_wait.py'])
         if profile == 'minimal' and row['name'] == 'agent':
-            row.update(environment='Explicit robot_agent_wait_only_test_node selection in existing ROS container; never normal Agent entrypoint',
+            row.update(sources=['ros2_ws/src/robot_agent/setup.py',
+                                'ros2_ws/src/robot_agent/robot_agent/wait_only_test_node.py'],
+                       environment='Explicit robot_agent_wait_only_test_node selection in existing ROS container; never normal Agent entrypoint',
                        readiness='Enrolled test entrypoint/source identity, singleton and isolated request/result DDS graph',
                        conflict='WAIT is noncancellable and bounded to one second; process shutdown/ownership still unverified')
         if row['requirement'] == 'excluded':
             row.update(status='DISABLED', code='EXCLUDED_FROM_MINIMAL_GRAPH')
+        elif row['name'] == 'transport':
+            row.update(status='BLOCKED', code='MQTT_TRANSPORT_NOT_IMPLEMENTED', source_audit='NOT_IMPLEMENTED')
         elif row['name'] == 'rrc':
             row.update(status='BLOCKED', code='RRC_SERVO_INITIALIZATION_AND_MOTION_FENCE_UNVERIFIED')
         elif row['name'] == 'face_recognition':
