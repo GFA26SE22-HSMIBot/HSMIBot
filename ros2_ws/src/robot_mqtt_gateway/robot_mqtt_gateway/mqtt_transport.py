@@ -16,6 +16,7 @@ class MqttTransport:
         self.events = queue.Queue(maxsize=128)
         self.gate = threading.RLock()
         self.ready = False
+        self.connected = False
         self.epoch = 0
         self.sub_mid = None
         self.started = False
@@ -56,6 +57,7 @@ class MqttTransport:
         from paho.mqtt.subscribeoptions import SubscribeOptions
         with self.gate:
             self.ready = False
+            self.connected = False
             self.epoch += 1
             self.sub_mid = None
             if reason.is_failure:
@@ -64,6 +66,7 @@ class MqttTransport:
                     (_properties is not None and getattr(_properties, 'SessionExpiryInterval', 86400) != 86400)):
                 client.disconnect()
                 return
+            self.connected = True
             options = SubscribeOptions(qos=1, noLocal=True, retainAsPublished=True, retainHandling=2)
             rc, mid = client.subscribe([(self.topics['COMMAND'], options),
                                         (self.topics['RESULT_ACK'], options)])
@@ -83,13 +86,14 @@ class MqttTransport:
     def on_disconnect(self, _client, _userdata, _flags, _reason, _properties):
         with self.gate:
             self.ready = False
+            self.connected = False
             self.epoch += 1
             self.sub_mid = None
 
     def on_message(self, client, _userdata, msg):
         with self.gate:
             epoch = self.epoch
-            if not self.ready:
+            if not self.connected:
                 client.disconnect()  # Leave unacknowledged for persistent redelivery.
                 return
             try:
@@ -108,6 +112,10 @@ class MqttTransport:
             return self.ready and epoch == self.epoch
 
     def pop(self):
+        # Persistent-session deliveries may precede resubscription SUBACK. Keep
+        # them queued and unacknowledged until both subscriptions are granted.
+        if not self.ready:
+            return None
         try:
             return self.events.get_nowait()
         except queue.Empty:
@@ -130,6 +138,7 @@ class MqttTransport:
     def close(self):
         with self.gate:
             self.ready = False
+            self.connected = False
             self.epoch += 1
         self.client.disconnect()
         if self.started:

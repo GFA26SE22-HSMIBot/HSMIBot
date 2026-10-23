@@ -110,6 +110,17 @@ class TransportTests(GatewayCase):
         self.adapter.publish(self.topics['STEP_RESULT'],'{}')
         self.client.publish.assert_called_once_with(self.topics['STEP_RESULT'],'{}',qos=1,retain=False)
 
+    def test_persistent_session_delivery_before_suback_is_buffered_not_lost(self):
+        self.adapter.on_connect(self.client,None,None,SimpleNamespace(is_failure=False),None)
+        msg=SimpleNamespace(topic=self.topics['COMMAND'],payload=canonical(self.cmd).encode(),qos=1,retain=False,mid=99)
+        self.adapter.on_message(self.client,None,msg)
+        self.assertIsNone(self.adapter.pop())
+        self.assertEqual(self.adapter.events.qsize(),1)
+        self.client.disconnect.assert_not_called()
+        self.client.ack.assert_not_called()
+        self.adapter.on_subscribe(self.client,None,42,[SimpleNamespace(value=1)]*2,None)
+        self.assertEqual(self.adapter.pop()[1],msg.payload)
+
     def test_network_callback_enqueues_and_never_automatically_pubacks(self):
         self.connected()
         msg=SimpleNamespace(topic=self.topics['COMMAND'],payload=canonical(self.cmd).encode(),qos=1,retain=False,mid=99)
