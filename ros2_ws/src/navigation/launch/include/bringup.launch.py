@@ -93,6 +93,7 @@ def launch_setup(context):
                               'map': map_yaml_file,
                               'params_file': params_file,
                               'use_sim_time': use_sim_time,
+                              'autostart': autostart,
                               'use_namespace': use_namespace}.items()),
 
         IncludeLaunchDescription(
