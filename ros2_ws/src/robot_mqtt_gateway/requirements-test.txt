@@ -1,0 +1,2 @@
+-r requirements-mqtt.txt
+PyYAML==6.0.2
