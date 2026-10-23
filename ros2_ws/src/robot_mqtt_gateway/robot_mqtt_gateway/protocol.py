@@ -11,7 +11,7 @@ from jsonschema import Draft202012Validator
 
 MAX_BYTES = 4096
 COMMON = ('schemaVersion', 'robotId', 'commandId', 'workflowRunId', 'stepRunId')
-UTC_INSTANT = re.compile(r'(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(?:Z|\+00:00)\Z')
+UTC_INSTANT = re.compile(r'(\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2})(\.\d+)?(?:[Zz]|\+00:00)\Z')
 SCHEMA = json.loads((Path(__file__).parent / 'schema/mqtt-v1.schema.json').read_text())
 Draft202012Validator.check_schema(SCHEMA)
 VALIDATOR = Draft202012Validator(SCHEMA)
@@ -64,7 +64,7 @@ def instant(value):
     if not isinstance(value, str) or not (match := UTC_INSTANT.fullmatch(value)):
         raise Rejected('UTC_EXPIRY_REQUIRED')
     try:
-        dt = datetime.strptime(match[1], '%Y-%m-%dT%H:%M:%S').replace(tzinfo=timezone.utc)
+        dt = datetime.strptime(match[1].upper(), '%Y-%m-%dT%H:%M:%S').replace(tzinfo=timezone.utc)
         # Preserve RFC3339 fractional seconds, including Java nanoseconds.
         return Decimal(int(dt.timestamp())) + Decimal(match[2] or '0')
     except (ValueError, OverflowError):
