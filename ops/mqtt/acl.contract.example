@@ -1,0 +1,13 @@
+# Supplied contract's exact default matrix; no wildcard/client-id grants.
+# Install/verify through the separately managed broker; this is NOT a broker launcher.
+user hsmibot-backend-active
+topic write hsmibot/v1/robots/hsmibot/commands
+topic write hsmibot/v1/robots/hsmibot/result-acks
+topic read hsmibot/v1/robots/hsmibot/command-acks
+topic read hsmibot/v1/robots/hsmibot/step-results
+
+user hsmibot-robot
+topic read hsmibot/v1/robots/hsmibot/commands
+topic read hsmibot/v1/robots/hsmibot/result-acks
+topic write hsmibot/v1/robots/hsmibot/command-acks
+topic write hsmibot/v1/robots/hsmibot/step-results

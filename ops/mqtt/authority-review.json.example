@@ -1,0 +1,13 @@
+{
+  "broker_host": "broker.staging.example",
+  "broker_port": 8883,
+  "topic_prefix": "hsmibot/v1",
+  "robot_id": "hsmibot",
+  "robot_username": "hsmibot-robot",
+  "backend_username": "hsmibot-backend-active",
+  "single_backend_acl_verified": false,
+  "retained_messages_disabled": false,
+  "canonical_database_preserved": false,
+  "dds_wait_only_isolation_verified": false,
+  "valid_until": "1970-01-01T00:00:00Z"
+}

@@ -1,0 +1,14 @@
+# Allow only this independent package and its entrypoint into the build context.
+**
+!ros2_ws/
+!ros2_ws/src/
+!ros2_ws/src/robot_mqtt_gateway/
+!ros2_ws/src/robot_mqtt_gateway/**
+!ops/
+!ops/mqtt/
+!ops/mqtt/entrypoint.sh
+!docker/
+!docker/robot-mqtt-gateway.Dockerfile
+ros2_ws/src/robot_mqtt_gateway/test/
+**/__pycache__/
+**/*.pyc
