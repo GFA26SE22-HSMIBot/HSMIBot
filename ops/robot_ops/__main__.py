@@ -82,6 +82,10 @@ def main(argv=None, inspector=None, stdout=None, stderr=None, supervisor=None):
             print('DRY-RUN dependency review only. No processes started or stopped.', file=stdout)
         for row in report['components']:
             print('  {name}: {status} [{requirement}]; observed={observation_state}; {code}'.format(**row), file=stdout)
+            if 'map_selection' in row:
+                selected_map = row['map_selection']
+                print('    Nav2 map: {docker_map_path}; {status} ({code}); runtime accessibility unverified'.format(
+                    **selected_map), file=stdout)
         for row in report['gates']:
             print('  gate {name}: {status}; required_for_profile={required_for_profile}; {code}'.format(**row), file=stdout)
         for code in report['blockers']:

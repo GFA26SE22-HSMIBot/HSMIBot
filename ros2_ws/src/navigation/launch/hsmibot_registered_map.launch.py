@@ -1,13 +1,13 @@
 """Nav2 process bringup for ONE explicitly pinned map, with actuators excluded.
 
-Intended to run only after the Host robot-map command verifies the active map
-and supplies exact YAML/image SHA256. Does NOT launch the legacy base graph,
-Robot Agent, RRC or motor controller. Nav2 lifecycle autostart is disabled:
+Reads the same workspace registry as the Host robot-map command by default;
+explicit overrides must supply exact YAML/image SHA256 together. Does NOT launch
+the legacy base graph, Robot Agent, RRC or motor controller. Nav2 lifecycle autostart is disabled:
 this file alone never authorizes goals or declares localization READY.
 """
 
 import hashlib
-import os
+import json
 from pathlib import Path
 import re
 
@@ -18,6 +18,7 @@ from launch.substitutions import LaunchConfiguration
 
 NAVIGATION_ROOT = Path('/home/ubuntu/ros2_ws/src/navigation')
 MAP_ROOT = Path('/home/ubuntu/ros2_ws/src/slam/maps')
+MAP_CONFIG = NAVIGATION_ROOT / 'config/active-map.json'
 MAP_NAME = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,63}\.yaml\Z')
 SHA = re.compile(r'[0-9a-f]{64}\Z')
 
@@ -34,6 +35,27 @@ def _verify_map(context):
     yaml_arg = LaunchConfiguration('map_yaml').perform(context)
     y_hash = LaunchConfiguration('map_yaml_sha256').perform(context)
     i_hash = LaunchConfiguration('map_image_sha256').perform(context)
+    image_name_registered = None
+    if not any((yaml_arg, y_hash, i_hash)):
+        # Exactly one canonical default, in the workspace bind. Never fall back
+        # to a legacy map if the registry is absent, invalid or out of date.
+        try:
+            config = json.loads(MAP_CONFIG.read_text())
+            if (set(config) != {'schema_version', 'active_map'} or
+                    config['schema_version'] != '1.0'):
+                raise ValueError('invalid registry')
+            record = config['active_map']
+            if set(record) != {'map_name', 'image_name', 'yaml_sha256', 'image_sha256'}:
+                raise ValueError('invalid record')
+            if not all(isinstance(value, str) for value in record.values()):
+                raise ValueError('invalid value')
+            if not MAP_NAME.fullmatch(record['map_name']):
+                raise ValueError('invalid map name')
+            yaml_arg = str(MAP_ROOT / record['map_name'])
+            y_hash, i_hash = record['yaml_sha256'], record['image_sha256']
+            image_name_registered = record['image_name']
+        except Exception:
+            raise RuntimeError('HSMIBOT_ACTIVE_MAP_VERIFICATION_FAILED') from None
     path = Path(yaml_arg)
     if not (MAP_NAME.fullmatch(path.name) and path.parent == MAP_ROOT and
             SHA.fullmatch(y_hash) and SHA.fullmatch(i_hash) and
@@ -46,7 +68,8 @@ def _verify_map(context):
         image = MAP_ROOT / image_name
         if (not isinstance(image_name, str) or image_name != Path(image_name).name or
                 image.suffix.lower() not in ('.pgm', '.png', '.jpg', '.jpeg') or
-                not image.is_file() or image.is_symlink() or _sha256(image) != i_hash):
+                not image.is_file() or image.is_symlink() or _sha256(image) != i_hash or
+                (image_name_registered is not None and image_name != image_name_registered)):
             raise ValueError('invalid image')
     except Exception:
         raise RuntimeError('HSMIBOT_ACTIVE_MAP_VERIFICATION_FAILED') from None
@@ -64,7 +87,7 @@ def _verify_map(context):
 
 
 def generate_launch_description():
-    # No default to map_classroom_2, map_01 or ANY historic map.
+    # Empty arguments select the registry, never an embedded map filename.
     return LaunchDescription([
         DeclareLaunchArgument('map_yaml', default_value=''),
         DeclareLaunchArgument('map_yaml_sha256', default_value=''),

@@ -13,17 +13,36 @@ Aurora930 RGB/depth, Arduino MQ2/MQ135/DHT22, WonderEcho preset speech,
 SCRFD face detection and MobileFaceNet inference. Navigation on the new map, real
 Backend control, safe RRC startup and motion authorization remain **unverified**.
 
-## New map on Wednesday
+## Selected map (2026-10-23)
 
-- Old map files are not edited, renamed, deleted or copied by this patch.
-- No map is configured at delivery; the config is `ops/config/active-map.json` with
-  `active_map: null`.
-- Place the NEW scan's `<new-map-name>.yaml` and its referenced `.pgm`/`.png`
+- The committed `map_classroom_3_20261023.yaml` is selected, with the unchanged
+  relative image `map_classroom_3_20261023.pgm`. Old maps, including
+  `map_classroom_2`, remain available for deliberate rollback.
+- The **only** registry is `ros2_ws/src/navigation/config/active-map.json`.
+  It was moved from `ops/config/active-map.json` into the existing workspace bind
+  so the host CLI and ROS launch read the same selection; there is no copied registry,
+  extra mount or environment override. Registration pins both files' SHA256.
+- Host `ros2_ws` maps to `/home/ubuntu/ros2_ws` in the ROS container. Both assets
+  therefore resolve under `/home/ubuntu/ros2_ws/src/slam/maps/`, and the registry
+  resolves under `/home/ubuntu/ros2_ws/src/navigation/config/`. `slam/setup.py`
+  includes both maps in package data and `navigation/setup.py` includes the registry;
+  this launch uses the existing source paths, avoiding stale installed map copies.
+  On 2026-10-23, read-only `docker inspect` confirmed this checkout's workspace
+  bind in the already running container. Docker's archive API (`docker cp` to a
+  temporary directory) read the runtime YAML, PGM and registry; their SHA256
+  matched the checkout exactly. No container was started, no process was executed
+  inside it, and no ROS/hardware command was run. The maps are mode 0644 and the
+  registry is readable by the container's existing UID 1000 workspace owner.
+- FULL `robot-up` and `robot-status` show the verified selection on the
+  localization row (`map_selection` in JSON). A missing or changed map blocks
+  that row. Registration alone never makes localization or FULL READY.
+  MINIMAL does not inspect the registry or initialize Nav2.
+- For a later scan, place `<new-map-name>.yaml` and its referenced `.pgm`/`.png`
   in `ros2_ws/src/slam/maps/`, preserving their relative image reference.
 - On Raspberry Pi Host, from the repository root:
 
       ./scripts/robot-map status
-      ./scripts/robot-map register <new-map-name>.yaml
+      ./scripts/robot-map register <new-map-name>.yaml --replace
       ./scripts/robot-map status
       ./scripts/robot-map nav-args
 
@@ -32,6 +51,8 @@ Backend control, safe RRC startup and motion authorization remain **unverified**
   to `map_01`, `map_classroom_2` or any other legacy map.
 - The map must match the *current* physical environment for AMCL. Registering a map
   does not prove localization, geofence or emergency stop.
+- Occupancy boundaries do not define the operating geofence. World Model zones,
+  UNKNOWN versus OUTSIDE, and all motion/Backend gates remain unchanged.
 
 ## Offline-prepared ROS launch composition
 
@@ -52,13 +73,90 @@ on-demand in the existing Agent and are NOT polled by this stationary launch.
 
 `ros2_ws/src/navigation/launch/hsmibot_registered_map.launch.py`:
 
-- requires complete `map_yaml`, `map_yaml_sha256`, `map_image_sha256` arguments;
+- with no arguments, reads the shared registry and verifies the selected map;
+- explicit overrides require complete `map_yaml`, `map_yaml_sha256`,
+  `map_image_sha256` arguments together; partial overrides fail closed;
 - validates local YAML and image against the requested hashes before creating nodes;
 - includes Nav2 map_server/AMCL/controller/planner/behavior components from the
   existing source **without launching the legacy base/RRC path**;
-- `autostart=false` means lifecycle nodes are NOT active/ready, and no movement is authorized.
-- Use only with the values printed by `./scripts/robot-map nav-args`; never choose
+- passes the selected absolute YAML as `map` into `include/bringup.launch.py`,
+  then `include/localization.launch.py`, which overrides `map_server.yaml_filename`
+  beside the existing AMCL component. There is one map_server/AMCL include.
+- `autostart=false` is passed explicitly to localization and navigation. Lifecycle
+  nodes are initially unconfigured, NOT active/ready; the map_server will load
+  occupancy data when explicitly configured during a controlled session.
+- Legacy `navigation.launch.py`/`map_01` defaults are outside this FULL path;
+  do not launch that legacy base/RRC composition alongside it.
+- `robot-map nav-args` still supplies verified explicit overrides. Never choose
   an old map just to make AMCL show a pose.
+
+## Controlled verification commands (prepared, NOT executed)
+
+From the Pi repository root, offline selection review (FULL/MINIMAL return 2):
+
+```bash
+./scripts/robot-map status
+./scripts/robot-map nav-args
+./scripts/robot-up --json
+./scripts/robot-up --minimal --json
+```
+
+Inspect the existing container without starting it. Confirm the workspace bind
+source is **this checkout's** `ros2_ws`, not another deployment:
+
+```bash
+docker inspect --format '{{.State.Status}} {{json .Mounts}}' gfa26se22-hsmibot-ros
+```
+
+Only in an already running, separately approved, operator-attended container:
+verify the actual files and hashes. This does not start ROS nodes or hardware.
+
+```bash
+docker exec gfa26se22-hsmibot-ros python3 -B -c 'import hashlib,json,pathlib,yaml; w=pathlib.Path("/home/ubuntu/ros2_ws/src"); r=json.loads((w/"navigation/config/active-map.json").read_text())["active_map"]; p=w/"slam/maps"/r["map_name"]; m=yaml.safe_load(p.read_bytes()); i=p.parent/m["image"]; assert p.name=="map_classroom_3_20261023.yaml"; assert i.name==r["image_name"]; assert hashlib.sha256(p.read_bytes()).hexdigest()==r["yaml_sha256"]; assert hashlib.sha256(i.read_bytes()).hexdigest()==r["image_sha256"]; print("RUNTIME_MAP_FILES_MATCH",p,i)'
+```
+
+`./scripts/robot-up` remains a blocked plan, so a live FULL verification command
+does not yet exist. After the remaining FULL safety gates below are implemented
+and accepted, the controlled product entrypoint remains `./scripts/robot-up`.
+Do not interpret its current plan output as a launched or localized robot.
+
+For a separately authorized **map-only process smoke test**, physically immobilize
+the robot, retain the independent E-stop, and confirm no existing Nav2/RRC/base
+or other command producers share its ROS graph. In a foreground terminal:
+
+```bash
+docker exec -e need_compile=False gfa26se22-hsmibot-ros bash --noprofile --norc -c 'source /opt/ros/humble/setup.bash && source /home/ubuntu/ros2_ws/install/setup.bash && exec ros2 launch /home/ubuntu/ros2_ws/src/navigation/launch/hsmibot_registered_map.launch.py'
+```
+
+In a second terminal, observe the map selection and disabled autostart; configure
+**only** map_server to exercise map loading while navigation/AMCL stay unconfigured:
+
+```bash
+docker exec gfa26se22-hsmibot-ros bash --noprofile --norc -c 'source /opt/ros/humble/setup.bash && ros2 param get /map_server yaml_filename && ros2 param get /lifecycle_manager_localization autostart && ros2 param get /lifecycle_manager_navigation autostart && ros2 lifecycle get /map_server'
+docker exec gfa26se22-hsmibot-ros bash --noprofile --norc -c 'source /opt/ros/humble/setup.bash && ros2 lifecycle set /map_server configure && ros2 lifecycle get /map_server'
+```
+
+Expect the new absolute YAML path, both autostart values `false`, then
+map_server `inactive` after successful configuration. Check foreground logs for
+the new YAML/PGM and any loading error. Do not activate navigation, send goals,
+publish `/cmd_vel` or claim FULL_READY. End the foreground launch with Ctrl+C.
+This optional smoke test is not FULL or Backend acceptance.
+
+## Offline regression
+
+```bash
+PYTHONPATH=ops python3 -B -m unittest discover -s ops/tests -v
+```
+
+The added tests execute the include/parameter chain with ROS API doubles, verify
+YAML/image hashes and package data, reject missing/tampered inputs and partial
+overrides, and verify MINIMAL does not read the map registry or start runtime.
+They do not run Docker, ROS or hardware.
+
+2026-10-23 result: **446 tests passed**, including seven new map-default tests.
+Python 3.10 syntax parsing and `git diff --check` also passed. Every tracked file
+under `ros2_ws/src/slam/maps/` matched pre-change HEAD byte for byte. This is
+offline regression and file-access evidence, not live FULL/Nav2/Backend readiness.
 
 ## Remaining work before replacing `./scripts/robot-up` with LIVE FULL
 
@@ -67,7 +165,7 @@ on-demand in the existing Agent and are NOT polled by this stationary launch.
 3. Finish production Gateway WSS auth, DDS and persisted state enrollment; Mock Backend
    WAIT-only success must NOT be treated as production Backend readiness.
 4. Validate RRC startup, exclusive Backend motion authority, loss-of-comms behavior,
-   emergency stop and geofence against the new map.
+   emergency stop and independently defined geofence with the new occupancy map.
 5. Integrate supervised start/status/down only after tested prerequisites; use NO-GO
    when any critical subsystem is not ready.
 

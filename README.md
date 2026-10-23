@@ -109,3 +109,10 @@ ROS workspace inside the container:
 
 The workspace is bind-mounted from the project directory on the
 Raspberry Pi.
+
+FULL's selected static Nav2 map is `map_classroom_3_20261023.yaml`, with its
+relative PGM in `ros2_ws/src/slam/maps/`. The single registry is
+`ros2_ws/src/navigation/config/active-map.json`, shared by `robot-map`, the FULL
+plan/status output and `hsmibot_registered_map.launch.py`. `robot-up` still returns
+BLOCKED/2 as an offline plan; MINIMAL excludes Nav2 and map loading. See the
+[map handover and controlled verification commands](ops/FULL_BRINGUP_MAP_HANDOVER.md).

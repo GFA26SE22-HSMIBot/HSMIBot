@@ -46,6 +46,16 @@ The eventual product command is `./scripts/robot-up`, defaulting to FULL;
 `--minimal` selects a smaller non-motion E2E graph. **Neither starts anything in
 SB-01.** The lack of a verified FULL prerequisite never falls back to MINIMAL.
 
+As of 2026-10-23, FULL selects `map_classroom_3_20261023.yaml` from the single
+workspace registry `ros2_ws/src/navigation/config/active-map.json`. The localization
+row in FULL plan/status reports the verified container path; missing or changed
+map files block selection. `hsmibot_registered_map.launch.py` reads that same
+registry by default and supplies the YAML to the existing Nav2 map_server/AMCL
+include with lifecycle autostart disabled. MINIMAL does not read or load maps.
+The [map handover](../../../ops/FULL_BRINGUP_MAP_HANDOVER.md) records path mapping,
+offline coverage and exact future verification commands. This prepares map
+initialization; `robot-up` retains its BLOCKED/2 offline-only contract.
+
 ## Current safe interfaces
 
 From the repository root:
@@ -70,7 +80,9 @@ equivalently `python3 -B scripts/robot-ops up`, `bringup-status`, or `down`.
 Each accepts `--json` and either `--minimal` or `--profile full|minimal`.
 No `--execute`, `--live`, `--force`, activation environment variable or executable
 command configuration exists. Imports do not initiate inspection or lifecycle.
-The host only needs Linux Python 3.10+; install no new dependencies.
+The host needs Linux Python 3.10+; FULL map verification also uses the existing
+`robot-map` dependency PyYAML. Missing PyYAML blocks map verification rather than
+selecting a fallback. MINIMAL does not need it for map verification.
 
 The new report kind is `simple_bringup`, schema 1.0. It includes profile, target
 readiness, components, dependencies, source references, required environment,

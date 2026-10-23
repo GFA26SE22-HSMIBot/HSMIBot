@@ -14,7 +14,9 @@ import re
 import sys
 import tempfile
 
-CONFIG_REL = Path('ops/config/active-map.json')
+# Keep the only registry in the existing ROS workspace bind, so the host CLI
+# and source-based Nav2 launch read the same file without another Docker mount.
+CONFIG_REL = Path('ros2_ws/src/navigation/config/active-map.json')
 MAPS_REL = Path('ros2_ws/src/slam/maps')
 DOCKER_MAPS_DIR = '/home/ubuntu/ros2_ws/src/slam/maps'
 NAME_RE = re.compile(r'[a-zA-Z][a-zA-Z0-9_-]{0,63}\.yaml\Z')

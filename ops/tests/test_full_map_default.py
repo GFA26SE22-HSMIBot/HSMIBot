@@ -1,0 +1,211 @@
+"""Exercise map selection and the Nav2 include chain with ROS API doubles only."""
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from robot_ops import active_map, bringup
+from robot_ops.__main__ import main
+
+ROOT = Path(__file__).resolve().parents[2]
+NAV = ROOT / 'ros2_ws/src/navigation'
+NEW_MAP = 'map_classroom_3_20261023.yaml'
+
+
+class Action:
+    def __init__(self, *args, **kwargs):
+        self.args = args
+        self.kwargs = kwargs
+
+
+class Configuration:
+    def __init__(self, name, default=None):
+        self.name, self.default = name, default
+
+    def perform(self, context):
+        return context.get(self.name, self.default)
+
+
+def evaluate(value, context):
+    return value.perform(context) if isinstance(value, Configuration) else value
+
+
+@contextlib.contextmanager
+def fake_ros():
+    """No ROS installation, node construction, subprocesses or Docker required."""
+    modules = {}
+    exports = {
+        'launch': {'LaunchDescription': Action, 'LaunchService': Action},
+        'launch.actions': {name: Action for name in (
+            'DeclareLaunchArgument', 'IncludeLaunchDescription', 'OpaqueFunction',
+            'GroupAction', 'SetEnvironmentVariable')},
+        'launch.launch_description_sources': {'PythonLaunchDescriptionSource': Action},
+        'launch.substitutions': {'LaunchConfiguration': Configuration, 'PythonExpression': Action},
+        'launch.conditions': {'UnlessCondition': Action},
+        'launch_ros.actions': {'Node': Action, 'LoadComposableNodes': Action},
+        'launch_ros.descriptions': {'ComposableNode': Action},
+        'ament_index_python.packages': {'get_package_share_directory': lambda name: str(NAV)},
+    }
+    for name, attributes in exports.items():
+        module = types.ModuleType(name)
+        module.__dict__.update(attributes)
+        modules[name] = module
+    with mock.patch.dict(sys.modules, modules):
+        yield
+
+
+class FullMapDefaultTests(unittest.TestCase):
+    def test_full_cli_and_human_plan_select_verified_new_map_without_runtime(self):
+        output = io.StringIO()
+        with mock.patch('subprocess.Popen', side_effect=AssertionError('runtime forbidden')):
+            self.assertEqual(main(['up', '--json'], stdout=output, stderr=io.StringIO()), 2)
+        report = json.loads(output.getvalue())
+        localization = next(row for row in report['components'] if row['name'] == 'localization')
+        selection = localization['map_selection']
+        self.assertEqual(selection, active_map.inspect(ROOT))
+        self.assertEqual(selection['status'], 'REGISTERED')
+        self.assertEqual(selection['docker_map_path'], active_map.DOCKER_MAPS_DIR + '/' + NEW_MAP)
+        self.assertEqual(report['actions'], [])
+        self.assertFalse(report['full_ready'])
+        self.assertFalse(report['control_authorized'])
+        human = io.StringIO()
+        main(['up'], stdout=human, stderr=io.StringIO())
+        self.assertIn(selection['docker_map_path'], human.getvalue())
+
+    def test_minimal_does_not_even_read_map_or_initialize_navigation(self):
+        with mock.patch.object(active_map, 'inspect', side_effect=AssertionError('no map in MINIMAL')), \
+                mock.patch('subprocess.Popen', side_effect=AssertionError('no runtime in MINIMAL')):
+            output = io.StringIO()
+            self.assertEqual(main(['up', '--minimal', '--json'], stdout=output, stderr=io.StringIO()), 2)
+        report = json.loads(output.getvalue())
+        for row in report['components']:
+            self.assertNotIn('map_selection', row)
+            if row['name'] in ('localization', 'navigation'):
+                self.assertEqual(row['status'], 'DISABLED')
+        self.assertFalse({'localization', 'navigation'} & {row['component'] for row in report['plan']})
+        self.assertEqual(report['actions'], [])
+
+    def test_bad_registry_blocks_full_without_fallback_or_false_ready(self):
+        with mock.patch.object(active_map, 'inspect', return_value={
+                'status': 'BLOCKED', 'code': 'ACTIVE_MAP_CHANGED', 'docker_map_path': None}):
+            report = bringup.inspect('up')
+        self.assertIn('ACTIVE_MAP_CHANGED', report['blockers'])
+        self.assertFalse(report['full_ready'])
+        self.assertEqual(report['actions'], [])
+
+    def load_launch(self):
+        with fake_ros():
+            return runpy.run_path(str(NAV / 'launch/hsmibot_registered_map.launch.py'))
+
+    def invoke(self, launch, context=None):
+        # Project the existing workspace bind onto local files, preserving all
+        # relative paths; production constants are checked separately below.
+        function = launch['_verify_map']
+        with mock.patch.dict(function.__globals__, {
+                'MAP_ROOT': ROOT / active_map.MAPS_REL, 'NAVIGATION_ROOT': NAV,
+                'MAP_CONFIG': ROOT / active_map.CONFIG_REL}):
+            return function(context or dict(map_yaml='', map_yaml_sha256='', map_image_sha256=''))
+
+    def test_default_flows_once_through_bringup_to_map_server_and_amcl(self):
+        launch = self.load_launch()
+        self.assertEqual(str(launch['MAP_ROOT']), active_map.DOCKER_MAPS_DIR)
+        self.assertEqual(str(launch['MAP_CONFIG']),
+                         '/home/ubuntu/ros2_ws/src/navigation/config/active-map.json')
+        includes = self.invoke(launch)
+        self.assertEqual(len(includes), 1)
+        include = includes[0]
+        self.assertEqual(include.args[0].args[0], str(NAV / 'launch/include/bringup.launch.py'))
+        arguments = dict(include.kwargs['launch_arguments'])
+        self.assertEqual(arguments['map'], str(ROOT / active_map.MAPS_REL / NEW_MAP))
+        self.assertEqual(arguments['autostart'], 'false')
+        with fake_ros(), mock.patch.dict(os.environ, {'need_compile': 'False'}):
+            actions = runpy.run_path(str(NAV / 'launch/include/bringup.launch.py'))['launch_setup'](arguments)
+            group = next(action for action in actions if action.args and isinstance(action.args[0], list))
+            children = group.args[0]
+            self.assertEqual(len(children), 3)  # container, localization, navigation
+            localization = children[1]
+            self.assertTrue(localization.args[0].args[0].endswith('/localization.launch.py'))
+            context = {key: evaluate(value, arguments) for key, value in
+                       localization.kwargs['launch_arguments']}
+            self.assertEqual(context['map'], arguments['map'])
+            self.assertEqual(context['autostart'], 'false')
+            nodes = runpy.run_path(str(NAV / 'launch/include/localization.launch.py'))['launch_setup'](context)[-1]
+        components = {node.kwargs['name']: node for node in nodes.kwargs['composable_node_descriptions']}
+        self.assertEqual(set(components), {'map_server', 'amcl', 'lifecycle_manager_localization'})
+        params = components['map_server'].kwargs['parameters'][-1]
+        self.assertEqual(evaluate(params['yaml_filename'], context), arguments['map'])
+        lifecycle = components['lifecycle_manager_localization'].kwargs['parameters'][0]
+        self.assertEqual(evaluate(lifecycle['autostart'], context), 'false')
+
+    def test_partial_override_never_uses_default_hashes(self):
+        launch = self.load_launch()
+        for key in ('map_yaml', 'map_yaml_sha256', 'map_image_sha256'):
+            context = dict(map_yaml='', map_yaml_sha256='', map_image_sha256='')
+            context[key] = 'untrusted'
+            with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, 'ACTIVE_MAP_VERIFICATION_FAILED'):
+                self.invoke(launch, context)
+
+    def test_missing_or_tampered_runtime_files_abort_before_including_nav2(self):
+        launch = self.load_launch()
+        function = launch['_verify_map']
+        context = dict(map_yaml='', map_yaml_sha256='', map_image_sha256='')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / 'active-map.json'
+            maps = root / 'maps'
+            maps.mkdir()
+            original = json.loads((ROOT / active_map.CONFIG_REL).read_text())
+            for filename in (NEW_MAP, original['active_map']['image_name']):
+                (maps / filename).write_bytes((ROOT / active_map.MAPS_REL / filename).read_bytes())
+            config.write_text(json.dumps(original))
+            with mock.patch.dict(function.__globals__, {'MAP_ROOT': maps, 'MAP_CONFIG': config}):
+                self.assertEqual(len(function(context)), 1)
+                for corruption in ('missing_registry', 'invalid_registry', 'missing_image', 'changed_image', 'changed_yaml'):
+                    with self.subTest(corruption=corruption):
+                        config.write_text(json.dumps(original))
+                        for filename in (NEW_MAP, original['active_map']['image_name']):
+                            (maps / filename).write_bytes((ROOT / active_map.MAPS_REL / filename).read_bytes())
+                        if corruption == 'missing_registry':
+                            config.unlink()
+                        elif corruption == 'invalid_registry':
+                            config.write_text('{"schema_version":"1.0","active_map":null}')
+                        elif corruption == 'missing_image':
+                            (maps / original['active_map']['image_name']).unlink()
+                        elif corruption == 'changed_image':
+                            (maps / original['active_map']['image_name']).write_bytes(b'corrupt')
+                        else:
+                            (maps / NEW_MAP).write_text('image: legacy.pgm')
+                        with self.assertRaisesRegex(RuntimeError, 'ACTIVE_MAP_VERIFICATION_FAILED'):
+                            function(context)
+
+    def test_workspace_and_package_install_preserve_yaml_image_pair_and_registry(self):
+        import yaml
+        path = ROOT / active_map.MAPS_REL / NEW_MAP
+        image = path.parent / yaml.safe_load(path.read_bytes())['image']
+        self.assertEqual(image.name, 'map_classroom_3_20261023.pgm')
+        self.assertTrue(image.is_file())
+        # Execute only setuptools metadata with setup() replaced; no build/ROS.
+        for package, expected in (
+                ('slam', {'maps/' + NEW_MAP, 'maps/' + image.name}),
+                ('navigation', {'config/active-map.json'})):
+            package_root = ROOT / 'ros2_ws/src' / package
+            with mock.patch('setuptools.setup') as setup, \
+                    mock.patch('glob.glob', side_effect=lambda pattern: [
+                        str(item.relative_to(package_root)) for item in package_root.glob(pattern)]):
+                runpy.run_path(str(package_root / 'setup.py'))
+            data = setup.call_args.kwargs['data_files']
+            installed = {filename for _, filenames in data for filename in filenames}
+            self.assertTrue(expected <= installed, expected - installed)
+
+
+if __name__ == '__main__':
+    unittest.main()

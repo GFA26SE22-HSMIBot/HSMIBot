@@ -39,9 +39,16 @@ def proc_stat(pid, ticks=1234, state='S'):
 
 
 @contextlib.contextmanager
-def passive_write_guard(test, calls):
+def passive_write_guard(test, calls, readable_paths=()):
     """Reject Python/pathlib writes and filesystem mutation during inspection."""
     original = os.open
+    original_file_open = io.open
+    readable_paths = {str(path) for path in readable_paths}
+
+    def read_only_file_open(path, mode='r', *args, **kwargs):
+        test.assertIn(str(path), readable_paths, 'unexpected local file read')
+        test.assertIn(mode, ('r', 'rb'), 'file writes forbidden')
+        return original_file_open(path, mode, *args, **kwargs)
 
     def read_only_open(path, flags, *args, **kwargs):
         test.assertFalse(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND))
@@ -55,8 +62,9 @@ def passive_write_guard(test, calls):
                  'lchown', 'utime', 'link', 'symlink', 'mknod', 'mkfifo')
     with contextlib.ExitStack() as stack:
         stack.enter_context(mock.patch('os.open', side_effect=read_only_open))
-        for name in ('builtins.open', 'io.open', 'subprocess.Popen'):
-            stack.enter_context(mock.patch(name, side_effect=AssertionError('forbidden I/O')))
+        for name in ('builtins.open', 'io.open'):
+            stack.enter_context(mock.patch(name, side_effect=read_only_file_open))
+        stack.enter_context(mock.patch('subprocess.Popen', side_effect=AssertionError('forbidden I/O')))
         for name in mutations:
             if hasattr(os, name):
                 stack.enter_context(mock.patch.object(os, name, side_effect=AssertionError('filesystem mutation')))
@@ -65,7 +73,7 @@ def passive_write_guard(test, calls):
         accessor = getattr(Path, '_accessor', None)
         if accessor is not None:
             stack.enter_context(mock.patch.object(accessor, 'open',
-                side_effect=AssertionError('forbidden I/O')))
+                side_effect=read_only_file_open))
             for name in mutations:
                 if hasattr(accessor, name):
                     stack.enter_context(mock.patch.object(accessor, name,

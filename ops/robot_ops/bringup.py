@@ -65,20 +65,20 @@ COMPONENTS = (
          conflict='Controller composes RRC; velocity callbacks publish motor/servo commands; duplicate TF/odom risks'),
     dict(name='localization', full='required', minimal='excluded', depends_on=('odometry_tf', 'lidar'),
          sources=('ros2_ws/src/navigation/launch/include/localization.launch.py',
-                  'ops/config/active-map.json',
+                  'ros2_ws/src/navigation/config/active-map.json',
                   'ros2_ws/src/robot_agent/config/world_model.json'), cadence='continuous',
          environment='Explicit approved map YAML/image and World Model identity; nav2 map_server/amcl; consistent frames',
          readiness='Map/hash identity, active localization lifecycle, fresh map->odom and bounded pose quality',
          shutdown='Owned localization manager; never reset map/pose as cleanup',
-         conflict='Navigation defaults map_01; World Model identity cannot be inferred from that default'),
+         conflict='Registered occupancy map does not establish World Model/geofence identity or localization readiness'),
     dict(name='navigation', full='required', minimal='excluded', depends_on=('localization',),
-         sources=('ros2_ws/src/navigation/launch/navigation.launch.py',
+         sources=('ros2_ws/src/navigation/launch/hsmibot_registered_map.launch.py',
                   'ros2_ws/src/navigation/launch/include/bringup.launch.py',
                   'ros2_ws/src/navigation/launch/include/navigation_base.launch.py'), cadence='continuous',
          environment='Nav2 plugins/config, need_compile, HOST, MASTER, TF/scan/odom; reviewed command fence',
          readiness='Required lifecycle nodes active; new goals only from authorized Backend via Gateway/Agent; startup initiates no movement',
          shutdown='Owned Nav2 graph only after authorized cancellation and proven termination',
-         conflict='Top-level launch composes base; teleop/app/raw velocity and direct Nav2 goals can bypass Backend authority'),
+         conflict='Registered-map launch excludes base and disables lifecycle autostart; Backend-only authority remains unverified'),
     dict(name='camera', full='required', minimal='excluded', depends_on=('ros_runtime',),
          sources=('deptrum_ws/src/deptrum-ros-driver/launch_aurora930/launch/aurora930_launch.py',),
          cadence='continuous', environment='Sourced deptrum overlay, ARM64 Aurora930 SDK, USB access and reviewed stream options',
@@ -207,6 +207,11 @@ def inspect(command, profile='full', supervisor=None):
             row.update(status='BLOCKED', code='RRC_SERVO_INITIALIZATION_AND_MOTION_FENCE_UNVERIFIED')
         elif row['name'] == 'face_recognition':
             row['code'] = 'CONDITIONAL_DEPLOYMENT_SELECTION_UNVERIFIED'
+        if profile == 'full' and row['name'] == 'localization':
+            from robot_ops.active_map import inspect as inspect_map
+            row['map_selection'] = inspect_map()
+            if row['map_selection']['status'] != 'REGISTERED':
+                row.update(status='BLOCKED', code=row['map_selection']['code'])
         report['components'].append(row)
     # Descriptive prerequisite order, never a runnable action list. On-demand
     # requirements prepare capability prerequisites, not capture or device I/O.

@@ -14,6 +14,7 @@ from unittest import mock
 import test_inspection as fixtures
 import test_supervision as supervision_fixtures
 from robot_ops import bringup
+from robot_ops import active_map
 from robot_ops.__main__ import main
 from robot_ops.inspection import CommandResult, InspectionError, ReadOnlySystem
 from robot_ops import supervision
@@ -209,7 +210,7 @@ class BringupTests(unittest.TestCase):
         self.assertIn('ISOLATED_WAIT_DEPLOYMENT_AND_DDS_BOUNDARY_UNVERIFIED', minimal['blockers'])
 
     def test_up_down_are_pure_dry_run_and_never_query_system(self):
-        with fixtures.passive_write_guard(self, []):
+        with fixtures.passive_write_guard(self, [], readable_paths=self.map_read_paths()):
             for command in ('up', 'down'):
                 report = bringup.inspect(command, supervisor=self.supervisor)
                 self.assertEqual(report['exit_code'], 2)
@@ -220,11 +221,18 @@ class BringupTests(unittest.TestCase):
 
     def test_status_has_same_passive_write_guard_as_supervision(self):
         self.running()
-        with fixtures.passive_write_guard(self, []):
+        with fixtures.passive_write_guard(self, [], readable_paths=self.map_read_paths()):
             report = bringup.inspect('bringup-status', supervisor=self.supervisor)
         self.assertFalse(report['dry_run'])
         self.assertEqual(report['actions'], [])
         self.assertTrue(all(path.startswith('/proc/') for path in self.system.reads))
+
+    @staticmethod
+    def map_read_paths():
+        config = ROOT / active_map.CONFIG_REL
+        record = json.loads(config.read_text())['active_map']
+        return (config, ROOT / active_map.MAPS_REL / record['map_name'],
+                ROOT / active_map.MAPS_REL / record['image_name'])
 
     def test_actual_status_boundary_spawns_only_existing_readonly_argv(self):
         def fake_popen(argv, **kwargs):
@@ -276,7 +284,8 @@ class BringupTests(unittest.TestCase):
             importlib.reload(bringup)
         tree = ast.parse(Path(bringup.__file__).read_text())
         modules = [node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
-        self.assertEqual(set(modules), {'robot_ops.inspection', 'robot_ops.supervision'})
+        self.assertEqual(set(modules), {'robot_ops.inspection', 'robot_ops.supervision',
+                                        'robot_ops.active_map'})
         self.assertFalse(any(isinstance(node, ast.Import) for node in ast.walk(tree)))
 
     def test_wrappers_route_to_same_cli_without_activation(self):
