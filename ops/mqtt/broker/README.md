@@ -41,7 +41,8 @@ Compose describes **only** Broker, in project `hsmibot-c6-broker`. It has:
   Compose; environment variables cannot broaden it. Missing artifact paths block
   rendering, and the default disabled guard refuses Broker execution.
 - A startup guard that verifies config/ACL hashes and accepts exactly the two
-  contract users with distinct Argon2id encoded hash records. No dynamic-security,
+  contract users with distinct PBKDF2-HMAC-SHA512 records at exactly 210,000
+  iterations. No dynamic-security,
   include/bridge/plugin config, HTTP, WebSocket or plaintext listener is enabled.
 - A single external writable persistent data bind. Config, ACL, scripts, hashes,
   credentials and TLS files are read-only mounts, with host-path auto-creation
@@ -150,14 +151,19 @@ The guard never creates directories, chowns data, generates credentials or start
 other services. `.gitignore` is additional protection, not permission to store
 private artifacts inside the checkout; preflight refuses such paths.
 
-Use **Mosquitto 2.1.2's `mosquitto_passwd`**, explicitly `-H argon2id`, on the Pi
-or an approved offline provisioning machine. After provision-tool authorization,
-interactive commands are:
+Use **Mosquitto 2.1.2's `mosquitto_passwd`**, explicitly
+`-H sha512-pbkdf2 -I 210000`, on the Pi or an approved offline provisioning machine.
+The operator reported that disposable, network-isolated ARM64 tests on the pinned
+image failed with `-H argon2id` and succeeded with this PBKDF2 selection. No real
+Broker credentials were provisioned and Broker was not started. This offline fix
+does not repeat hash generation or prove Broker authentication.
+
+After provision-tool authorization, interactive commands are:
 
 ```sh
 umask 077
-mosquitto_passwd -H argon2id -c /external/private/passwords hsmibot-backend-active
-mosquitto_passwd -H argon2id /external/private/passwords hsmibot-robot
+mosquitto_passwd -H sha512-pbkdf2 -I 210000 -c /external/private/passwords hsmibot-backend-active
+mosquitto_passwd -H sha512-pbkdf2 -I 210000 /external/private/passwords hsmibot-robot
 ```
 
 Use `-c` only for the first creation: it overwrites existing users. Do not use
@@ -166,6 +172,18 @@ If 2.1.2 is not installed, the approved pinned image contains the utility, which
 can be invoked later in an explicitly authorized, network-none, nonprivileged
 one-off provisioning container with its entrypoint overridden to the utility;
 that is not part of the actions performed by C6-PREP.
+
+Both Python preflight and the entrypoint require the native record structure
+`username:$7$210000$<salt-base64>$<digest-base64>`. Mosquitto 2.1.2 generates a
+64-byte salt and 64-byte SHA512 digest, each encoded as 88 standard Base64
+characters including final `==`; checks require this canonical padded encoding.
+See the [versioned encoder](https://github.com/eclipse-mosquitto/mosquitto/blob/v2.1.2/libcommon/password_common.c)
+and [iteration option implementation](https://github.com/eclipse-mosquitto/mosquitto/blob/v2.1.2/apps/mosquitto_passwd/mosquitto_passwd.c).
+No older 12-byte salt record is accepted by this deployment policy. Plaintext,
+legacy `$6$` SHA512, Argon2id, wrong/missing/noncanonical iteration counts, malformed
+Base64, duplicate/unknown users and identical encoded hash records are rejected.
+Exactly `hsmibot-backend-active` and `hsmibot-robot` are required, one LF-delimited
+record each, with an optional final LF. Do not copy hashes into Git or diagnostic logs.
 
 Generate distinct high-entropy passwords in a secret manager. Give the active
 Backend password to **one enrolled machine/holder**, the Robot password only to
@@ -182,7 +200,8 @@ so another principal cannot evict Backend by choosing its client ID. It does not
 prevent two holders of the same password from repeatedly evicting each other.
 Never share active credentials to solve handover. Stop/disable the previous
 Backend, confirm disconnect, stop only the enrolled C6 Broker, rotate the Backend
-password without `-c`, verify exactly two users, then recreate C6 to mount any
+password interactively with `-H sha512-pbkdf2 -I 210000` and **without `-c`**,
+verify exactly two users, then recreate C6 to mount any
 replaced file inode. Preserve the canonical Backend DB, run/step IDs and C5 journal.
 Only then give the new enrolled machine the active credential and verify one
 Backend session. A reload alone does not evict previously authenticated sessions.
@@ -327,7 +346,7 @@ Backend application or DDS change is needed to start Broker alone:
    either authenticated session. It does **not** prove positive credential ACLs,
    resource limits or application result durability. Without the explicit flag it
    refuses before reading the environment or opening a socket.
-6. Run the [Broker-only TLS/ACL acceptance](#broker-only-tlsacl-acceptance) below
+6. Run the [C6-LIVE TLS/ACL acceptance](#c6-live-broker-only-tlsacl-acceptance) below
    under separate network-test authorization. Keep applications disconnected.
    No WAIT, ROS or workflow execution is part of Broker readiness.
 7. Stop/rollback **only** the enrolled C6 service:
@@ -347,7 +366,12 @@ Backend application or DDS change is needed to start Broker alone:
    Rolling back to `1bb4410` restores the nonexistent external-network dependency;
    leave that revision stopped. Do not create its assumed DDS bridge to restart it.
 
-## Broker-only TLS/ACL acceptance
+## C6-LIVE: Broker-only TLS/ACL acceptance
+
+Positive authentication for **both** principals and negative wrong-password/
+unauthorized-topic checks are explicit **C6-LIVE acceptance requirements**. A
+successful `mosquitto_passwd` hash-generation test or structural file validation
+does not prove the running Broker can authenticate those credentials.
 
 These are later **live** tests, not results of the offline suite. The default
 `readiness.py` invocation refuses network access; only `--connect-approved` opens
@@ -409,7 +433,22 @@ durable result retry/ACK/dedupe logic must recover loss; no fresh command identi
 or repeat execution is invented by Broker. Free space/quota must bound the data
 filesystem operationally; a bind mount is not itself a disk quota.
 
-## Broker-only offline verification
+## PBKDF2 fix offline verification
+
+The password-policy fix passed **27 Broker tests and 83 unchanged C5 regressions:
+110 total, zero failures/skips**. The shared corpus contains four valid structural
+fixtures and 60 invalid records; Python, host AWK and host BusyBox AWK all agreed.
+Tests run only the entrypoint's credential-validation AWK program, never the
+entrypoint or Broker. Fixtures contain synthetic bytes, not generated passwords.
+
+Static preflight, unchanged config/ACL deployment digests and image evidence,
+offline Compose rendering, shell syntax and default readiness refusal passed.
+No image, real credential, Broker process, network or hardware was provisioned.
+Health/readiness and image/hash evidence scripts require no algorithm changes;
+the [audit](CONTRACT-AUDIT.md) records their scope. Actual positive/negative
+authentication and ACL acceptance remain mandatory C6-LIVE work.
+
+## Historical Broker-only network verification
 
 The follow-up passed **26 Broker tests and 83 unchanged C5 regressions: 109 total,
 zero failures/skips**. Image evidence verification, static preflight and shell

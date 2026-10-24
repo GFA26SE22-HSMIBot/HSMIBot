@@ -185,13 +185,20 @@ def file_bytes(path, private=False, owner=1883, limit=1048576):
 
 def password_users(raw):
     values = {}
-    for line in raw.decode('ascii').splitlines():
+    lines = raw.decode('ascii').split('\n')
+    if lines[-1] == '':
+        lines.pop()
+    require(len(lines) == 2, 'EXACT_PASSWORD_PRINCIPALS_REQUIRED')
+    for line in lines:
         user, encoded = line.split(':')
         require(user in USERS and user not in values, 'PASSWORD_PRINCIPALS_REJECTED')
-        match = re.fullmatch(r'\$argon2id\$v=19\$m=([1-9][0-9]*),t=([1-9][0-9]*),p=([1-9][0-9]*)\$([A-Za-z0-9+/]+)\$([A-Za-z0-9+/]+)', encoded)
-        require(match is not None, 'ARGON2ID_HASH_REQUIRED')
-        require(len(base64.b64decode(match[4] + '=' * (-len(match[4]) % 4), validate=True)) >= 16 and
-                len(base64.b64decode(match[5] + '=' * (-len(match[5]) % 4), validate=True)) >= 32, 'PASSWORD_HASH_TRUNCATED')
+        # Native Mosquitto 2.1.2: PBKDF2-HMAC-SHA512, 64-byte salt and digest.
+        match = re.fullmatch(r'\$7\$210000\$([A-Za-z0-9+/]{86}==)\$([A-Za-z0-9+/]{86}==)', encoded)
+        require(match is not None, 'PBKDF2_SHA512_210000_REQUIRED')
+        for field in match.groups():
+            decoded = base64.b64decode(field, validate=True)
+            require(len(decoded) == 64 and base64.b64encode(decoded).decode('ascii') == field,
+                'CANONICAL_PBKDF2_BASE64_REQUIRED')
         require(encoded not in values.values(), 'DUPLICATE_PASSWORD_HASH')
         values[user] = encoded
     require(set(values) == USERS, 'EXACT_PASSWORD_PRINCIPALS_REQUIRED')

@@ -16,11 +16,21 @@ umask 077
 sha256sum -c /etc/mosquitto/deployment.sha256 >/dev/null 2>&1 || {
   echo 'C6_BROKER_CONFIGURATION_CHANGED' >&2; exit 2;
 }
-# Only the two contract principals, Argon2id encoded hashes, no duplicate entries/hashes.
-awk -F: '
+# Native 2.1.2 PBKDF2-SHA512: exactly 210000 rounds, 64-byte salt/digest.
+# Each Base64 field has 86 data characters plus ==; reject nonzero padding bits.
+LC_ALL=C awk -F: '
+  function b64_64(value, body) {
+    body=substr(value,1,86);
+    return length(value)==88 && substr(value,87)=="==" &&
+      body !~ /[^A-Za-z0-9+\/]/ && substr(body,86,1) ~ /^[AQgw]$/;
+  }
   NF!=2 {bad=1}
   $1!="hsmibot-backend-active" && $1!="hsmibot-robot" {bad=1}
-  $2!~/^\$argon2id\$v=19\$m=[0-9]+,t=[0-9]+,p=[0-9]+\$[A-Za-z0-9+\/]+\$[A-Za-z0-9+\/]+$/ {bad=1}
+  {
+    count=split($2,fields,/\$/);
+    if(count!=5 || fields[1]!="" || fields[2]!~/^7$/ || fields[3]!~/^210000$/ ||
+      !b64_64(fields[4]) || !b64_64(fields[5])) bad=1;
+  }
   seen[$1]++ || hashes[$2]++ {bad=1}
   END {if(bad || NR!=2 || seen["hsmibot-backend-active"]!=1 || seen["hsmibot-robot"]!=1) exit 1}
 ' /run/broker/passwords || { echo 'C6_BROKER_CREDENTIALS_REFUSED' >&2; exit 2; }

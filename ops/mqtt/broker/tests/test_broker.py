@@ -11,6 +11,7 @@ import shutil
 import socket
 import ssl
 import stat
+import subprocess
 import sys
 import tempfile
 from unittest import TestCase, mock
@@ -30,9 +31,56 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def password_lines():
-    b64 = lambda raw: base64.b64encode(raw).decode().rstrip('=')
-    return '\n'.join(user + ':$argon2id$v=19$m=65536,t=3,p=1$' + b64(bytes([idx])*16) + '$' + b64(bytes([idx])*32)
+    # Structural fixtures only: no password or real derived credential exists.
+    b64 = lambda raw: base64.b64encode(raw).decode()
+    return '\n'.join(user + ':$7$210000$' + b64(bytes([idx])*64) + '$' + b64(bytes([idx+2])*64)
                      for idx,user in enumerate(sorted(pf.USERS),1)) + '\n'
+
+
+def valid_password_files():
+    raw=password_lines().encode()
+    # Include the standard +/ alphabet as well as all four canonical final data
+    # characters (A/Q/g/w), not just repetitive byte fixtures.
+    special=raw.replace(base64.b64encode(bytes([1])*64),base64.b64encode(bytes(range(192,256))))
+    return {'valid':raw, 'no-final-newline':raw.rstrip(b'\n'),
+            'reverse-order':b'\n'.join(reversed(raw.splitlines()))+b'\n', 'full-alphabet':special}
+
+
+def invalid_password_files():
+    raw=password_lines();first,second=raw.splitlines()
+    user,encoded=first.split(':');parts=encoded.split('$')
+    cases={
+        'empty':b'', 'one-user':(first+'\n').encode(), 'duplicate-file':(raw+raw).encode(),
+        'duplicate-user':(first+'\n'+first+'\n').encode(),
+        'unknown-user':raw.replace('hsmibot-robot','developer').encode(),
+        'extra-user':(raw+'developer:'+encoded+'\n').encode(),
+        'duplicate-hash':(first+'\nhsmibot-robot:'+encoded+'\n').encode(),
+        'blank-line':(raw+'\n').encode(), 'crlf':raw.replace('\n','\r\n').encode(),
+        'non-ascii':raw.encode()+b'\xff', 'nul':raw.replace('210000','210000\x00').encode(),
+        'extra-colon':raw.replace(':', '::',1).encode(), 'no-colon':raw.replace(':','',1).encode(),
+        'user-space':(' '+raw).encode(), 'trailing-space':raw.replace('==\n','== \n').encode(),
+    }
+    for label,algorithm in (
+        ('plaintext','plaintext'), ('legacy-sha512','$6$'+parts[3]+'$'+parts[4]),
+        ('argon2id','$argon2id$v=19$m=65536,t=3,p=1$'+parts[3]+'$'+parts[4]),
+        ('version8','$8$argon2id$v=19$m=65536,t=3,p=1$'+parts[3]+'$'+parts[4]),
+        ('passlib',encoded.replace('$7$','$pbkdf2-sha512$')), ('version07',encoded.replace('$7$','$07$'))):
+        cases[label]=(user+':'+algorithm+'\n'+second+'\n').encode()
+    for iterations in ('0','1','1000','10000','209999','210001','1000000','0210000',
+                       '+210000','-210000','210000.0','210000x','210000 ',''):
+        cases['iterations-'+iterations]=raw.replace('$210000$', '$'+iterations+'$',1).encode()
+    for index,name in ((3,'salt'),(4,'digest')):
+        for size in (0,12,16,32,63,65):
+            changed=parts.copy();changed[index]=base64.b64encode(bytes([1])*size).decode()
+            cases[name+'-length-'+str(size)]=(user+':'+('$'.join(changed))+'\n'+second+'\n').encode()
+        for label,value in (
+            ('missing-padding',parts[index].rstrip('=')), ('extra-padding',parts[index]+'='),
+            ('bad-alphabet','.'+parts[index][1:]), ('url-alphabet','_'+parts[index][1:]),
+            ('internal-padding','='+parts[index][1:]), ('noncanonical-bits',parts[index][:-3]+'B==')):
+            changed=parts.copy();changed[index]=value
+            cases[name+'-'+label]=(user+':'+('$'.join(changed))+'\n'+second+'\n').encode()
+    cases['extra-field']=(user+':'+encoded+'$extra\n'+second+'\n').encode()
+    return cases
 
 
 def certificates(name=pf.TLS_NAME, expired=False, ca_key=None):
@@ -223,17 +271,30 @@ class ArtifactTests(TestCase):
             with self.subTest(name=name),self.assertRaises(ValueError):pf.network_settings(dict(self.env,C6_BROKER_TLS_NAME=name))
 
     def test_exact_two_encoded_password_principals(self):
-        raw=password_lines().encode()
-        self.assertEqual(pf.password_users(raw),pf.USERS)
-        for bad in (b'hsmibot-backend-active:plaintext\nhsmibot-robot:plaintext\n',raw+raw,
-                    raw+b'developer:$argon2id$fake\n',raw.splitlines()[0]+b'\n',raw.replace(b'argon2id',b'sha512')):
-            with self.subTest(bad=bad[:20]),self.assertRaises(ValueError):pf.password_users(bad)
+        for label,raw in valid_password_files().items():
+            with self.subTest(label=label):self.assertEqual(pf.password_users(raw),pf.USERS)
 
-    def test_duplicate_hashes_and_truncated_hashes_rejected(self):
-        lines=password_lines().splitlines()
-        duplicate='hsmibot-backend-active:'+lines[1].split(':',1)[1]+'\n'+lines[1]+'\n'
-        with self.assertRaises(ValueError):pf.password_users(duplicate.encode())
-        with self.assertRaises(ValueError):pf.password_users(password_lines().replace('$'+base64.b64encode(bytes([1])*32).decode().rstrip('='),'$a').encode())
+    def test_weak_unsupported_malformed_and_unexpected_password_records_rejected(self):
+        for label,raw in invalid_password_files().items():
+            with self.subTest(label=label),self.assertRaises(ValueError):pf.password_users(raw)
+
+    def test_entrypoint_awk_matches_python_password_policy_without_broker(self):
+        # Execute only the actual credential-check AWK program, never the shell
+        # entrypoint, Mosquitto, Docker, TLS or any credential generation tool.
+        source=(ROOT/'entrypoint.sh').read_text()
+        program=source.split("awk -F: '",1)[1].split("' /run/broker/passwords",1)[0]
+        cases=[(label,value,0) for label,value in valid_password_files().items()]
+        cases.extend((label,value,1) for label,value in invalid_password_files().items())
+        commands=[['awk']]
+        if shutil.which('busybox'):
+            commands.append(['busybox','awk'])
+        for command in commands:
+            for label,value,status in cases:
+                with self.subTest(awk=command,label=label):
+                    result=subprocess.run(command+['-F:',program],input=value,
+                        capture_output=True,timeout=5,env=dict(os.environ,LC_ALL='C'))
+                    self.assertEqual(result.returncode,status,result.stderr.decode(errors='replace'))
+                    self.assertEqual(result.stdout,b'')
 
     def test_private_files_are_read_only_and_permissions_enforced(self):
         path=self.root/'passwords';path.write_bytes(password_lines().encode());path.chmod(0o600)

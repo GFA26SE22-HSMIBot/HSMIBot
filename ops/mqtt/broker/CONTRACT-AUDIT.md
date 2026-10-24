@@ -14,6 +14,22 @@ on solving DDS or enabling Gateway. Real certificate/client DNS, assigned
 interface, firewall, credentials/artifacts and live approval gates remain.
 No Docker network was created and no runtime was started by this follow-up.
 
+**C6-PBKDF2-FIX:** operator-reported disposable tests on the pinned 2.1.2 ARM64
+image found Argon2id generation unsupported and PBKDF2-SHA512 generation working.
+Provisioning and both validators now require native `$7$210000$...` records with
+canonical Base64 64-byte salt/digest fields and exactly the two contract users.
+Defaults, salts from older formats, other algorithms/iteration counts and malformed
+records are refused. No real password or new hash-generation test is included.
+Positive/negative Broker authentication and the exact ACL matrix remain C6-LIVE
+requirements; successful generation alone is not authentication evidence.
+
+`healthcheck.sh` inspects only process/listener metadata; `readiness.py` probes
+verified TLS plus anonymous denial only. Neither reads password hashes, so both
+remain unchanged. `verify_image_pin.py` and registry evidence remain unchanged
+because the pinned image is unchanged. `deployment.sha256` covers only unchanged
+`mosquitto.conf` and `acl`, so its digests remain valid; no tracked digest covers
+the changed Python or entrypoint validator. Offline tests exercise both validators.
+
 Baseline is C5 `de844fa` on `feat/mqtt-robot-integration`. All C5 source,
 contract snapshots, deployment files and existing WSS/G4 files remain unchanged.
 
