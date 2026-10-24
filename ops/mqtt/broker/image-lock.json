@@ -1,0 +1,19 @@
+{
+  "repository": "docker.io/library/eclipse-mosquitto",
+  "tag": "2.1.2-alpine",
+  "version": "2.1.2",
+  "image": "eclipse-mosquitto:2.1.2-alpine@sha256:fd55f410557f2d2f6f0a543b8d4a8df097e04d717b279fb8c10ed81bb23c2cd2",
+  "platform": "linux/arm64/v8",
+  "index_digest": "sha256:860aeb5d63ce509508f6dcfb2bc8a1c1dd2bc60555b562b45ce90e52d8dabb0f",
+  "arm64_digest": "sha256:fd55f410557f2d2f6f0a543b8d4a8df097e04d717b279fb8c10ed81bb23c2cd2",
+  "config_digest": "sha256:8ee2ff5a675f6206f2fb41d0403649d142cb26937eb5730d8d8d05d0499b3399",
+  "official_images_source": "https://raw.githubusercontent.com/docker-library/official-images/master/library/eclipse-mosquitto",
+  "upstream_source_commit": "5b74cce8a4fe2a73b57df6c703bfde2cfd535d60",
+  "dockerfile_source": "https://github.com/eclipse-mosquitto/mosquitto/blob/5b74cce8a4fe2a73b57df6c703bfde2cfd535d60/docker/2.1-alpine/Dockerfile",
+  "dockerfile_sha256": "2dc8ccd8e3b94484552de7890aea0fd12080663be036095b14f38f8c6809992d",
+  "upstream_uid": 1883,
+  "upstream_gid": 1883,
+  "verification_date": "2026-10-24",
+  "verification": "Official source plus registry index, ARM64 manifest and config JSON only; zero image layers downloaded",
+  "image_layer_count_not_downloaded": 3
+}
