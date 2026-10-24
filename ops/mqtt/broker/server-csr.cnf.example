@@ -1,0 +1,14 @@
+# Copy outside Git; replace BOTH names with the real shared Broker DNS name.
+# This is a CSR request. The issuing CA must actually include the requested SAN/EKU.
+[req]
+prompt = no
+distinguished_name = dn
+req_extensions = server
+[dn]
+CN = REPLACE_WITH_ACTUAL_BROKER_DNS_NAME
+[server]
+subjectAltName = @names
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+[names]
+DNS.1 = REPLACE_WITH_ACTUAL_BROKER_DNS_NAME
