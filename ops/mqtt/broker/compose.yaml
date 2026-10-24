@@ -1,0 +1,102 @@
+name: hsmibot-c6-broker
+services:
+  broker:
+    profiles: [broker-staging]
+    image: eclipse-mosquitto:2.1.2-alpine@sha256:fd55f410557f2d2f6f0a543b8d4a8df097e04d717b279fb8c10ed81bb23c2cd2
+    platform: linux/arm64
+    pull_policy: never
+    user: "1883:1883"
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 32
+    mem_limit: 256m
+    mem_reservation: 64m
+    cpus: 0.5
+    stop_grace_period: 20s
+    entrypoint: [/bin/sh, /etc/mosquitto/c6-entrypoint.sh]
+    environment:
+      C6_BROKER_ENABLED: ${C6_BROKER_ENABLED:-false}
+      C6_BROKER_BIND_IP: ${C6_BROKER_BIND_IP:?Set a reviewed Tailscale or approved LAN IPv4 address}
+      C6_BROKER_LAN_APPROVED: ${C6_BROKER_LAN_APPROVED:-false}
+      C6_BROKER_TLS_NAME: ${C6_BROKER_TLS_NAME:?Set the actual certificate SAN DNS name}
+      TZ: UTC
+    ports:
+      - target: 8883
+        published: "8883"
+        host_ip: ${C6_BROKER_BIND_IP:?Set a reviewed Tailscale or approved LAN IPv4 address}
+        protocol: tcp
+    networks:
+      wait-staging:
+        ipv4_address: 172.30.78.4
+        aliases:
+          - ${C6_BROKER_TLS_NAME:?Set the actual certificate SAN DNS name}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=8m
+      - /mosquitto/log:rw,noexec,nosuid,nodev,mode=0700,uid=1883,gid=1883,size=1m
+    volumes:
+      - type: bind
+        source: ./mosquitto.conf
+        target: /etc/mosquitto/mosquitto.conf
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./acl
+        target: /etc/mosquitto/acl
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./deployment.sha256
+        target: /etc/mosquitto/deployment.sha256
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./entrypoint.sh
+        target: /etc/mosquitto/c6-entrypoint.sh
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./healthcheck.sh
+        target: /etc/mosquitto/c6-healthcheck.sh
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${C6_BROKER_DATA_DIR:?Set the external persistent data directory}
+        target: /mosquitto/data
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${C6_BROKER_PASSWORD_FILE:?Set the external hashed password file}
+        target: /run/broker/passwords
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${C6_BROKER_CA_FILE:?Set the external public CA bundle}
+        target: /run/broker/tls/ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${C6_BROKER_CERT_FILE:?Set the external server full chain}
+        target: /run/broker/tls/server-chain.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${C6_BROKER_KEY_FILE:?Set the external private server key}
+        target: /run/broker/tls/server.key
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD, /bin/sh, /etc/mosquitto/c6-healthcheck.sh]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "3"
+networks:
+  wait-staging:
+    external: true
+    name: hsmibot-wait-staging
