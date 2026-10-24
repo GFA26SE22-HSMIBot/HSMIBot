@@ -199,12 +199,22 @@ class Session:
 
 
 def run(session, transport, stop, sleep=time.sleep):
+    ready_epoch = None
     try:
         transport.start()
         while session.live():
             if stop():
                 session.finish('NO_GO_INTERRUPTED')
                 break
+            # C5 sets ready only after successful CONNACK and both QoS 1 grants.
+            # Snapshot under its callback lock, before processing any command.
+            with transport.gate:
+                if transport.connected and transport.ready and transport.epoch != ready_epoch:
+                    session.evidence.emit('SUBSCRIPTIONS_READY', broker=HOST, port=8883,
+                        robotId='hsmibot', commandId=session.ids[0], workflowRunId=session.ids[1],
+                        stepRunId=session.ids[2], connection_epoch=transport.epoch, qos=1,
+                        subscriptions=[session.topics['COMMAND'], session.topics['RESULT_ACK']])
+                    ready_epoch = transport.epoch
             # Bounded work between deadline and signal checks.
             event = transport.pop()
             if event is not None:

@@ -5,9 +5,12 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -20,7 +23,7 @@ spec.loader.exec_module(c7)
 class SessionTests(unittest.TestCase):
     def setUp(self):
         self.wall, self.mono = 1800000000.0, 100.0
-        self.transport = Mock(ready=True, epoch=1)
+        self.transport = Mock(connected=True, ready=True, epoch=1, gate=threading.RLock())
         self.transport.active.side_effect = lambda epoch: self.transport.ready and epoch == self.transport.epoch
         self.transport.publish.return_value = True
         self.transport.pop.return_value = None
@@ -263,6 +266,126 @@ class SessionTests(unittest.TestCase):
                    for call in calls.mock_calls]
         self.assertLess(ordered.index(('evidence', 'COMMAND_ADMITTED')), ordered.index(('publish', 'COMMAND_ACK')))
         self.assertLess(ordered.index(('evidence', 'RESULT_CACHED')), ordered.index(('publish', 'STEP_RESULT')))
+
+
+class ReadinessTests(unittest.TestCase):
+    """Real C5 callbacks and durable C7 evidence; the Paho client is mocked."""
+
+    def setUp(self):
+        import paho.mqtt.client as mqtt
+        self.temp = tempfile.TemporaryDirectory(prefix='c7-readiness-offline-')
+        self.addCleanup(self.temp.cleanup)
+        directory = Path(self.temp.name)
+        password = directory / 'password'
+        password.write_text('offline-only-client-secret\n')
+        password.chmod(0o600)
+        config = SimpleNamespace(broker_host=c7.HOST, broker_port=8883,
+            ca_file=str(directory / 'ca.pem'), password_file=str(password),
+            username='hsmibot-robot', client_id='hsmibot-c7-mock', topic_prefix=c7.PREFIX)
+        self.client = Mock()
+        self.client.subscribe.return_value = (mqtt.MQTT_ERR_SUCCESS, 42)
+        api = SimpleNamespace(Client=Mock(return_value=self.client),
+            CallbackAPIVersion=mqtt.CallbackAPIVersion, MQTTv5=mqtt.MQTTv5,
+            MQTT_ERR_SUCCESS=mqtt.MQTT_ERR_SUCCESS)
+        tls = ssl.create_default_context()
+        with patch('ssl.create_default_context', return_value=tls):
+            self.transport = c7.MqttTransport(config, mqtt=api)
+        self.lines = []
+        self.ids = (9223372036854775807, 9007199254740993, 9007199254740995)
+        self.evidence = c7.Evidence(directory / 'state', self.ids, output=self.lines.append)
+        self.addCleanup(self.evidence.close)
+        self.now = 100.0
+        self.session = c7.Session(self.ids, self.transport, self.evidence,
+            clock=lambda: 1800000000 + self.now, monotonic=lambda: self.now)
+        self.observed = []
+
+    def connack(self, failure=False):
+        self.transport.on_connect(self.client, None, None, SimpleNamespace(is_failure=failure), None)
+
+    def suback(self, reasons=(1, 1), mid=42):
+        self.transport.on_subscribe(self.client, None, mid,
+                                    [SimpleNamespace(value=value) for value in reasons], None)
+
+    def ready(self):
+        return [json.loads(line) for line in self.lines if json.loads(line)['event'] == 'SUBSCRIPTIONS_READY']
+
+    def drive(self, *steps):
+        remaining = iter(steps)
+
+        def stop():
+            step = next(remaining, None)
+            if step is None:
+                return True
+            step()
+            return False
+
+        def sleep(_seconds):
+            self.observed.append(len(self.ready()))
+            self.now += 0.02
+
+        return c7.run(self.session, self.transport, stop, sleep=sleep)
+
+    def test_no_readiness_before_authentication_or_with_incomplete_failed_wrong_suback(self):
+        steps = [lambda: None, lambda: self.connack(failure=True), self.connack]
+        for reasons, mid in (((1,), 42), ((1, 128), 42), ((128, 1), 42),
+                             ((1, 0), 42), ((1, 1), 99)):
+            steps.extend([self.connack, lambda reasons=reasons, mid=mid: self.suback(reasons, mid)])
+        self.drive(*steps)
+        self.assertFalse(self.ready())
+        self.assertEqual(self.session.executions, 0)
+        self.client.publish.assert_not_called()
+
+    def test_ready_event_is_durable_nonsecret_exact_id_bound_and_once_per_epoch(self):
+        self.drive(lambda: None, self.connack, self.suback, lambda: None, lambda: None)
+        self.assertEqual(self.observed, [0, 0, 1, 1, 1])
+        record, = self.ready()
+        self.assertEqual({key: value for key, value in record.items() if key != 'at'},
+            dict(event='SUBSCRIPTIONS_READY', broker=c7.HOST, port=8883, robotId='hsmibot',
+                 commandId=self.ids[0], workflowRunId=self.ids[1], stepRunId=self.ids[2],
+                 connection_epoch=1, qos=1, subscriptions=[
+                     'hsmibot/v1/robots/hsmibot/commands', 'hsmibot/v1/robots/hsmibot/result-acks']))
+        path = Path(self.temp.name) / 'state' / f'command-{self.ids[0]}.jsonl'
+        durable = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertIn(record, durable)
+        datetime.fromisoformat(record['at'])
+        self.assertNotIn('offline-only-client-secret', '\n'.join(self.lines))
+        self.assertNotIn(str(Path(self.temp.name)), '\n'.join(self.lines))
+        self.assertEqual(self.session.executions, 0)
+        self.client.publish.assert_not_called()
+
+    def test_reconnect_requires_new_auth_and_both_grants_before_new_ready_event(self):
+        self.drive(self.connack, self.suback,
+            lambda: self.transport.on_disconnect(self.client, None, None, None, None),
+            self.connack, self.suback)
+        self.assertEqual(self.observed, [0, 1, 1, 1, 2])
+        self.assertEqual([item['connection_epoch'] for item in self.ready()], [1, 3])
+
+    def test_ready_evidence_failure_closes_before_consuming_commands(self):
+        self.connack()
+        self.suback()
+        with patch.object(self.evidence, 'emit', side_effect=OSError('offline disk failure')), \
+                patch.object(self.transport, 'pop') as pop:
+            with self.assertRaises(OSError):
+                self.drive(lambda: None)
+            pop.assert_not_called()
+        self.client.disconnect.assert_called_once()
+        self.client.loop_stop.assert_called_once()
+
+    def test_ready_event_precedes_processing_buffered_command(self):
+        self.connack()
+        value = dict(schemaVersion=1, type='COMMAND', robotId='hsmibot',
+            commandId=self.ids[0], workflowRunId=self.ids[1], stepRunId=self.ids[2],
+            stepType='CONDITION', action='WAIT', input={'duration_seconds': 1},
+            expiresAt=datetime.fromtimestamp(1800000000 + self.now + 30, timezone.utc).isoformat())
+        self.transport.on_message(self.client, None, SimpleNamespace(
+            topic=self.session.topics['COMMAND'], payload=c7.canonical(value).encode(),
+            qos=1, retain=False, mid=7))
+        self.client.publish.return_value = SimpleNamespace(rc=0)
+        self.drive(lambda: None, self.suback)
+        events = [json.loads(line)['event'] for line in self.lines]
+        self.assertLess(events.index('SUBSCRIPTIONS_READY'), events.index('COMMAND_ADMITTED'))
+        self.assertEqual(self.session.executions, 1)
+        self.assertFalse(any('STEP_RESULT' in line for line in self.lines))
 
 
 class StateAndEntrypointTests(unittest.TestCase):
