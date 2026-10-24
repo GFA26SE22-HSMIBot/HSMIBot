@@ -5,7 +5,6 @@ import argparse
 import base64
 from datetime import datetime, timezone, timedelta
 import hashlib
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -17,6 +16,8 @@ import yaml
 from verify_image_pin import ROOT, verify
 
 USERS = {'hsmibot-backend-active', 'hsmibot-robot'}
+BROKER_IP = '100.101.138.78'
+TLS_NAME = 'hsmibot.tailefcec3.ts.net'
 KEYS = {'C6_BROKER_' + suffix for suffix in (
     'ENABLED', 'BIND_IP', 'LAN_APPROVED', 'TLS_NAME', 'DATA_DIR',
     'PASSWORD_FILE', 'CA_FILE', 'CERT_FILE', 'KEY_FILE')}
@@ -94,6 +95,7 @@ def static_check(root=ROOT):
         require(hashlib.sha256((root / Path(target).name).read_bytes()).hexdigest() == digest, 'CONFIG_HASH_MISMATCH')
     require(set(hash_targets) == {'/etc/mosquitto/mosquitto.conf', '/etc/mosquitto/acl'} and len(hash_targets) == 2, 'CONFIG_HASH_FIELDS_REQUIRED')
     compose = yaml.safe_load((root / 'compose.yaml').read_text())
+    require(compose['name'] == 'hsmibot-c6-broker', 'PROJECT_REJECTED')
     require(set(compose['services']) == {'broker'}, 'EXTRA_SERVICES_REJECTED')
     service = compose['services']['broker']
     for key in ('privileged', 'devices', 'network_mode', 'build', 'depends_on', 'pid', 'ipc', 'volumes_from', 'extends', 'command'):
@@ -104,12 +106,12 @@ def static_check(root=ROOT):
         pids_limit=32, mem_limit='256m', mem_reservation='64m', cpus=0.5).items():
         require(service[key] == value, 'COMPOSE_CONTRACT_MISMATCH')
     require(len(service['ports']) == 1 and service['ports'][0] == dict(target=8883,
-        published='8883', host_ip='${C6_BROKER_BIND_IP:?Set a reviewed Tailscale or approved LAN IPv4 address}',
+        published='8883', host_ip=BROKER_IP,
         protocol='tcp'), 'PUBLICATION_BINDING_REJECTED')
     require(service['entrypoint'] == ['/bin/sh', '/etc/mosquitto/c6-entrypoint.sh'], 'ENTRYPOINT_REJECTED')
     require(service['healthcheck'] == dict(test=['CMD', '/bin/sh', '/etc/mosquitto/c6-healthcheck.sh'], interval='30s', timeout='3s', retries=3, start_period='10s'), 'HEALTHCHECK_REJECTED')
-    require(compose['networks'] == {'wait-staging': {'external': True, 'name': 'hsmibot-wait-staging'}}, 'NETWORK_REJECTED')
-    require(service['networks'] == {'wait-staging': dict(ipv4_address='172.30.78.4', aliases=['${C6_BROKER_TLS_NAME:?Set the actual certificate SAN DNS name}'])}, 'BROKER_NETWORK_ALIAS_REJECTED')
+    require(compose['networks'] == {'mqtt': {'driver': 'bridge'}}, 'NETWORK_REJECTED')
+    require(service['networks'] == ['mqtt'], 'BROKER_NETWORK_REJECTED')
     targets = {volume['target']: volume for volume in service['volumes']}
     required = {'/etc/mosquitto/' + name for name in (
         'mosquitto.conf', 'acl', 'deployment.sha256', 'c6-entrypoint.sh', 'c6-healthcheck.sh')}
@@ -130,7 +132,9 @@ def static_check(root=ROOT):
         require(volume['source'] == sources[target], 'UNREVIEWED_MOUNT_SOURCE')
         require(volume['type'] == 'bind' and volume['bind']['create_host_path'] is False, 'AUTO_CREATE_MOUNT_REJECTED')
         require(volume.get('read_only', False) == (target != '/mosquitto/data'), 'WRITABLE_MOUNT_REJECTED')
-    require(all(key.startswith('C6_BROKER_') or key == 'TZ' for key in service['environment']), 'ENVIRONMENT_REJECTED')
+    require(service['environment'] == dict(C6_BROKER_ENABLED='${C6_BROKER_ENABLED:-false}',
+        C6_BROKER_BIND_IP=BROKER_IP, C6_BROKER_LAN_APPROVED='false',
+        C6_BROKER_TLS_NAME=TLS_NAME, TZ='UTC'), 'ENVIRONMENT_REJECTED')
     return lock
 
 
@@ -149,21 +153,11 @@ def env_file(path):
 
 
 def network_settings(env):
-    require(env['C6_BROKER_ENABLED'] in ('true', 'false') and env['C6_BROKER_LAN_APPROVED'] in ('true', 'false'), 'ENV_BOOLEAN_REQUIRED')
-    address = ipaddress.IPv4Address(env['C6_BROKER_BIND_IP'])
-    tailscale = address in ipaddress.ip_network('100.64.0.0/10')
-    lan = any(address in ipaddress.ip_network(cidr) for cidr in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'))
-    require(tailscale or (lan and env['C6_BROKER_LAN_APPROVED'] == 'true'), 'BIND_ADDRESS_NOT_APPROVED')
-    require(address not in ipaddress.ip_network('172.30.78.0/24'), 'DOCKER_BRIDGE_IS_NOT_HOST_BIND')
-    name = env['C6_BROKER_TLS_NAME']
-    require(isinstance(name, str) and '.' in name and len(name) <= 253 and
-        all(re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?', label) for label in name.split('.')) and
-        not name.endswith(('.example','.invalid','.localhost')) and name != 'localhost', 'ACTUAL_TLS_DNS_NAME_REQUIRED')
-    try:
-        ipaddress.ip_address(name)
-    except ValueError:
-        return str(address), name
-    raise ValueError('DNS_NAME_REQUIRED_NOT_IP_LITERAL')
+    require(env['C6_BROKER_ENABLED'] in ('true', 'false'), 'ENV_BOOLEAN_REQUIRED')
+    require(env['C6_BROKER_BIND_IP'] == BROKER_IP and env['C6_BROKER_LAN_APPROVED'] == 'false',
+        'BIND_ADDRESS_NOT_APPROVED')
+    require(env['C6_BROKER_TLS_NAME'] == TLS_NAME, 'ACTUAL_TLS_DNS_NAME_REQUIRED')
+    return BROKER_IP, TLS_NAME
 
 
 def file_bytes(path, private=False, owner=1883, limit=1048576):

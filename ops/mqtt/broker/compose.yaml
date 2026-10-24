@@ -18,20 +18,16 @@ services:
     entrypoint: [/bin/sh, /etc/mosquitto/c6-entrypoint.sh]
     environment:
       C6_BROKER_ENABLED: ${C6_BROKER_ENABLED:-false}
-      C6_BROKER_BIND_IP: ${C6_BROKER_BIND_IP:?Set a reviewed Tailscale or approved LAN IPv4 address}
-      C6_BROKER_LAN_APPROVED: ${C6_BROKER_LAN_APPROVED:-false}
-      C6_BROKER_TLS_NAME: ${C6_BROKER_TLS_NAME:?Set the actual certificate SAN DNS name}
+      C6_BROKER_BIND_IP: "100.101.138.78"
+      C6_BROKER_LAN_APPROVED: "false"
+      C6_BROKER_TLS_NAME: hsmibot.tailefcec3.ts.net
       TZ: UTC
     ports:
       - target: 8883
         published: "8883"
-        host_ip: ${C6_BROKER_BIND_IP:?Set a reviewed Tailscale or approved LAN IPv4 address}
+        host_ip: "100.101.138.78"
         protocol: tcp
-    networks:
-      wait-staging:
-        ipv4_address: 172.30.78.4
-        aliases:
-          - ${C6_BROKER_TLS_NAME:?Set the actual certificate SAN DNS name}
+    networks: [mqtt]
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=8m
       - /mosquitto/log:rw,noexec,nosuid,nodev,mode=0700,uid=1883,gid=1883,size=1m
@@ -97,6 +93,5 @@ services:
         max-size: 5m
         max-file: "3"
 networks:
-  wait-staging:
-    external: true
-    name: hsmibot-wait-staging
+  mqtt:
+    driver: bridge

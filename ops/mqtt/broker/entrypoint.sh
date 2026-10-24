@@ -4,18 +4,14 @@ set -eu
 umask 077
 [ "${C6_BROKER_ENABLED:-false}" = true ] || { echo 'C6_BROKER_DISABLED' >&2; exit 2; }
 [ "$(id -u):$(id -g)" = '1883:1883' ] || { echo 'C6_BROKER_UID_REFUSED' >&2; exit 2; }
-case "${C6_BROKER_TLS_NAME:-}" in
-  ''|localhost|*.example|*.invalid|*[!a-zA-Z0-9.-]*) echo 'C6_BROKER_TLS_NAME_REQUIRED' >&2; exit 2 ;;
-esac
-# Refuse wildcard/public/loopback publication. LAN requires a separate explicit opt-in.
-awk -v ip="${C6_BROKER_BIND_IP:-}" -v lan="${C6_BROKER_LAN_APPROVED:-false}" 'BEGIN {
-  if (split(ip,a,".") != 4) exit 1;
-  for(i=1;i<=4;i++) if(a[i] !~ /^[0-9]+$/ || a[i]>255 || (length(a[i])>1 && a[i] ~ /^0/)) exit 1;
-  tail=(a[1]==100 && a[2]>=64 && a[2]<=127);
-  if (a[1]==172 && a[2]==30 && a[3]==78) exit 1;
-  localnet=(a[1]==10 || (a[1]==172 && a[2]>=16 && a[2]<=31) || (a[1]==192 && a[2]==168));
-  if (!(tail || (lan=="true" && localnet))) exit 1;
-}' || { echo 'C6_BROKER_BIND_IP_REFUSED' >&2; exit 2; }
+[ "${C6_BROKER_TLS_NAME:-}" = hsmibot.tailefcec3.ts.net ] || {
+  echo 'C6_BROKER_TLS_NAME_REQUIRED' >&2; exit 2;
+}
+# This Broker-only deployment is approved for this Pi Tailscale address only.
+[ "${C6_BROKER_BIND_IP:-}" = 100.101.138.78 ] &&
+[ "${C6_BROKER_LAN_APPROVED:-false}" = false ] || {
+  echo 'C6_BROKER_BIND_IP_REFUSED' >&2; exit 2;
+}
 # Config and ACL cannot silently gain includes, listeners, wildcard grants or users.
 sha256sum -c /etc/mosquitto/deployment.sha256 >/dev/null 2>&1 || {
   echo 'C6_BROKER_CONFIGURATION_CHANGED' >&2; exit 2;

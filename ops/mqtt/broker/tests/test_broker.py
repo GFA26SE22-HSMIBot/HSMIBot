@@ -35,7 +35,7 @@ def password_lines():
                      for idx,user in enumerate(sorted(pf.USERS),1)) + '\n'
 
 
-def certificates(name='broker.c6.test', expired=False, ca_key=None):
+def certificates(name=pf.TLS_NAME, expired=False, ca_key=None):
     now = datetime.now(timezone.utc)
     ca_key = ca_key or ec.generate_private_key(ec.SECP256R1())
     issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'C6 offline test root')])
@@ -132,8 +132,9 @@ class StaticTests(TestCase):
         self.assertEqual(service['cap_drop'],['ALL'])
         for name in ('privileged','devices','network_mode','depends_on'):
             self.assertNotIn(name,service)
-        self.assertEqual(compose['networks'],{'wait-staging':{'external':True,'name':'hsmibot-wait-staging'}})
-        self.assertEqual(service['networks']['wait-staging']['ipv4_address'],'172.30.78.4')
+        self.assertEqual(compose['name'],'hsmibot-c6-broker')
+        self.assertEqual(compose['networks'],{'mqtt':{'driver':'bridge'}})
+        self.assertEqual(service['networks'],['mqtt'])
         writable=[v for v in service['volumes'] if not v.get('read_only',False)]
         self.assertEqual([v['target'] for v in writable],['/mosquitto/data'])
         self.assertTrue(all(v['bind']['create_host_path'] is False for v in service['volumes']))
@@ -146,13 +147,41 @@ class StaticTests(TestCase):
             path.write_text(yaml.safe_dump(data))
             with self.subTest(key=key),self.assertRaises(ValueError):pf.static_check(self.root)
 
+    def test_external_dds_static_address_or_additional_network_is_rejected(self):
+        path=self.root/'compose.yaml';original=yaml.safe_load(path.read_text())
+        for network in ({'driver':'host'}, {'external':True,'name':'hsmibot-wait-staging'},
+                        {'driver':'bridge','ipam':{'config':[{'subnet':'172.30.78.0/24'}]}}):
+            data=json.loads(json.dumps(original));data['networks']['mqtt']=network
+            path.write_text(yaml.safe_dump(data))
+            with self.subTest(network=network),self.assertRaises(ValueError):pf.static_check(self.root)
+        for networks in (['mqtt','wait-staging'], {'mqtt':{'ipv4_address':'172.30.78.4'}}):
+            data=json.loads(json.dumps(original));data['services']['broker']['networks']=networks
+            path.write_text(yaml.safe_dump(data))
+            with self.subTest(networks=networks),self.assertRaises(ValueError):pf.static_check(self.root)
+
+    def test_host_publication_and_identity_cannot_be_broadened(self):
+        path=self.root/'compose.yaml';original=yaml.safe_load(path.read_text())
+        self.assertEqual(original['services']['broker']['ports'],
+            [dict(target=8883,published='8883',host_ip=pf.BROKER_IP,protocol='tcp')])
+        for address in ('0.0.0.0','::','192.168.1.62','100.101.102.103','${C6_BROKER_BIND_IP}'):
+            data=json.loads(json.dumps(original));data['services']['broker']['ports'][0]['host_ip']=address
+            path.write_text(yaml.safe_dump(data))
+            with self.subTest(address=address),self.assertRaises(ValueError):pf.static_check(self.root)
+        for key,value in (('C6_BROKER_ENABLED','true'),('C6_BROKER_BIND_IP','0.0.0.0'),
+                          ('C6_BROKER_LAN_APPROVED','true'),('C6_BROKER_TLS_NAME','mosquitto')):
+            data=json.loads(json.dumps(original));data['services']['broker']['environment'][key]=value
+            path.write_text(yaml.safe_dump(data))
+            with self.subTest(key=key),self.assertRaises(ValueError):pf.static_check(self.root)
+
     def test_default_environment_blocks_startup_and_contains_no_password(self):
         env=pf.env_file(ROOT/'.env.example')
         self.assertEqual(env['C6_BROKER_ENABLED'],'false')
-        self.assertEqual(env['C6_BROKER_BIND_IP'],'')
+        self.assertEqual(env['C6_BROKER_BIND_IP'],pf.BROKER_IP)
+        self.assertEqual(env['C6_BROKER_TLS_NAME'],pf.TLS_NAME)
         self.assertEqual(env['C6_BROKER_PASSWORD_FILE'],'')
         self.assertNotIn('PASSWORD',env)
-        with self.assertRaises(ValueError):pf.network_settings(env)
+        self.assertEqual(pf.network_settings(env),(pf.BROKER_IP,pf.TLS_NAME))
+        with self.assertRaises(ValueError):pf.deployment_check(env)
 
     def test_healthcheck_uses_no_identity_credentials_or_new_topic(self):
         source=(ROOT/'healthcheck.sh').read_text()
@@ -178,18 +207,19 @@ class ArtifactTests(TestCase):
         self.root=Path(self.tmp.name)
         self.env={key:'' for key in pf.KEYS}
         self.env.update(C6_BROKER_ENABLED='false',C6_BROKER_LAN_APPROVED='false',
-            C6_BROKER_BIND_IP='100.101.102.103',C6_BROKER_TLS_NAME='broker.c6.test')
+            C6_BROKER_BIND_IP=pf.BROKER_IP,C6_BROKER_TLS_NAME=pf.TLS_NAME)
         self.ca,self.chain,self.key=certificates()
 
-    def test_tailscale_and_explicit_approved_lan_only(self):
-        self.assertEqual(pf.network_settings(self.env)[0],'100.101.102.103')
-        for value in ('0.0.0.0','127.0.0.1','8.8.8.8','169.254.1.1','::','100.128.0.1','192.168.1.2'):
+    def test_only_approved_pi_tailscale_binding_allowed(self):
+        self.assertEqual(pf.network_settings(self.env)[0],pf.BROKER_IP)
+        for value in ('0.0.0.0','127.0.0.1','8.8.8.8','169.254.1.1','::','100.128.0.1','192.168.1.2','100.101.102.103'):
             with self.subTest(value=value),self.assertRaises(ValueError):pf.network_settings(dict(self.env,C6_BROKER_BIND_IP=value))
-        self.assertEqual(pf.network_settings(dict(self.env,C6_BROKER_BIND_IP='192.168.1.2',C6_BROKER_LAN_APPROVED='true'))[0],'192.168.1.2')
+        with self.assertRaises(ValueError):pf.network_settings(dict(self.env,C6_BROKER_BIND_IP='192.168.1.2',C6_BROKER_LAN_APPROVED='true'))
+        with self.assertRaises(ValueError):pf.network_settings(dict(self.env,C6_BROKER_LAN_APPROVED='true'))
         with self.assertRaises(ValueError):pf.network_settings(dict(self.env,C6_BROKER_BIND_IP='172.30.78.1',C6_BROKER_LAN_APPROVED='true'))
 
     def test_actual_dns_name_required_and_docker_hostname_not_substituted(self):
-        for name in ('localhost','mosquitto','broker.staging.example','thing.invalid','100.101.102.103','https://pi.ts.net','*.tail.ts.net'):
+        for name in ('localhost','mosquitto','broker.staging.example','thing.invalid','100.101.102.103','https://pi.ts.net','*.tail.ts.net','different.ts.net'):
             with self.subTest(name=name),self.assertRaises(ValueError):pf.network_settings(dict(self.env,C6_BROKER_TLS_NAME=name))
 
     def test_exact_two_encoded_password_principals(self):
@@ -220,20 +250,20 @@ class ArtifactTests(TestCase):
 
     def test_offline_certificate_hostname_chain_dates_and_key_match(self):
         with mock.patch('socket.create_connection',side_effect=AssertionError('network forbidden')):
-            fingerprints=pf.certificates(self.ca,self.chain,self.key,'broker.c6.test')
+            fingerprints=pf.certificates(self.ca,self.chain,self.key,pf.TLS_NAME)
         self.assertEqual(len(fingerprints),1)
         self.assertEqual(len(fingerprints[0]),64)
         for name in ('mosquitto','raspberrypi.local','different.tail.ts.net'):
             with self.subTest(name=name),self.assertRaises(Exception):pf.certificates(self.ca,self.chain,self.key,name)
         other=certificates()
-        with self.assertRaises(ValueError):pf.certificates(self.ca,self.chain,other[2],'broker.c6.test')
-        with self.assertRaises(Exception):pf.certificates(other[0],self.chain,self.key,'broker.c6.test')
+        with self.assertRaises(ValueError):pf.certificates(self.ca,self.chain,other[2],pf.TLS_NAME)
+        with self.assertRaises(Exception):pf.certificates(other[0],self.chain,self.key,pf.TLS_NAME)
         expired=certificates(expired=True)
-        with self.assertRaises(Exception):pf.certificates(*expired,'broker.c6.test')
+        with self.assertRaises(Exception):pf.certificates(*expired,pf.TLS_NAME)
 
     def test_expiring_certificates_are_blocked_before_live_start(self):
         with self.assertRaises(Exception):
-            pf.certificates(self.ca,self.chain,self.key,'broker.c6.test',datetime.now(timezone.utc)+timedelta(days=29,hours=12))
+            pf.certificates(self.ca,self.chain,self.key,pf.TLS_NAME,datetime.now(timezone.utc)+timedelta(days=29,hours=12))
 
     def test_env_parser_rejects_extra_duplicate_and_expansion_keys(self):
         path=self.root/'env';valid=''.join(key+'='+value+'\n' for key,value in self.env.items())
@@ -274,8 +304,8 @@ class ArtifactTests(TestCase):
 
 class ReadinessTests(TestCase):
     def env(self):
-        return dict(C6_BROKER_ENABLED='true',C6_BROKER_BIND_IP='100.101.102.103',
-            C6_BROKER_LAN_APPROVED='false',C6_BROKER_TLS_NAME='broker.c6.test',C6_BROKER_CA_FILE='/offline/ca.pem')
+        return dict(C6_BROKER_ENABLED='true',C6_BROKER_BIND_IP=pf.BROKER_IP,
+            C6_BROKER_LAN_APPROVED='false',C6_BROKER_TLS_NAME=pf.TLS_NAME,C6_BROKER_CA_FILE='/offline/ca.pem')
 
     def test_default_probe_requires_explicit_network_opt_in(self):
         with mock.patch('socket.create_connection') as connect,mock.patch('sys.stdout',new=io.StringIO()):
@@ -292,7 +322,7 @@ class ReadinessTests(TestCase):
                 mock.patch('socket.create_connection',return_value=raw) as connect:
             result=readiness.anonymous_probe(self.env())
         self.assertIn('ANONYMOUS_DENIED',result)
-        connect.assert_called_once_with(('broker.c6.test',8883),timeout=5)
+        connect.assert_called_once_with((pf.TLS_NAME,8883),timeout=5)
         self.assertTrue(context.check_hostname)
         self.assertEqual(context.verify_mode,ssl.CERT_REQUIRED)
         packet=client.sendall.call_args.args[0]
