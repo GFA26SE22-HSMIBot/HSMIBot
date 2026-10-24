@@ -11,6 +11,13 @@ The templates are disabled. Nothing in this task started Docker, ROS, Gateway,
 Broker, Nav2 or hardware. No image was built. FULL/MINIMAL readiness stays false;
 C5 does not connect to their offline lifecycle planners.
 
+**C6-FIX deployment blocked (2026-10-24):** read-only Docker inspection found
+both existing ROS containers on `host`, and no `hsmibot-wait-staging` network.
+The bridge below is an unimplemented template assumption. Do not attach, recreate
+or restart ROS to satisfy it. See the [network review](broker/NETWORK-REVIEW.md)
+before any staging command; the current C5/C6 Compose files are not cleared for
+startup on this host.
+
 ## Exact wire contract
 
 All four topics use QoS **1**, retain **false**, UTF-8 JSON <=4096 bytes.
@@ -80,7 +87,9 @@ The Gateway image contains no Robot Agent, motor driver, Nav2 or camera package.
 
 ## Network and persistence assumptions
 
-Three separate containers are assumed; only Gateway is described by this Compose file.
+Three separate containers were assumed by the C5 template; only Gateway is
+described by this Compose file. These addresses are **not observed deployment
+addresses**. C6-FIX found that the existing ROS containers use host networking.
 
 | Container | Example network address | Required configuration |
 | --- | --- | --- |
@@ -88,8 +97,11 @@ Three separate containers are assumed; only Gateway is described by this Compose
 | New Gateway | `172.30.78.3` | Same external DDS bridge/domain/RMW and reviewed peers |
 | Separately managed nonprivileged Broker | e.g. `172.30.78.4` | TLS 8883, exact ACL, separate external password/cert provisioning |
 
-An operator must prepare external `hsmibot-wait-staging` with reviewed subnet
-`172.30.78.0/24` and attach the existing ROS and separate Broker containers.
+The template expects external `hsmibot-wait-staging` with subnet
+`172.30.78.0/24`; neither exists on the inspected Docker daemon. Do not create it
+or attach the existing ROS container as a workaround. A future reviewed topology
+must retain ROS's existing network mode, separate MQTT from DDS, and verify
+Gateway discovery/interface selection before enabling execution.
 `cyclonedds.xml.example` supplies unicast peer discovery at .2/.3, participant index
 auto bounded to 10, multicast disabled. Permit DDS unicast metatraffic and user
 traffic between these peers. Use identical `ROS_DOMAIN_ID=78`, `ROS_LOCALHOST_ONLY=0`,

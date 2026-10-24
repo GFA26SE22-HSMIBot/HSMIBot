@@ -1,5 +1,11 @@
 # C6-PREP integration audit
 
+**C6-FIX correction (2026-10-24):** the shared bridge assumption below was
+disproved by actual Docker inspection. Existing ROS containers use `host`, and
+`hsmibot-wait-staging` / `172.30.78.0/24` do not exist. Deployment remains blocked;
+see [NETWORK-REVIEW.md](NETWORK-REVIEW.md). No runtime topology, ROS container,
+protocol, ACL or C5 execution safeguard was changed to bypass this condition.
+
 Baseline is C5 `de844fa` on `feat/mqtt-robot-integration`. All C5 source,
 contract snapshots, deployment files and existing WSS/G4 files remain unchanged.
 

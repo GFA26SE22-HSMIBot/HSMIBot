@@ -2,8 +2,16 @@
 
 Preparation and offline verification only. **No Broker, Gateway, ROS, Nav2 or
 hardware was started, no ports opened, no image layers pulled, and Docker runtime
-state was not changed.** C5 `de844fa` and legacy WSS/G4 files are unchanged.
+state was not changed.** C5 runtime code and legacy WSS/G4 files are unchanged.
 The [integration audit](CONTRACT-AUDIT.md) records protocol limits and prerequisites.
+
+**C6-FIX: startup blocked on this host (2026-10-24).** Actual Docker inspection
+found no `172.30.78.0/24` bridge; both existing ROS containers use host networking.
+The current Compose network is a template assumption, not a reviewed live DDS
+network. Per the requested stop condition, no runtime topology was redesigned.
+Do not execute the startup commands below until the
+[network blocker and remaining checks](NETWORK-REVIEW.md) are resolved. Passing
+offline checks does not clear this gate.
 
 ## Image, scope and startup gates
 
@@ -77,25 +85,33 @@ queues/PUBACK are never application acceptance or authority.
 
 ## DNS, TLS and network plan
 
-Choose **one real canonical Broker DNS name** used by both Backend and Gateway,
-for example the Pi's actual `*.ts.net` FQDN or an approved internal DNS name.
-The leaf certificate must contain that DNS SAN. `broker.staging.example` from C5
+Use **one real canonical Broker DNS name** used by both Backend and Gateway.
+Inspection found this Pi's name is `hsmibot.tailefcec3.ts.net`, resolving locally
+to its `tailscale0` address `100.101.138.78`. Use that FQDN without a trailing dot
+as the proposed TLS identity. The leaf certificate must contain that DNS SAN;
+no actual deployment certificate was supplied or validated in C6-FIX.
+`broker.staging.example` from C5
 is a placeholder and is refused. `mosquitto`, a Pi LAN `.local` name, the Tailscale
 FQDN and any numeric IP are not interchangeable certificate identities. This
 prepared checker intentionally requires DNS names rather than IP literals.
 
-Use split DNS if needed: the same name resolves to the Pi's Tailscale/approved LAN
-address on developer laptops and to Docker network alias **172.30.78.4** for C5.
-Compose registers the actual `C6_BROKER_TLS_NAME` as that alias. Do not disable
+After topology review, use split DNS if needed: the same name resolves to the
+Pi's Tailscale address on enrolled Backend laptops and to Broker's dynamically
+assigned address through an alias on a separate MQTT Docker network for Gateway.
+This target is **not implemented** by the current shared-network template.
+Gateway container DNS cannot be assumed to inherit host MagicDNS. Do not disable
 hostname checks or use Gateway localhost. If clients must use different names,
 obtain a reviewed certificate with every actual SAN and update the checks/configs
 explicitly; do not treat an unrelated alias as verified.
 
-Reuse C5's **external** `hsmibot-wait-staging`, a bridge with reviewed subnet
-**172.30.78.0/24**: existing ROS .2, Gateway .3, Broker .4. C6 neither creates this
-network automatically nor attaches/replaces/starts the existing ROS or Gateway
-containers. Broker has no DDS settings. The C5 DDS/host-network compatibility and
-isolated WAIT source/participant enrollment gates remain unchanged.
+Current C5/C6 templates both request **external** `hsmibot-wait-staging`:
+Gateway .3, Broker .4 and assumed ROS .2 on **172.30.78.0/24**. Actual inspection
+found only `bridge` (172.17.0.0/16), `host` and `none`; the assumed network does
+not exist. ROS containers are host-networked. Creating the bridge alone would
+not establish DDS discovery. Do not migrate ROS, use host networking for Broker,
+or declare the shared-network template ready. The future review must keep Broker
+only on MQTT, enroll Gateway's DDS path without changing ROS, and preserve WAIT
+source/participant containment. No new fixed addresses were assigned.
 
 Published TCP 8883 must bind to a **Pi-owned** Tailscale address in 100.64.0.0/10.
 Alternatively, explicit LAN approval permits a Pi-owned RFC1918 address; set
@@ -110,13 +126,13 @@ Before startup, the network owner must verify all of the following:
    and required authorized operator diagnostics to this Pi. Gateway uses its
    internal bridge path. No Tailscale Funnel, router port forwarding, public cloud
    ingress or public reverse proxy exposes 8883.
-2. Docker's forwarding/NAT rules also restrict **container .4:8883**. Do not rely
+2. Docker's forwarding/NAT rules also restrict **the actual Broker endpoint:8883**. Do not rely
    solely on UFW or host-IP binding: routed bridge access and Docker DNAT can bypass
    assumptions about host firewall policy. Scope any DOCKER-USER/nftables rules to
-   this exact Broker destination/port, allow Gateway .3 and the approved tailnet/LAN
+   this exact Broker destination/port, allow the reviewed Gateway and approved tailnet/LAN
    path, deny other ingress, and leave legacy/container rules untouched. Agree the
    host's actual firewall backend before applying rules; none were applied here.
-3. The external bridge has no uncontrolled container members; DNS resolves to the
+3. The separately reviewed MQTT network has no uncontrolled members; DNS resolves to the
    intended endpoints; active Backend and Pi clocks are synchronized. Verify the
    Pi-owned address and public-internet denial before enabling C6.
 
@@ -255,16 +271,18 @@ only for Compose syntax testing; do not mistake it for provisioned deployment.
 
 ## Later controlled startup, readiness, monitoring and rollback
 
-The following steps require separate live authorization and were **not executed**:
+The following steps require the network blocker to be resolved, all live checks
+below to be approved, and separate live authorization. They were **not executed**.
+They are a Broker-only procedure, not permission to change ROS or create the
+currently assumed DDS bridge:
 
 1. Confirm the actual Backend contract bindings/DB, Pi ARM64 platform, certificate
-   fingerprints, exclusive credentials, firewall/tailnet policy, external bridge,
+   fingerprints, exclusive credentials, firewall/tailnet policy, reviewed MQTT network,
    state filesystem, owned addresses and backups. Validate external artifacts while
-   C6 and C5 remain disabled. If the C5 network already exists, inspect it and retain
-   its members; do not blindly recreate it.
-2. If separately authorized and absent, prepare only C5's agreed external bridge
-   (`docker network create --driver bridge --subnet 172.30.78.0/24 hsmibot-wait-staging`).
-   Obtain the exact image only after explicit pull approval:
+   C6 and C5 remain disabled. Confirm the revised Compose attaches Broker only to
+   MQTT and leaves the existing ROS network mode untouched. Inspect the agreed
+   network and its members; a missing network blocks startup.
+2. Obtain the exact image only after explicit pull approval:
 
    ```sh
    docker pull --platform linux/arm64 eclipse-mosquitto:2.1.2-alpine@sha256:fd55f410557f2d2f6f0a543b8d4a8df097e04d717b279fb8c10ed81bb23c2cd2
@@ -350,7 +368,7 @@ durable result retry/ACK/dedupe logic must recover loss; no fresh command identi
 or repeat execution is invented by Broker. Free space/quota must bound the data
 filesystem operationally; a bind mount is not itself a disk quota.
 
-## Evidence, changed files and remaining conditions
+## C6-PREP evidence, changed files and remaining conditions
 
 Executed C6 checks: **24 offline tests, zero failures/skips**; registry evidence
 hash/platform/version verification; closed config/ACL/Compose inspection; certificate
@@ -366,11 +384,12 @@ SHA256 against PyPI metadata; no host packages or Gateway runtime were installed
 or started. The earlier attempt lacked that temporary dependency; the complete
 regression rerun passed after restoring it.
 
-Changes are confined to `ops/mqtt/broker/`: config/ACL/Compose/startup-health guards,
+C6-PREP changes were confined to `ops/mqtt/broker/`: config/ACL/Compose/startup-health guards,
 image lock and three metadata evidence files, `.env`/client/CSR templates,
 `preflight.py`, `verify_image_pin.py`, gated `readiness.py`, checker requirements,
 offline tests, this runbook and integration audit. C5 and its contract files are
-unchanged. `tructure"` stays untracked and unchanged; one root Git, no submodules
+unchanged in C6-PREP. C6-FIX corrects both runbooks and adds the network review;
+runtime files remain unchanged. `tructure"` stays untracked and unchanged; one root Git, no submodules
 or nested repositories.
 
 Before live startup: actual Pi/DNS/CA/keys and uid-1883 artifacts, exclusive
