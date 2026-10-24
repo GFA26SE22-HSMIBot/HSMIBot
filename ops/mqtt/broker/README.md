@@ -5,13 +5,12 @@ hardware was started, no ports opened, no image layers pulled, and Docker runtim
 state was not changed.** C5 runtime code and legacy WSS/G4 files are unchanged.
 The [integration audit](CONTRACT-AUDIT.md) records protocol limits and prerequisites.
 
-**C6-FIX: startup blocked on this host (2026-10-24).** Actual Docker inspection
-found no `172.30.78.0/24` bridge; both existing ROS containers use host networking.
-The current Compose network is a template assumption, not a reviewed live DDS
-network. Per the requested stop condition, no runtime topology was redesigned.
-Do not execute the startup commands below until the
-[network blocker and remaining checks](NETWORK-REVIEW.md) are resolved. Passing
-offline checks does not clear this gate.
+**Broker-only preparation:** Compose now owns a dedicated `mqtt` bridge and
+requires no ROS/DDS or Gateway network. This supersedes the Broker startup block
+recorded in `1bb4410` and the parent C5 runbook; **C5/Gateway remains blocked**.
+No network was created during this task. Live startup still requires the explicit
+interface, firewall, certificate, credentials and image checks below.
+The [earlier network review](NETWORK-REVIEW.md) remains historical evidence.
 
 ## Image, scope and startup gates
 
@@ -38,8 +37,9 @@ Compose describes **only** Broker, in project `hsmibot-c6-broker`. It has:
   host networking, hardware devices, Docker socket or fleet manager.
 - UID/GID **1883:1883**, read-only root, all capabilities dropped,
   `no-new-privileges`, 32 PID limit, 0.5 CPU, 256 MiB hard memory and 64 MiB reservation.
-- Only TLS 8883, bound on the host to one reviewed Tailscale IPv4 or explicitly
-  approved private LAN IPv4. Missing required environment values block rendering.
+- Only TLS 8883, published on **100.101.138.78**. The host binding is literal in
+  Compose; environment variables cannot broaden it. Missing artifact paths block
+  rendering, and the default disabled guard refuses Broker execution.
 - A startup guard that verifies config/ACL hashes and accepts exactly the two
   contract users with distinct Argon2id encoded hash records. No dynamic-security,
   include/bridge/plugin config, HTTP, WebSocket or plaintext listener is enabled.
@@ -83,58 +83,55 @@ deduplication. No navigation/motor action is enabled by this Broker. Results may
 legitimately be replayed after command expiry to recover RESULT_ACK; transport
 queues/PUBACK are never application acceptance or authority.
 
-## DNS, TLS and network plan
+## DNS, TLS and dedicated Broker network
 
-Use **one real canonical Broker DNS name** used by both Backend and Gateway.
-Inspection found this Pi's name is `hsmibot.tailefcec3.ts.net`, resolving locally
-to its `tailscale0` address `100.101.138.78`. Use that FQDN without a trailing dot
-as the proposed TLS identity. The leaf certificate must contain that DNS SAN;
-no actual deployment certificate was supplied or validated in C6-FIX.
-`broker.staging.example` from C5
-is a placeholder and is refused. `mosquitto`, a Pi LAN `.local` name, the Tailscale
-FQDN and any numeric IP are not interchangeable certificate identities. This
-prepared checker intentionally requires DNS names rather than IP literals.
+Compose project `hsmibot-c6-broker` defines one managed bridge, `mqtt` (default
+Docker name **hsmibot-c6-broker_mqtt**), with **only Broker** attached. There is
+no external network, fixed container IP, custom subnet, DDS peer, network alias,
+host networking or dependency on C5. Docker allocates the container address and
+subnet during a later authorized `up`; none was allocated here. Do not attach
+ROS or Gateway or create `hsmibot-wait-staging`. Existing ROS stays host-networked.
+Do not override the project name or use additional Compose override files.
 
-After topology review, use split DNS if needed: the same name resolves to the
-Pi's Tailscale address on enrolled Backend laptops and to Broker's dynamically
-assigned address through an alias on a separate MQTT Docker network for Gateway.
-This target is **not implemented** by the current shared-network template.
-Gateway container DNS cannot be assumed to inherit host MagicDNS. Do not disable
-hostname checks or use Gateway localhost. If clients must use different names,
-obtain a reviewed certificate with every actual SAN and update the checks/configs
-explicitly; do not treat an unrelated alias as verified.
+The only published port is **100.101.138.78:8883 -> Broker:8883/tcp**. The native
+Mosquitto listener uses `0.0.0.0` **inside its own network namespace** so its dynamic
+bridge address can accept TLS; the host publication never uses `0.0.0.0`.
+No plaintext 1883, LAN, IPv6 or public host listener is published. Compose,
+preflight and entrypoint agree on the fixed Pi address and TLS name. The retained
+`C6_BROKER_LAN_APPROVED` worksheet key must be `false`; this deployment has no LAN
+opt-in. A different host/IP/name requires a separately reviewed configuration change.
 
-Current C5/C6 templates both request **external** `hsmibot-wait-staging`:
-Gateway .3, Broker .4 and assumed ROS .2 on **172.30.78.0/24**. Actual inspection
-found only `bridge` (172.17.0.0/16), `host` and `none`; the assumed network does
-not exist. ROS containers are host-networked. Creating the bridge alone would
-not establish DDS discovery. Do not migrate ROS, use host networking for Broker,
-or declare the shared-network template ready. The future review must keep Broker
-only on MQTT, enroll Gateway's DDS path without changing ROS, and preserve WAIT
-source/participant containment. No new fixed addresses were assigned.
+Use **hsmibot.tailefcec3.ts.net** (no trailing dot) as the TLS hostname. Earlier
+read-only inspection verified local DNS to **100.101.138.78** on `tailscale0`.
+That is historical evidence, not a guarantee the interface/DNS is still valid.
+For the Broker-only test, authorized clients on enrolled laptops connect to this
+FQDN at 8883. Obtain a certificate with this exact DNS SAN, approved trust chain,
+serverAuth, valid dates and matching key. No real certificate was validated here.
+Keep hostname verification enabled; `mosquitto`, localhost, a LAN hostname and a
+numeric IP are not interchangeable SAN identities.
 
-Published TCP 8883 must bind to a **Pi-owned** Tailscale address in 100.64.0.0/10.
-Alternatively, explicit LAN approval permits a Pi-owned RFC1918 address; set
-`C6_BROKER_LAN_APPROVED=true` only for that separately approved deployment.
-Public, wildcard, loopback, link-local, IPv6 and the Docker subnet bind addresses
-are refused by the preflight. The actual interface assignment cannot be certified
-by an offline file check.
+No Gateway is attached, so container DNS is **not** an acceptance prerequisite
+for this Broker-only test. A future Gateway attachment needs its own DNS/DDS
+review; no split DNS or bridge alias is implemented by this change. Do not assume
+Docker inherits host MagicDNS or that this resolves the C5 execution blocker.
 
-Before startup, the network owner must verify all of the following:
+Before live startup, the network owner must verify:
 
-1. Tailnet policy permits TCP 8883 only from the enrolled active Backend machine
-   and required authorized operator diagnostics to this Pi. Gateway uses its
-   internal bridge path. No Tailscale Funnel, router port forwarding, public cloud
-   ingress or public reverse proxy exposes 8883.
-2. Docker's forwarding/NAT rules also restrict **the actual Broker endpoint:8883**. Do not rely
-   solely on UFW or host-IP binding: routed bridge access and Docker DNAT can bypass
-   assumptions about host firewall policy. Scope any DOCKER-USER/nftables rules to
-   this exact Broker destination/port, allow the reviewed Gateway and approved tailnet/LAN
-   path, deny other ingress, and leave legacy/container rules untouched. Agree the
-   host's actual firewall backend before applying rules; none were applied here.
-3. The separately reviewed MQTT network has no uncontrolled members; DNS resolves to the
-   intended endpoints; active Backend and Pi clocks are synchronized. Verify the
-   Pi-owned address and public-internet denial before enabling C6.
+1. `100.101.138.78` is still assigned to the Pi's **tailscale0**, the FQDN resolves
+   to that address from the enrolled laptop, and no unintended IPv6/client route
+   is selected. Read-only Pi checks include `ip -4 address show dev tailscale0`,
+   `getent ahostsv4 hsmibot.tailefcec3.ts.net` and `ss -H -lnt 'sport = :8883'`.
+   An address conflict or existing unrelated listener blocks startup.
+2. Tailnet policy permits TCP 8883 only from the approved test/active Backend
+   machine. No Tailscale Funnel, router forwarding, public proxy or public ingress
+   exposes it. Interface assignment alone is not firewall policy approval.
+3. Docker forwarding/NAT policy also controls the dynamically allocated Broker
+   endpoint. Host-IP binding and UFW alone do not establish bridge isolation.
+   Review the actual firewall backend, Docker address pools/routes and network
+   membership; prevent direct routed/other-container bypass and subnet overlap
+   with the LAN/tailnet. After approved `up`, verify the allocated subnet and
+   endpoint against that policy before any acceptance traffic. Stop Broker if
+   the allocation/policy is unsuitable; do not change ROS or legacy firewall rules.
 
 ## Credentials and TLS provisioning — later authorized preparation
 
@@ -146,8 +143,9 @@ by group/others. Enclosing directories must allow the Broker to read mounted fil
 Use a local persistent filesystem with reviewed capacity and reliable writes.
 
 Copy `.env.example` outside Git to a private mode-0600 operator file. Fill the
-exact Pi paths and real DNS/interface, leaving `C6_BROKER_ENABLED=false` through
-artifact validation. This file stores paths/nonsecret labels, not passwords.
+exact Pi artifact paths; retain the supplied fixed Pi IP, DNS and LAN=false values,
+leaving `C6_BROKER_ENABLED=false` through artifact validation. This file stores
+paths/nonsecret labels, not passwords.
 The guard never creates directories, chowns data, generates credentials or starts
 other services. `.gitignore` is additional protection, not permission to store
 private artifacts inside the checkout; preflight refuses such paths.
@@ -171,7 +169,9 @@ that is not part of the actions performed by C6-PREP.
 
 Generate distinct high-entropy passwords in a secret manager. Give the active
 Backend password to **one enrolled machine/holder**, the Robot password only to
-the C5 Gateway's private mode-0600 plaintext password mount (C5 uid 10001).
+the designated Robot client. For Broker-only acceptance, use its approved test
+harness's external mode-0600 secret file; for future C5, use the private read-only
+plaintext password mount (C5 uid 10001). Never connect both clients concurrently.
 The Broker stores only encoded hashes. Hash syntax/different salts do not prove
 password entropy, different underlying passwords or exclusive credential custody;
 verify those provisioning facts separately. Unknown/duplicate users, extra records,
@@ -189,8 +189,9 @@ Backend session. A reload alone does not evict previously authenticated sessions
 
 For TLS, use an approved internal CA or the real Tailscale FQDN certificate.
 Keep the CA signing key outside both repository and Broker. `server-csr.cnf.example`
-is a nonsecret request template: replace both DNS names outside Git. An issuer
-must actually honor SAN/serverAuth, validity and chain requirements. Example
+is a nonsecret request template: replace both DNS placeholders with
+`hsmibot.tailefcec3.ts.net` outside Git. An issuer must actually honor
+SAN/serverAuth, validity and chain requirements. Example
 operator commands, **not executed here**:
 
 ```sh
@@ -227,19 +228,17 @@ real settings with its owner; confirm its TLS URI syntax and truststore integrat
 
 | Developer platform | Broker location | Client-specific requirement |
 | --- | --- | --- |
-| macOS / Linux | Raspberry Pi 5 | Actual SAN DNS, approved tailnet/LAN route, platform path to public CA/truststore, secret-manager credential |
+| macOS / Linux | Raspberry Pi 5 | Actual SAN DNS, approved tailnet route, platform path to public CA/truststore, secret-manager credential |
 | Windows | Same Raspberry Pi 5 | Same DNS/route/CA, Windows paths quoted in PowerShell or IDE settings; no Unix-shell sourcing assumption |
 
 Set JVM timezone UTC through the Backend's supported startup settings. Use the
 same canonical Backend DB through laptop handovers. No requirement depends on a
 MacBook, local laptop Broker, ROS on the laptop or a shared developer password.
 
-For C5, copy its JSON example outside Git; set `broker_host` to the **same actual
-C6_BROKER_TLS_NAME**, port 8883, robot username `hsmibot-robot`, and mount the public
-CA/private Robot password as C5 already requires. Keep `client_id` stable, exact
-prefix, persistent C5 state and session expiry 86400. Renew C5 authority review
-only after actual broker ACL, credential custody and DDS/source enrollment are
-verified. C6 does not turn `enabled:true` on in C5 or start its Agent/Gateway.
+For a future C5 integration, Broker hostname/CA/robot credentials and persistent
+journal namespace must agree. Do not enable or attach Gateway for this Broker-only
+test. Its host-network ROS compatibility and WAIT-only authority/DDS enrollment
+remain a separate blocked review; C5 configuration and code are unchanged.
 
 ## Offline checks — safe to repeat without live components
 
@@ -271,17 +270,16 @@ only for Compose syntax testing; do not mistake it for provisioned deployment.
 
 ## Later controlled startup, readiness, monitoring and rollback
 
-The following steps require the network blocker to be resolved, all live checks
-below to be approved, and separate live authorization. They were **not executed**.
-They are a Broker-only procedure, not permission to change ROS or create the
-currently assumed DDS bridge:
+The following steps require all Broker-only preconditions and separate live
+startup/network-probe authorization. They were **not executed**. No ROS, Gateway,
+Backend application or DDS change is needed to start Broker alone:
 
-1. Confirm the actual Backend contract bindings/DB, Pi ARM64 platform, certificate
-   fingerprints, exclusive credentials, firewall/tailnet policy, reviewed MQTT network,
-   state filesystem, owned addresses and backups. Validate external artifacts while
-   C6 and C5 remain disabled. Confirm the revised Compose attaches Broker only to
-   MQTT and leaves the existing ROS network mode untouched. Inspect the agreed
-   network and its members; a missing network blocks startup.
+1. Verify Pi ARM64 platform, assigned Tailscale IP, laptop DNS, certificate chain/
+   SAN/key/expiry, exclusive credential custody, firewall/tailnet policy and Docker
+   address-pool compatibility. Provision external artifacts and persistence with
+   the ownership above; retain `C6_BROKER_ENABLED=false` through preflight and
+   Compose rendering. No external Docker bridge needs provisioning. Ensure neither
+   an active Backend nor Gateway is connected for isolated ACL acceptance testing.
 2. Obtain the exact image only after explicit pull approval:
 
    ```sh
@@ -290,8 +288,9 @@ currently assumed DDS bridge:
 
    Verify the local image ID/digest/version before startup. `pull_policy: never`
    prevents implicit pulls on a start command.
-3. After startup approval, explicitly set C6 `ENABLED=true` in the external env
-   file, repeat preflight/render checks, and start **only** Broker:
+3. After startup approval, explicitly set `C6_BROKER_ENABLED=true` in the external
+   env file, repeat preflight/render checks, and start **only** Broker. This later
+   command also creates its project bridge:
 
    ```sh
    docker compose --env-file /external/c6-broker.env -f ops/mqtt/broker/compose.yaml --profile broker-staging up -d --no-deps --pull never broker
@@ -302,6 +301,7 @@ currently assumed DDS bridge:
    ```sh
    docker compose --env-file /external/c6-broker.env -f ops/mqtt/broker/compose.yaml --profile broker-staging ps broker
    docker compose --env-file /external/c6-broker.env -f ops/mqtt/broker/compose.yaml --profile broker-staging logs --tail 100 broker
+   docker network inspect hsmibot-c6-broker_mqtt --format 'ipam={{json .IPAM.Config}} members={{json .Containers}}'
    docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}} {{.PIDs}}'
    df -h /external/persistent/data
    du -sh /external/persistent/data
@@ -327,13 +327,9 @@ currently assumed DDS bridge:
    either authenticated session. It does **not** prove positive credential ACLs,
    resource limits or application result durability. Without the explicit flag it
    refuses before reading the environment or opening a socket.
-6. Under the controlled C5/Backend staging plan, verify the exact positive ACL
-   matrix, wrong passwords/principals, same chosen client ID under a different
-   principal, QoS 2/retained/protocol-3 rejection and application QoS 0 rejection,
-   oversized payload rejection, queue/reconnect bounds, expired-command refusal,
-   public-internet denial and one active Backend holder. Use real new Backend IDs
-   for any WAIT test; do not send terminal-generated robot commands. Actual E2E
-   remains a later approved task, not a C6-PREP claim.
+6. Run the [Broker-only TLS/ACL acceptance](#broker-only-tlsacl-acceptance) below
+   under separate network-test authorization. Keep applications disconnected.
+   No WAIT, ROS or workflow execution is part of Broker readiness.
 7. Stop/rollback **only** the enrolled C6 service:
 
    ```sh
@@ -343,11 +339,56 @@ currently assumed DDS bridge:
    Preserve Broker data, canonical Backend DB and C5 journal. Before changing the
    pinned version/certs/config, take a stopped consistent backup, record the prior
    Git commit/image and validate backward persistence compatibility. Do not run
-   `down -v`, prune, remove orphans, delete the external network or touch legacy
+   `down -v`, prune, remove orphans, delete networks or touch legacy
    WSS/G4 services. A rollback can remain **stopped**; only an approved compatible
    version/config may be recreated (`up --no-deps --force-recreate --pull never broker`)
    after repeat validation. Restoring an old transport DB never rolls back Backend
    command identities or Gateway tombstones. No auto-recovery command is provided.
+   Rolling back to `1bb4410` restores the nonexistent external-network dependency;
+   leave that revision stopped. Do not create its assumed DDS bridge to restart it.
+
+## Broker-only TLS/ACL acceptance
+
+These are later **live** tests, not results of the offline suite. The default
+`readiness.py` invocation refuses network access; only `--connect-approved` opens
+TLS and sends anonymous CONNECT. Run that probe from the enrolled client network
+with the CA and external environment available; it validates the real hostname
+and anonymous denial, but not positive credentials or topic ACLs.
+
+For authenticated acceptance use an approved MQTT 5 test client/harness that
+loads credentials from protected files without printing passwords or placing them
+in argv/history. Use **one connection per authenticated username**, multiplexing
+publish and subscribe on that connection. Separate CLI pub/sub processes using
+the same username can evict each other because username is the session identity.
+Only the sole authorized Backend credential holder performs Backend tests; do
+not share active credentials or add a diagnostic principal.
+
+With Backend application and Gateway absent, use clean start, session expiry 0,
+QoS 1, retain false, no Will, bounded timeouts and an unmistakably invalid JSON
+payload such as `c6-broker-acl-probe`. This tests transport authorization without
+creating a valid application command. Use only the four exact contract topics;
+no health/test topic is granted. End each test session and confirm disconnected
+expiry-zero sessions leave no offline subscription/backlog before later use.
+
+| Check | Required observation |
+| --- | --- |
+| Correct DNS/CA/server certificate | Verified TLS for `hsmibot.tailefcec3.ts.net:8883`; presented leaf/chain matches reviewed certificate |
+| Wrong hostname or untrusted CA | TLS verification fails; verification remains enabled |
+| Anonymous / wrong password | CONNECT denied; no authenticated session |
+| Backend writes commands and result-acks | QoS 1 publication accepted and received by Robot test connection on the exact corresponding read grants |
+| Robot writes command-acks and step-results | QoS 1 publication accepted and received by Backend test connection on its corresponding read grants |
+| Robot attempts commands/result-acks write; Backend attempts command-acks/step-results write | MQTT 5 publish denial/disconnection and no delivery to authorized reader |
+| Read permissions outside each principal's exact two topics | No unauthorized delivery; SUBACK acceptance alone is not proof of read permission |
+| Unknown principal, even using Backend client ID | Authentication denied; chosen client ID grants no authority |
+| Retained publication, MQTT 3 connection, QoS 2 publication, oversized payload | Refused per broker limits; no retained replay or accepted unauthorized payload |
+| Exposure | Approved laptop reaches only Tailscale 8883; unapproved LAN/tailnet/public and routed bridge paths cannot reach Broker |
+
+Record reason codes, allowed/denied delivery and selected redacted logs. Stop on
+an unexpected positive grant, retained replay, duplicate credential holder or
+connection churn. Do not infer exclusive Backend ownership from different client
+IDs. Do not run takeover tests against an active production session. Broker queues
+do not understand JSON expiry; application expiry/dedupe checks and real E2E remain
+future C5/Backend work. A Broker-only pass never certifies ROS execution/readiness.
 
 ## Resource and persistence settings
 
@@ -368,7 +409,25 @@ durable result retry/ACK/dedupe logic must recover loss; no fresh command identi
 or repeat execution is invented by Broker. Free space/quota must bound the data
 filesystem operationally; a bind mount is not itself a disk quota.
 
-## C6-PREP evidence, changed files and remaining conditions
+## Broker-only offline verification
+
+The follow-up passed **26 Broker tests and 83 unchanged C5 regressions: 109 total,
+zero failures/skips**. Image evidence verification, static preflight and shell
+syntax checks passed. Compose `config --quiet` and JSON rendering passed using
+disabled nonsecret fixtures; inspection confirmed one Broker, one managed bridge,
+dynamic IPAM, the fixed Tailscale publication and no DDS network reference.
+A second render with broad IP/LAN/hostname environment overrides retained the
+fixed approved binding and identity. Empty artifact paths still block rendering;
+the default readiness probe still refuses before network contact.
+
+These are file/configuration checks and mocked regressions, not a running
+Mosquitto parser, Docker healthcheck, real certificate or TLS/ACL connectivity
+test. No image, credentials, container or network was provisioned. Only files
+under `ops/mqtt/broker/` changed; C5, DDS, Agent, bringup and legacy G4 evidence
+remain untouched. `tructure"` remains untracked with unchanged SHA256
+`a3d4df27ccadbd4b6f2ef8c56a15f65e1606ee2197b14f7c42ef4a260e9babbd`.
+
+## Historical C6-PREP evidence
 
 Executed C6 checks: **24 offline tests, zero failures/skips**; registry evidence
 hash/platform/version verification; closed config/ACL/Compose inspection; certificate
@@ -392,12 +451,25 @@ unchanged in C6-PREP. C6-FIX corrects both runbooks and adds the network review;
 runtime files remain unchanged. `tructure"` stays untracked and unchanged; one root Git, no submodules
 or nested repositories.
 
-Before live startup: actual Pi/DNS/CA/keys and uid-1883 artifacts, exclusive
-credentials, approved interface/tailnet/firewall behavior, external network/data
-backup/capacity, exact image pull authorization and local image verification,
-Backend configuration/provenance confirmation and explicit startup authorization
-remain required. C5 additionally retains its existing DDS/WAIT-source authority
-review gates; C6 does not claim FULL/MINIMAL readiness.
+## Broker-only readiness conditions
+
+Before authorizing live startup, require all of the following:
+
+1. Pi-owned `tailscale0` address `100.101.138.78`, no conflicting 8883 listener,
+   and enrolled laptop DNS for `hsmibot.tailefcec3.ts.net` resolving to that IPv4.
+2. Approved tailnet/firewall and Docker forwarding/allocation policy, no subnet
+   overlap, public/LAN ingress or uncontrolled network membership.
+3. Real server SAN/chain/key/expiry validated by external-artifact preflight;
+   public CA distributed to the test client with hostname verification enabled.
+4. Exactly two protected principal hashes, exclusive Backend credential custody,
+   uid-1883 artifact ownership/modes and persistent data backup/capacity.
+5. Verified pinned ARM64 image already available locally under pull approval,
+   successful static/Compose checks and explicit Broker-only startup authorization.
+
+After approved startup, verify the allocated network/endpoint, local health and
+resources, then pass the separately authorized TLS/ACL and exposure tests above.
+Only that establishes Broker-only acceptance. C5 DDS/WAIT-source authority gates
+remain separate; no FULL/MINIMAL readiness is claimed.
 
 Focused commits before the runbook commit:
 

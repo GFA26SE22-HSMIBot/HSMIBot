@@ -2,9 +2,17 @@
 
 **C6-FIX correction (2026-10-24):** the shared bridge assumption below was
 disproved by actual Docker inspection. Existing ROS containers use `host`, and
-`hsmibot-wait-staging` / `172.30.78.0/24` do not exist. Deployment remains blocked;
+`hsmibot-wait-staging` / `172.30.78.0/24` do not exist. C5 integration remains blocked;
 see [NETWORK-REVIEW.md](NETWORK-REVIEW.md). No runtime topology, ROS container,
 protocol, ACL or C5 execution safeguard was changed to bypass this condition.
+
+**Broker-only follow-up:** C6 now uses one Compose-managed bridge (`mqtt`, default
+name `hsmibot-c6-broker_mqtt`) with no fixed container IP or external dependency.
+Only Broker is attached; only Pi Tailscale `100.101.138.78:8883` is published.
+Intended TLS DNS is `hsmibot.tailefcec3.ts.net`. Broker startup no longer depends
+on solving DDS or enabling Gateway. Real certificate/client DNS, assigned
+interface, firewall, credentials/artifacts and live approval gates remain.
+No Docker network was created and no runtime was started by this follow-up.
 
 Baseline is C5 `de844fa` on `feat/mqtt-robot-integration`. All C5 source,
 contract snapshots, deployment files and existing WSS/G4 files remain unchanged.
@@ -38,10 +46,10 @@ contract snapshots, deployment files and existing WSS/G4 files remain unchanged.
   Gateway. Docker DNS aliases, Pi LAN names and Tailscale names are distinct.
   Host port binding restricts published access, but Docker's bridge path/firewall
   behavior must also be verified on the Pi; do not rely on UFW alone.
-- C5 requires external `hsmibot-wait-staging` (172.30.78.0/24), Gateway .3 and
-  existing ROS .2. C6 uses .4 on that network without replacing or starting C5/ROS.
-  Broker has no DDS configuration or robot devices. Existing ROS host networking
-  compatibility remains a C5 blocker, not something C6 silently changes.
+- C5 still assumes external `hsmibot-wait-staging` (172.30.78.0/24), Gateway .3 and
+  ROS .2. C6 originally used .4 there; the Broker-only follow-up removes that
+  dependency. Broker has no DDS configuration or robot devices. Existing ROS host
+  networking compatibility remains a separate C5 blocker.
 - Backend snapshot provenance and linked Backend setup/migration documents were
   not supplied in C5. Confirm those with the Backend owner before real E2E.
 

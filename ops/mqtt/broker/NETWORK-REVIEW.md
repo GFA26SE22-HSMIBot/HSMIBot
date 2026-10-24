@@ -1,4 +1,11 @@
-# C6-FIX network review — blocked
+# C6-FIX network review — historical integration blocker
+
+**Broker-only follow-up:** the record below describes `1bb4410` and its earlier
+templates. Broker now uses its own Compose-managed `mqtt` bridge with dynamic
+addressing, publishing only `100.101.138.78:8883`. It no longer requires DDS,
+ROS or Gateway enrollment. See the [current Broker-only runbook](README.md) for
+its separate live preconditions. The C5/DDS integration blocker below remains;
+ROS and C5 were not changed to unblock Broker-only preparation.
 
 Read-only inspection on 2026-10-24, starting from `5a3fb0a` on
 `feat/mqtt-robot-integration`, reached the user's explicit stop condition:
