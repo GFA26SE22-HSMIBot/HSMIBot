@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
+import threading
 import unittest
 
 from robot_mqtt_gateway.config import Config
@@ -41,6 +42,7 @@ def result_ack(value):
 class Transport:
     def __init__(self):
         self.ready, self.epoch = True, 1
+        self.gate = threading.RLock()
         self.publications, self.acknowledgements, self.events = [], [], []
 
     def active(self, epoch):

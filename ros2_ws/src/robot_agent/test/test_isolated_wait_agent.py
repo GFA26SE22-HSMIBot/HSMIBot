@@ -122,7 +122,9 @@ def fake_ros_agent(standard=False):
 
         def guarded_import(name, *args, **kwargs):
             forbidden = ('cv2', 'cv_bridge', 'sensor_msgs', 'nav2_msgs', 'action_msgs', 'serial', 'smbus2',
-                         'robot_agent.adapters', 'robot_agent.world_model', 'tf2_ros', 'ament_index_python')
+                         'robot_agent.adapters', 'robot_agent.world_model', 'tf2_ros', 'ament_index_python',
+                         'ros_robot_controller', 'hiwonder', 'RPi', 'Jetson', 'gpiod', 'smbus',
+                         'onnxruntime', 'torch', 'tensorflow', 'rclpy.action')
             if not standard and any(name == prefix or name.startswith(prefix + '.') for prefix in forbidden):
                 raise AssertionError('Optional hardware import: ' + name)
             return original_import(name, *args, **kwargs)

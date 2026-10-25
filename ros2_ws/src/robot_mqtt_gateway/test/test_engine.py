@@ -119,16 +119,17 @@ class EngineTests(GatewayCase):
         for changes in (dict(workflow_id='other'),dict(step_id='other'),dict(status='CANCELED'),
                         dict(output={'duration_seconds':1}),dict(error='non-null')):
             self.engine.ros_result(canonical(dict(self.success(),**changes)))
+        self.assertIsNone(self.journal.get(1)['result'])
         self.ros.is_ready=False
         self.engine.ros_result(canonical(self.success()))
-        self.assertIsNone(self.journal.get(1)['result'])
+        self.assertEqual(json.loads(self.journal.get(1)['result'])['error'],'ROS_GRAPH_ISOLATION_LOST')
 
-    def test_agent_failure_is_schema_valid_and_does_not_echo_sensitive_error(self):
+    def test_agent_failure_preserves_actual_error_with_wire_output_projection(self):
         self.dispatch()
         self.engine.ros_result(canonical(dict(self.success(),status='FAILED',output={},error='private arbitrary error')))
         result=json.loads(self.journal.get(1)['result'])
         validate(result,'STEP_RESULT')
-        self.assertEqual(result['error'],'WAIT_AGENT_FAILED')
+        self.assertEqual(result['error'],'private arbitrary error')
         self.assertIsNone(result['output'])
 
     def test_missing_ros_result_fails_before_expiry_and_never_republishes_request(self):
@@ -221,7 +222,8 @@ class EngineTests(GatewayCase):
         self.engine.tick()
         self.receive()
         self.assertEqual(len(self.ros.requests),1)
-        self.assertEqual(self.published('STEP_RESULT')[-1]['status'],'SUCCEEDED')
+        self.assertEqual(self.published('STEP_RESULT')[-1]['status'],'FAILED')
+        self.assertEqual(self.published('STEP_RESULT')[-1]['error'],'MQTT_DELIVERY_UNCERTAIN')
 
     def test_retry_window_exhaustion_preserves_unconfirmed_and_allows_late_ack(self):
         result=self.complete()['result']

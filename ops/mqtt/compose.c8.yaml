@@ -1,0 +1,67 @@
+# C8 only: retain existing host-network ROS container; DDS is loopback only.
+# Separate explicit approval and successful preflight are required before startup.
+services:
+  robot-mqtt-gateway:
+    profiles: [c8-wait]
+    container_name: hsmibot-c8-mqtt-gateway
+    network_mode: host
+    image: hsmibot-robot-mqtt-gateway:c8-wait-only
+    platform: linux/arm64
+    build:
+      context: ../..
+      dockerfile: docker/robot-mqtt-gateway.Dockerfile
+      args:
+        ROS_BASE_IMAGE: ${HSMIBOT_ROS_BASE_IMAGE:?Set reviewed immutable ARM64 ROS base digest}
+    user: "10001:10001"
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.5
+    stop_grace_period: 15s
+    environment:
+      ROS_DOMAIN_ID: "78"
+      ROS_LOCALHOST_ONLY: "0"
+      RMW_IMPLEMENTATION: rmw_cyclonedds_cpp
+      CYCLONEDDS_URI: file:///run/mqtt/cyclonedds.xml
+    command: [--config, /run/mqtt/gateway.json, --run-c8-wait-only]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m
+    volumes:
+      - type: bind
+        source: ${HSMIBOT_C8_STATE_DIR:?Set persistent state path}
+        target: /var/lib/hsmibot-mqtt
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HSMIBOT_C8_CONFIG_FILE:?Set external staging config path}
+        target: /run/mqtt/gateway.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HSMIBOT_C8_CA_FILE:?Set broker CA certificate path}
+        target: /run/mqtt/broker-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HSMIBOT_C8_PASSWORD_FILE:?Set external robot password file path}
+        target: /run/mqtt/robot-password
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HSMIBOT_C8_AUTHORITY_FILE:?Set external authority review file path}
+        target: /run/mqtt/authority-review.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HSMIBOT_C8_DDS_FILE:?Set reviewed CycloneDDS XML path}
+        target: /run/mqtt/cyclonedds.xml
+        read_only: true
+        bind:
+          create_host_path: false

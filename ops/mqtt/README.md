@@ -1,5 +1,10 @@
 # C5 controlled WAIT-only MQTT Gateway
 
+Current C8 preparation: [real Gateway to isolated ROS WAIT Agent](C8-WAIT-GATEWAY.md).
+It reuses this implementation with a separate host/loopback staging profile.
+C8-LIVE remains NO-GO pending its explicit preflight gates and separate approval.
+The C5 bridge template and historical notes below are retained.
+
 C5 implements the Robot half of the supplied [Backend MQTT v1 contract](../../docs/contracts/mqtt-v1/robot-gateway-mqtt-v1.md).
 The independent package is [`robot_mqtt_gateway`](../../ros2_ws/src/robot_mqtt_gateway).
 It uses **paho-mqtt 2.1.0**, MQTT 5 over verified TLS/TCP on 8883, and

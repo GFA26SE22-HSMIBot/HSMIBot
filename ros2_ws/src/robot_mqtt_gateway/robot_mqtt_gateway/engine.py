@@ -20,6 +20,8 @@ class Engine:
         self.topics = topics(config.topic_prefix)
         self.diagnostics = Counter()
         self.started = {}
+        self.receipt_epochs = {}
+        self.connection_epoch = transport.epoch
         self.closed = False
         self.clock_origin = (clock(), monotonic())
         # Receipt without result is ambiguous even if the last process crashed
@@ -53,6 +55,8 @@ class Engine:
         return self.transport.publish(self.topics[kind], canonical(value))
 
     def receive(self, topic, raw, qos, retained, epoch):
+        if self.closed:
+            raise Rejected('GATEWAY_CLOSED')
         if not self.transport.active(epoch):
             raise Rejected('STALE_MQTT_CONNECTION')
         if qos != 1 or retained:
@@ -66,15 +70,23 @@ class Engine:
         if kind == 'RESULT_ACK':
             self.journal.acknowledge(value)  # Commit BEFORE inbound MQTT PUBACK.
             return
+        expected = self.config.expected_command_ids
+        if expected is not None and [value[key] for key in ('commandId', 'workflowRunId', 'stepRunId')] != expected:
+            raise Rejected('COMMAND_OUTSIDE_C8_SCOPE')
         old = self.journal.get(value['commandId'])
         if not old and (self.now() >= instant(value['expiresAt']) or not self.clock_consistent()):
             raise Rejected('EXPIRED_COMMAND_OR_CLOCK_JUMP')
         row, new = self.journal.accept(value)  # Commit BEFORE COMMAND_ACK/ROS.
-        self.publish('COMMAND_ACK', message(value, 'COMMAND_ACK', status='RECEIVED'))
+        if new:
+            self.receipt_epochs[row['id']] = epoch
+        ack_sent = self.publish('COMMAND_ACK', message(value, 'COMMAND_ACK', status='RECEIVED'))
         if not new:
             # DUP flag and MQTT packet/client IDs have no role in idempotency.
             if row['result'] and self.now() <= Decimal(row['deadline']) + SESSION_SECONDS:
                 self.publish('STEP_RESULT', json.loads(row['result']))
+            return
+        if not ack_sent:
+            self.failure(row, 'COMMAND_ACK_DELIVERY_UNCERTAIN')
             return
         if instant(value['expiresAt']) - self.now() <= 1 + self.config.transit_margin_seconds:
             self.failure(row, 'INSUFFICIENT_WAIT_DEADLINE')
@@ -96,6 +108,7 @@ class Engine:
     def tick(self):
         if self.closed:
             return
+        self.fence_pending()
         self.pump()
         for row in self.journal.rows('IN_FLIGHT'):
             if Decimal(row['deadline']) - self.now() <= self.config.transit_margin_seconds:
@@ -118,21 +131,48 @@ class Engine:
             self.journal.mark_dispatch(row['id'])
             # FULL synchronous commit can itself consume deadline budget or race
             # with a disconnect/revocation. Fence again after the commit.
-            if (Decimal(row['deadline']) - self.now() <= 1 + self.config.transit_margin_seconds or
-                    not self.transport.ready or not self.authority.permits() or not self.clock_consistent()):
-                self.failure(row, 'DISPATCH_FENCED_AFTER_DURABLE_INTENT')
-                break
-            self.started[row['id']] = self.monotonic()
-            try:
-                self.ros.dispatch(dict(workflow_id=row['ros_workflow'], step_id=row['ros_step'],
-                    type='CONDITION', action='WAIT', params={'duration_seconds': 1}))
-            except Exception:
-                self.failure(row, 'ROS_PUBLICATION_UNCERTAIN')
-                self.started.pop(row['id'], None)
+            with self.transport.gate:
+                if (Decimal(row['deadline']) - self.now() <= 1 + self.config.transit_margin_seconds or
+                        not self.transport.active(self.receipt_epochs.get(row['id'])) or
+                        not self.authority.permits() or not self.clock_consistent()):
+                    self.failure(row, 'DISPATCH_FENCED_AFTER_DURABLE_INTENT')
+                    break
+                self.started[row['id']] = self.monotonic()
+                try:
+                    self.ros.dispatch(dict(workflow_id=row['ros_workflow'], step_id=row['ros_step'],
+                        type='CONDITION', action='WAIT', params={'duration_seconds': 1}))
+                except Exception:
+                    self.failure(row, 'ROS_PUBLICATION_UNCERTAIN')
+                    self.started.pop(row['id'], None)
             break
         self.retry_results()
 
+    def fence_pending(self):
+        """A reconnect never revives work whose execution became uncertain."""
+        lost = not self.transport.ready or self.transport.epoch != self.connection_epoch
+        self.connection_epoch = self.transport.epoch
+        rows = self.journal.rows('RECEIVED', 'IN_FLIGHT')
+        for row in rows:
+            code = None
+            if lost:
+                code = 'MQTT_DELIVERY_UNCERTAIN'
+            elif not self.authority.permits() or not self.clock_consistent():
+                code = 'EXECUTION_AUTHORITY_OR_CLOCK_LOST'
+            elif row['state'] == 'IN_FLIGHT' and not self.ros.ready():
+                code = 'ROS_GRAPH_ISOLATION_LOST'
+            if code:
+                self.failure(row, code)
+                self.started.pop(row['id'], None)
+
     def ros_result(self, raw):
+        # Serialize result commit against MQTT disconnect/reconnect callbacks.
+        with self.transport.gate:
+            return self._ros_result(raw)
+
+    def _ros_result(self, raw):
+        if self.closed:
+            return
+        self.fence_pending()
         try:
             value = decode(raw)
             if set(value) != {'workflow_id', 'step_id', 'status', 'output', 'error'}:
@@ -161,10 +201,14 @@ class Engine:
                                     output={'duration_seconds': 1}, error=None))
             elif (value['status'] == 'FAILED' and isinstance(value['error'], str) and
                   value['error'].strip() and isinstance(value['output'], dict)):
-                self.failure(row, 'WAIT_AGENT_FAILED')
+                # The wire failure shape has output:null and a 256-code-point
+                # error bound. Preserve the actual isolated Agent's error text;
+                # it is never printed in operational diagnostics.
+                self.failure(row, value['error'].strip()[:256])
             else:
                 raise Rejected('INVALID_ROS_RESULT')
             self.started.pop(row['id'], None)
+            return value
         except Rejected as exc:
             self.note(exc.args[0])
 

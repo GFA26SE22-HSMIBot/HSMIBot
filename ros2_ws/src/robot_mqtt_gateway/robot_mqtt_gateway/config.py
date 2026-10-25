@@ -43,6 +43,7 @@ class Config:
     transit_margin_seconds: int = 1
     max_records: int = 10000
     max_state_bytes: int = 67108864
+    expected_command_ids: list = None
 
     def __post_init__(self):
         if type(self.enabled) is not bool or self.broker_port != 8883 or type(self.broker_port) is not int:
@@ -61,6 +62,11 @@ class Config:
             if type(value) is not int or not lower <= value <= upper:
                 raise Rejected('INVALID_RESOURCE_BOUND')
         topics(self.topic_prefix)
+        if self.expected_command_ids is not None:
+            ids = self.expected_command_ids
+            if (not isinstance(ids, list) or len(ids) != 3 or
+                    any(type(value) is not int or not 0 < value <= 9223372036854775807 for value in ids)):
+                raise Rejected('INVALID_C8_COMMAND_IDS')
 
     @property
     def namespace(self):
