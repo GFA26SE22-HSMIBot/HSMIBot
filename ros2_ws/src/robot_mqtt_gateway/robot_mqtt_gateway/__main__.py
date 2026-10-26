@@ -1,7 +1,6 @@
 """Explicit controlled staging entrypoint. Imports and --help never start services."""
 
 import argparse
-from contextlib import ExitStack
 import json
 import os
 import signal
@@ -11,7 +10,7 @@ from robot_mqtt_gateway.config import Authority, Config
 from robot_mqtt_gateway.protocol import Rejected
 
 
-def run(config, authority):
+def run(config, authority, observation_dir=None):
     # Keep ROS imports out of offline configuration/metadata inspection.
     import rclpy
     from rclpy.node import Node
@@ -21,9 +20,10 @@ def run(config, authority):
     from robot_mqtt_gateway.journal import Journal
     from robot_mqtt_gateway.mqtt_transport import MqttTransport
     from robot_mqtt_gateway.ros_bridge import RosBridge
+    from robot_mqtt_gateway.observation import Snapshot
 
     os.umask(0o077)
-    journal = transport = engine = node = None
+    journal = transport = engine = node = snapshot = None
     previous_term = signal.getsignal(signal.SIGTERM)
     def terminate(_signum, _frame):
         raise KeyboardInterrupt
@@ -31,6 +31,9 @@ def run(config, authority):
     try:
         # Lock and durable recovery precede all connections/publications.
         journal = Journal(config)
+        if observation_dir is not None:
+            snapshot = Snapshot(observation_dir)
+            snapshot.write(lifecycle='starting', expected_command_ids=config.expected_command_ids)
         transport = MqttTransport(config)
         rclpy.init(args=[])
         # rclpy may install its own SIGTERM handler during init. Keep teardown
@@ -53,33 +56,50 @@ def run(config, authority):
         node.create_subscription(String, '/robot_agent/step_result', on_result, 10)
         node.create_timer(0.05, engine.tick)
         def report():
-            print(json.dumps(dict(mqtt_connected=transport.ready,
+            fields = dict(mqtt_connected=transport.ready,
                 ros_wait_graph_ready=bridge.ready(), mqtt_epoch=transport.epoch,
                 expected_command_ids=config.expected_command_ids,
-                diagnostics=dict(engine.diagnostics), full_ready=False, minimal_ready=False),
-                sort_keys=True), flush=True)
+                diagnostics=dict(engine.diagnostics), full_ready=False, minimal_ready=False,
+                lifecycle='running', authority_valid=authority.permits(),
+                clock_consistent=engine.clock_consistent())
+            if snapshot is not None:
+                snapshot.write(**fields)
+            print(json.dumps(fields, sort_keys=True), flush=True)
         node.create_timer(5.0, report)
         transport.start()
         rclpy.spin(node)
     finally:
-        # ExitStack runs every cleanup even if another cleanup fails. No new
-        # dispatch or fabricated result during teardown; durable intent survives.
-        with ExitStack() as cleanup:
-            cleanup.callback(signal.signal, signal.SIGTERM, previous_term)
-            if journal is not None:
-                cleanup.callback(journal.close)
-            cleanup.callback(lambda: rclpy.shutdown() if rclpy.ok() else None)
-            if node is not None:
-                cleanup.callback(node.destroy_node)
-            if transport is not None:
-                cleanup.callback(transport.close)
-            if engine is not None:
-                cleanup.callback(engine.close)
+        # Attempt every cleanup and preserve the original execution failure.
+        # SIGTERM/KeyboardInterrupt is a normal stop, so cleanup failures still
+        # make that stop unsuccessful. Durable intent is never changed here.
+        original = sys.exc_info()[1]
+        failure = None
+        callbacks = []
+        if snapshot is not None:
+            callbacks.append(lambda: snapshot.write(lifecycle='stopping',
+                expected_command_ids=config.expected_command_ids))
+        callbacks.extend(resource.close for resource in (engine, transport) if resource is not None)
+        if node is not None:
+            callbacks.append(node.destroy_node)
+        callbacks.append(lambda: rclpy.shutdown() if rclpy.ok() else None)
+        if journal is not None:
+            callbacks.append(journal.close)
+        callbacks.append(lambda: signal.signal(signal.SIGTERM, previous_term))
+        for callback in callbacks:
+            try:
+                callback()
+            except BaseException as exc:
+                failure = failure or exc
+        if failure is not None:
+            print('MQTT_GATEWAY_CLEANUP_FAILED; review owned exit and journal', file=sys.stderr)
+            if original is None or isinstance(original, KeyboardInterrupt):
+                raise failure
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Explicit MQTT v1 WAIT-only staging; never FULL/MINIMAL bringup.')
     parser.add_argument('--config', required=True)
+    parser.add_argument('--observation-dir', help='New private transient directory for owned C8 readiness snapshots')
     selection = parser.add_mutually_exclusive_group(required=True)
     selection.add_argument('--check-config', action='store_true', help='Offline shape check only; no credentials, journal or runtime opened')
     selection.add_argument('--run-wait-only-staging', action='store_true', help='Explicitly start the configured network/ROS bridge')
@@ -93,7 +113,10 @@ def main(argv=None):
         if args.run_c8_wait_only and config.expected_command_ids is None:
             raise Rejected('C8_COMMAND_IDS_REQUIRED')
         authority = Authority(config).load()
-        run(config, authority)
+        if args.observation_dir is None:
+            run(config, authority)
+        else:
+            run(config, authority, args.observation_dir)
         return 0
     except KeyboardInterrupt:
         return 0

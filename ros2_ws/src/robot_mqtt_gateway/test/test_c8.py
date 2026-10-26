@@ -46,14 +46,17 @@ class C8Tests(GatewayCase):
     def test_agent_down_signals_only_verified_pidfd_and_status_never_signals(self):
         owner = load_source('c8_owner_stop_fixture', 'ops/mqtt/c8_agent_owner.py')
         with mock.patch.object(owner, 'owned_pid', return_value=123), \
+                mock.patch.object(owner, 'identity', return_value=(123, '456')), \
                 mock.patch.object(owner.os, 'pidfd_open', return_value=99) as pidfd, \
+                mock.patch.object(owner.select, 'poll') as poll, \
                 mock.patch.object(owner.signal, 'pidfd_send_signal') as send, \
                 mock.patch.object(owner.os, 'close') as close, \
                 mock.patch('sys.stdout', new=io.StringIO()):
             self.assertEqual(owner.main(['status']), 0)
             pidfd.assert_not_called()
             send.assert_not_called()
-            self.assertEqual(owner.main(['down']), 0)
+            poll.return_value.poll.return_value = [(99, owner.select.POLLIN)]
+            self.assertEqual(owner.main(['down', '--pid', '123', '--start', '456']), 0)
             send.assert_called_once_with(99, signal.SIGTERM)
             close.assert_called_once_with(99)
 

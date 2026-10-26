@@ -26,7 +26,7 @@ services:
       ROS_LOCALHOST_ONLY: "0"
       RMW_IMPLEMENTATION: rmw_cyclonedds_cpp
       CYCLONEDDS_URI: file:///run/mqtt/cyclonedds.xml
-    command: [--config, /run/mqtt/gateway.json, --run-c8-wait-only]
+    command: [--config, /run/mqtt/gateway.json, --run-c8-wait-only, --observation-dir, /tmp/c8-observation]
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m
     volumes:
