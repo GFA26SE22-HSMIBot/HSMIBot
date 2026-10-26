@@ -1,4 +1,4 @@
-"""Run inside existing ROS container: observe/terminate only the recorded WAIT Agent."""
+"""Inside the retained ROS container: explicitly launch/observe/stop one WAIT Agent."""
 
 import argparse
 import fcntl
@@ -8,6 +8,7 @@ from pathlib import Path
 import select
 import signal
 import stat
+import subprocess
 import sys
 import time
 
@@ -107,9 +108,41 @@ def observe(action, timeout, expected=None):
         os.close(fd)
 
 
+def launch():
+    """Own one direct child through exec and reap it; never retry startup.
+
+    The existing script execs Python without changing PID/start. This supervisor
+    waits in the container, independently of the host launcher's polling loop.
+    Unexpected exec/session loss still requires live exit confirmation.
+    """
+    if os.environ.get('HSMIBOT_C8_LIVE_APPROVED') != 'YES':
+        raise ValueError('LIVE_APPROVAL_REQUIRED')
+    child = subprocess.Popen(['bash', '/tmp/hsmibot-c8-agent.sh'])
+    code, bounded_out = None, False
+    try:
+        start = (Path('/proc') / str(child.pid) / 'stat').read_text().rsplit(')', 1)[1].split()[19]
+        print(json.dumps(dict(event='OWNED_WAIT_AGENT_LAUNCHED', pid=child.pid, start=start)), flush=True)
+        try:
+            code = child.wait(timeout=90)
+        except subprocess.TimeoutExpired:
+            bounded_out = True
+    finally:
+        # Popen retains the unreaped direct child: no PID lookup or broad kill.
+        if code is None:
+            child.terminate()
+            try:
+                code = child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                code = child.wait(timeout=2)
+    print(json.dumps(dict(event='OWNED_WAIT_AGENT_REAPED', pid=child.pid, start=start,
+                          exit_code=code, bounded_out=bounded_out)), flush=True)
+    return 124 if bounded_out else (0 if code == 0 else 2)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('status', 'observe', 'down'))
+    parser.add_argument('action', choices=('status', 'observe', 'down', 'launch'))
     parser.add_argument('--timeout', type=float, default=10.0)
     parser.add_argument('--pid', type=int)
     parser.add_argument('--start')
@@ -119,8 +152,13 @@ def main(argv=None):
     if (args.pid is None) != (args.start is None) or (args.action == 'down' and args.pid is None):
         parser.error('down requires the previously observed --pid and --start')
     try:
+        if args.action == 'launch':
+            return launch()
         if args.action == 'status':
-            owned_pid()
+            if args.pid is None:
+                owned_pid()
+            elif identity() != (args.pid, args.start):
+                raise ValueError('OWNER_CHANGED')
             print('OWNED_WAIT_AGENT_RUNNING; READINESS_UNVERIFIED')
             return 0
         expected = None if args.pid is None else (args.pid, args.start)

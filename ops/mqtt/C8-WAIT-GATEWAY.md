@@ -291,181 +291,176 @@ containment remain UNVERIFIED. Do not fall back to LAN DDS or insecure TLS.
 
 ## One controlled C8-LIVE exchange — separate approval required
 
-1. Backend coordinator confirms the same canonical database and healthy C6,
-   stops the C7 Mock, verifies its disconnect and sole robot identity, and provides
-   a **new committed** command/run/step tuple. Coordinate supported Backend
-   dispatch/retry so the command is still unexpired after Gateway subscriptions
-   and DDS are ready. More than two seconds must remain for WAIT plus transit.
-   Backend API/outbox coordination is external to this Robot repo; do not invent
-   an endpoint, edit DB rows or publish a terminal-generated MQTT COMMAND.
-2. Stage only the tracked, pure WAIT import closure and helpers in the retained ROS
-   container's `/tmp`; no adapters, ignored files or installed/historical Agent source
-   are copied or overwritten. After the benign
-   PID1 gate above, start only the owned container if it is still stopped:
+The existing CLI primitives validate observations and exits, but did not own the
+Agent launch, enforce the overall observation deadline, retain child completion,
+or assemble correlated evidence. `c8_run.py` supplies only that orchestration.
+It never publishes MQTT, invokes a Backend API, enables config, installs anything,
+or starts/stops the ROS container or Broker. Engine, Agent execution, Compose,
+`c8-agent.sh` and the wire contracts are unchanged.
 
-   ```sh
-   (
-   set -euo pipefail
-   export C8_SOURCE_STAGE="$(mktemp -d /tmp/hsmibot-c8-source.XXXXXX)"
-   git archive --format=tar HEAD:ros2_ws/src/robot_agent robot_agent/__init__.py robot_agent/models.py robot_agent/registry.py robot_agent/dispatcher.py robot_agent/request_pipeline.py robot_agent/isolated_wait.py robot_agent/wait_only_test_node.py robot_agent/steps/__init__.py robot_agent/steps/base.py robot_agent/steps/condition.py | tar -x -C "$C8_SOURCE_STAGE"
-   chmod -R a+rX "$C8_SOURCE_STAGE"
-   docker cp "$C8_SOURCE_STAGE/." gfa26se22-hsmibot-ros:/tmp/hsmibot-c8-agent-source
-   docker cp ops/mqtt/c8-agent.sh gfa26se22-hsmibot-ros:/tmp/hsmibot-c8-agent.sh
-   docker cp ops/mqtt/c8_agent_owner.py gfa26se22-hsmibot-ros:/tmp/hsmibot-c8-agent-owner.py
-   docker cp ops/mqtt/cyclonedds.c8.xml gfa26se22-hsmibot-ros:/tmp/hsmibot-c8-cyclonedds.xml
-   docker start gfa26se22-hsmibot-ros
-   )
-   ```
+**Before launch:** independently satisfy the staging/authority gates above, have
+separate live authorization, a new committed Backend-owned tuple, and coordinated
+unexpired delivery **after** readiness. The owner must restore the retained ROS
+container to its verified benign idle running state and stage the pure WAIT
+source below. Reserve its exact container ID and a reviewed stopped Compose
+Gateway exclusively for this run; no other session may start/adopt them. Source
+image, mounts, PID1, TLS/DDS/principals and clock checks remain owner gates. No
+post-run ACKED, result, exit record or Backend terminal GET is required to grant
+permission for this single test; those are its acceptance criteria.
 
-   Keep a record that C8 started this previously stopped container. Confirm source
-   ownership/readability; do not start a second copy or overwrite active staging.
-   In a dedicated terminal, run only the approved WAIT entrypoint (90-second hard
-   bound inside the container, SIGTERM then five-second kill fallback):
-
-   ```sh
-   docker exec -u ubuntu -e HSMIBOT_C8_LIVE_APPROVED=YES -e ROS_DOMAIN_ID=78 -e ROS_LOCALHOST_ONLY=0 -e RMW_IMPLEMENTATION=rmw_cyclonedds_cpp -e CYCLONEDDS_URI=file:///tmp/hsmibot-c8-cyclonedds.xml gfa26se22-hsmibot-ros timeout --signal=TERM --kill-after=5s 90s bash /tmp/hsmibot-c8-agent.sh
-   ```
-
-   Keep that foreground launch's completion status. In the observing operator
-   shell, start the read-only pidfd observer once the Agent has started, **before
-   any Backend delivery**. `C8_EVIDENCE_DIR` must be a fresh operator-owned 0700
-   directory for this run, outside C7; no private credentials are written there:
-
-   ```sh
-   : "${C8_EVIDENCE_DIR:?fresh approved C8 evidence directory}"
-   docker exec -u ubuntu gfa26se22-hsmibot-ros python3 -B /tmp/hsmibot-c8-agent-owner.py observe --timeout 95 > "$C8_EVIDENCE_DIR/agent-observation.jsonl" &
-   C8_AGENT_OBSERVER_JOB=$!
-   ```
-
-   Require the observer's first structured event with PID/start; retain these as
-   `C8_AGENT_PID`/`C8_AGENT_START`. If startup races observation and no owner is
-   verified, abort this attempt and reconcile; do not silently relaunch/retry.
-   The retained pidfd also proves natural expiry when the owner file later goes
-   stale. A late `status` or `down` cannot reconstruct historical exit evidence.
-
-3. In another terminal, launch the single Gateway and observe status:
-
-   ```sh
-   docker compose -p hsmibot-c8 -f ops/mqtt/compose.c8.yaml --profile c8-wait up --no-deps -d robot-mqtt-gateway
-   C8_GATEWAY_ID=$(docker inspect --format '{{.Id}}' hsmibot-c8-mqtt-gateway)
-   C8_GATEWAY_STARTED_AT=$(docker inspect --format '{{.State.StartedAt}}' "$C8_GATEWAY_ID")
-   docker cp ops/mqtt/c8_observe.py "$C8_GATEWAY_ID:/tmp/c8-observe.py"
-   docker exec -u 10001 "$C8_GATEWAY_ID" python3 -B /tmp/c8-observe.py ready --directory /tmp/c8-observation --ids "$C8_COMMAND_ID" "$C8_WORKFLOW_RUN_ID" "$C8_STEP_RUN_ID"
-   ```
-
-   Record full ID/start and retain the returned snapshot `instance` as
-   `C8_GATEWAY_INSTANCE`. The observation script is staging tooling, copied only
-   into the Gateway tmpfs, and has no launch behavior. Require successful `ready`
-   after the five-second reporting interval and a verified Agent observer event;
-   then recheck `ready` with `--instance "$C8_GATEWAY_INSTANCE"` immediately before
-   coordinating Backend delivery. Bound observation by the single 60-second
-   acceptance window; sampling status is not a robot-command retry. A changed ID,
-   start time, instance, stale/missing evidence or an ownership conflict is NO-GO.
-   Pin the retained ROS container ID as well; verify it is unchanged for exec/stop.
-   These are local observations, not authorization/evidence of execution. Do
-   not leave `ros2` CLI/daemon participants in this graph; an extra node blocks it.
-4. Backend supplies the sole command. Capture Backend COMMAND, Gateway durable
-   receipt/COMMAND_ACK, Agent accepted private ROS IDs, **actual Agent StepResult**,
-   Gateway's local `ROS_WAIT_RESULT_ACCEPTED` snapshot (from its existing subscriber,
-   no extra DDS observer), corresponding immutable MQTT result, matching Backend RESULT_ACK and canonical
-   Backend GET evidence for the same StepRun/TaskRun/WorkflowRun SUCCEEDED. Review
-   only new C8 journal/evidence under live authorization. Capture accepted Agent
-   WAIT success fields through the existing Gateway subscriber's correlated event
-   and compare them to the durable result/private ROS IDs; stdout alone cannot
-   establish execution. Neither raw ROS nor raw ACK envelopes are durably archived
-   by this journal. Its ACKED result is mapped MQTT data, not a packet capture.
-   C8 journal must end ACKED, confirmed by the read-only inspector **after stop**;
-   PUBACK, request publication or `mqtt_connected` alone are insufficient. Backend
-   terminal success does not waive Robot-side ACK/exit evidence.
-5. Stop after that one outcome. Use a 60-second overall acceptance window from
-   Gateway startup, leaving time before Agent's 90-second limit. Any missing ACK,
-   timeout, graph loss, disconnect or uncertain delivery is NO-GO: stop, preserve
-   C8 journal/outcome, reconcile with Backend. Never retry the same command by
-   deleting state. Offline duplicate/reconnect tests already cover negative cases;
-   this first live test contains no deliberate fault injection or second command.
-
-## Owned cleanup and rollback — prepared, NOT executed
-
-Stop ingress first, then send SIGTERM only to the observed Agent PID/start-time
-via pidfd. Run all cleanup steps even if an earlier step fails, keeping the first
-test failure as the primary failure and recording cleanup failures separately.
-The lock is not deleted; stale records never authorize a signal. Never pass a
-newly discovered owner identity to replace the one observed for this test.
+All commands below are future live commands; none was executed offline. Retain
+the exact existing ROS container. Stage only the tracked import closure, never
+normal Agent/hardware packages or an installed workspace overlay:
 
 ```sh
-# C8_PRIMARY_RC is the acceptance result already retained by the operator;
-# initialize it to 0 only if no earlier gate failed. Use a shell without set -e
-# for this cleanup block, so both owned stop paths are attempted.
-C8_CLEANUP_RC=0
-timeout --signal=TERM --kill-after=2s 20s docker stop -t 15 "$C8_GATEWAY_ID" || C8_CLEANUP_RC=2
-timeout --signal=TERM --kill-after=2s 20s docker wait "$C8_GATEWAY_ID" > "$C8_EVIDENCE_DIR/gateway-wait.txt" || C8_CLEANUP_RC=2
-docker exec -u ubuntu gfa26se22-hsmibot-ros python3 -B /tmp/hsmibot-c8-agent-owner.py down --pid "$C8_AGENT_PID" --start "$C8_AGENT_START" --timeout 10 || C8_CLEANUP_RC=2
-wait "$C8_AGENT_OBSERVER_JOB" || C8_CLEANUP_RC=2
+C8_SOURCE_STAGE=$(mktemp -d /tmp/hsmibot-c8-source.XXXXXX)
+git archive --format=tar HEAD:ros2_ws/src/robot_agent robot_agent/__init__.py robot_agent/models.py robot_agent/registry.py robot_agent/dispatcher.py robot_agent/request_pipeline.py robot_agent/isolated_wait.py robot_agent/wait_only_test_node.py robot_agent/steps/__init__.py robot_agent/steps/base.py robot_agent/steps/condition.py | tar -x -C "$C8_SOURCE_STAGE"
+chmod -R a+rX "$C8_SOURCE_STAGE"
+C8_ROS_CONTAINER_ID=$(docker inspect --format '{{.Id}}' gfa26se22-hsmibot-ros)
+docker cp "$C8_SOURCE_STAGE/." "$C8_ROS_CONTAINER_ID:/tmp/hsmibot-c8-agent-source"
+docker cp ops/mqtt/c8-agent.sh "$C8_ROS_CONTAINER_ID:/tmp/hsmibot-c8-agent.sh"
+docker cp ops/mqtt/c8_agent_owner.py "$C8_ROS_CONTAINER_ID:/tmp/hsmibot-c8-agent-owner.py"
+docker cp ops/mqtt/cyclonedds.c8.xml "$C8_ROS_CONTAINER_ID:/tmp/hsmibot-c8-cyclonedds.xml"
+docker compose -p hsmibot-c8 -f ops/mqtt/compose.c8.yaml --profile c8-wait create --no-recreate --no-build --pull never robot-mqtt-gateway
+C8_GATEWAY_CONTAINER_ID=$(docker inspect --format '{{.Id}}' hsmibot-c8-mqtt-gateway)
 ```
 
-Require the observer to finish successfully with matching observed/confirmed PID
-and start. `down` may find no owner after an already-confirmed natural exit; only
-the retained observer can resolve this case. Missing/failed observation remains
-NO-GO, even if status returns 2. Retain the Agent foreground launch's status too;
-`timeout` status 124/137 marks the acceptance failed/uncertain even when process
-exit is proven. If pidfd support is missing, ownership changed or cleanup is
-uncertain, do not substitute broad kill/pkill: review and retain the 90-second
-bound. A pidfd confirms termination, not successful command completion or worker
-cleanup; Backend/result evidence is still mandatory.
-
-Capture only allowlisted Docker fields, never `.Config.Env`. This validates the
-owned Gateway's actual terminal state rather than the stop request's status:
+Do not overwrite active source or create/rebuild/pull an image as a fallback.
+`C8_EVIDENCE_DIR` must name a **nonexistent absolute directory**, under an approved
+operator-owned evidence parent, outside C7 and the journal. The launcher creates
+it 0700 and refuses reuse. Its host-side Python needs the existing Gateway package
+on PYTHONPATH and jsonschema; it does not need ROS or Paho. Invoke once in the
+foreground from the repo; do not repeat the command after failure:
 
 ```sh
-docker inspect --format '{"id":{{json .Id}},"name":{{json .Name}},"started_at":{{json .State.StartedAt}},"finished_at":{{json .State.FinishedAt}},"status":{{json .State.Status}},"running":{{json .State.Running}},"pid":{{json .State.Pid}},"exit_code":{{json .State.ExitCode}},"oom_killed":{{json .State.OOMKilled}},"error":{{json .State.Error}},"restart_count":{{json .RestartCount}}}' "$C8_GATEWAY_ID" > "$C8_EVIDENCE_DIR/gateway-exit.json"
-PYTHONPATH=ros2_ws/src/robot_mqtt_gateway python3 -B ops/mqtt/c8_observe.py gateway-exited --metadata-file "$C8_EVIDENCE_DIR/gateway-exit.json" --container-id "$C8_GATEWAY_ID" --started-at "$C8_GATEWAY_STARTED_AT"
+: "${C8_EVIDENCE_DIR:?fresh nonexistent absolute evidence directory}"
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ros2_ws/src/robot_mqtt_gateway python3 -B ops/mqtt/c8_run.py run --live-approved --ros-container "$C8_ROS_CONTAINER_ID" --gateway-container "$C8_GATEWAY_CONTAINER_ID" --ids "$C8_COMMAND_ID" "$C8_WORKFLOW_RUN_ID" "$C8_STEP_RUN_ID" --evidence-dir "$C8_EVIDENCE_DIR"
 ```
 
-Missing metadata, restart, nonzero exit, OOM, changed launch identity or wait
-timeout is NO-GO. Do not remove/recreate the container to clear this evidence.
-After verified Gateway stop, the authorized journal owner (uid 10001) runs this
-host-side command with access to the source package and its existing jsonschema
-dependency; no container is started just to inspect the journal:
+The launcher owns one local flock, verifies exact full container IDs, requires the
+Gateway stopped/restart-disabled with no restarts, then launches exactly one
+container-side `c8_agent_owner.py launch`. This starts the existing `c8-agent.sh`
+as a direct child, emits `OWNED_WAIT_AGENT_LAUNCHED` with PID/start, waits at most
+90 seconds, sends TERM then waits five seconds, then KILL with a two-second exit
+confirmation bound if needed. It reports `OWNED_WAIT_AGENT_REAPED`, actual child
+exit code and `bounded_out`; timeout always fails. PID/start alone is not Agent
+startup proof: the launcher also verifies that exact child against the held Agent
+lock and starts the retained-pidfd observer with those IDs. No other owner can be
+substituted. Read-only startup observations have a ten-second window; the child
+launch and Gateway start are never retried.
+
+The launcher starts only the reserved Gateway ID, records its start time, copies
+`c8_observe.py` into tmpfs, and waits at most ten seconds for the existing owned
+snapshot validation. `C8_OWNED_READY` + private `ready.json` means the owner can
+coordinate the **sole Backend dispatch**. This is local readiness, not permission
+or result evidence. It repeatedly samples `ready --instance` and Agent/observer
+liveness; any lost observation fails closed. The **60-second observation deadline
+includes startup**, leaving time for cleanup before the Agent's independent
+bound. It never dispatches, retries, restarts, or waits indefinitely for Backend.
+
+After the Backend supplies its real exchange and terminal GET, request shutdown
+from the same operator account in another shell. This marker is only a stop
+request and conveys no success assertion:
+
+```sh
+printf 'STOP\n' > "$C8_EVIDENCE_DIR/request-stop"
+```
+
+Deadline expiry, SIGINT/SIGTERM, malformed evidence or any failure also enters
+cleanup. The launcher stops/waits for the recorded Gateway first, verifies its
+exact start/terminal metadata, then calls `down` for only the recorded Agent
+PID/start if the retained ROS container has not restarted. It waits for both
+local clients, requires observer exit confirmation and supervisor reap evidence
+at collection, and retains Gateway logs since that exact startup. Every Docker
+call/client wait has a finite bound (1–20 seconds); cleanup attempts all owners
+and records failures separately from `primary_failure`. A stuck local Docker
+client is terminated/reaped without claiming that the remote Agent exited.
+
+A clean launcher exit means **owned lifecycle collection completed**, not E2E
+success. `run.json` always has `execution_success_verified:false`. Preserve
+`before.json`, `agent-owner.json`, `owners.json`, `ready.json`, `run.json`,
+`agent-launch.log`, `agent-observer.log`, `gateway.log`, `gateway-exit.json` and
+all failure artifacts. `agent-owner.json`/`owners.json` are written as soon as
+identities are known so interrupted runs can be reconciled. If the host/exec
+session is killed unexpectedly, do not assume remote exit or timer behavior:
+verify retained identities live. SIGKILL, host loss, Docker permission loss or an
+unresponsive daemon cannot be turned into a guaranteed shutdown by this tool.
+Missing evidence is an uncertain outcome, never a successful test.
+
+**After shutdown:** the authorized journal owner runs the existing read-only
+inspector, preserving its exit status and exporting its JSON for the collector.
+This requires host-side uid 10001/source/dependency access already arranged by
+the owner; no automatic escalation, chmod/chown, runtime restart or journal copy
+is performed by the launcher. Preserve DB/WAL/SHM and refuse pending WAL as above:
 
 ```sh
 PYTHONPATH=ros2_ws/src/robot_mqtt_gateway python3 -B ops/mqtt/c8_observe.py acked --directory "$HSMIBOT_C8_STATE_DIR" --namespace 'hsmibot.tailefcec3.ts.net:8883/hsmibot/v1' --ids "$C8_COMMAND_ID" "$C8_WORKFLOW_RUN_ID" "$C8_STEP_RUN_ID"
 ```
 
-Retain this JSON and successful inspector status, correlate result hash and
-private ROS IDs with this run's Backend COMMAND/RESULT_ACK/GET evidence. Verify
-the exact namespace against the approved external config. Lack of authorized
-host-side uid/dependency access is an inspection blocker; do not chmod/chown the
-runtime journal or escalate automatically. The `WAL_PRESENT_REQUIRES_REVIEW` case
-needs the separately authorized SQLite-aware inspection described above.
-Preserve the original failure and mark any exit/ACK/inspection failure as NO-GO;
-cleanup success must never replace a failed acceptance result.
-
-If and only if C8 started this container from the verified stopped baseline and
-no other session has adopted it, restore its stopped state:
+The coordinator supplies three separate private 0600 files containing its actual
+canonical COMMAND, received STEP_RESULT, and sent RESULT_ACK frames for this run.
+These are exported observations, never synthetic fixtures or terminal-published
+MQTT messages. The inspector JSON must likewise come from the successful actual
+read-only inspection. Use absolute paths; do not put credentials into evidence.
+The collecting operator needs authorized read access, without changing journal
+permissions. Run this **read-only, offline-capable** collector after those files
+exist; missing files do not block launch, but they do block acceptance:
 
 ```sh
-docker stop -t 10 gfa26se22-hsmibot-ros
-python3 -B ops/mqtt/c8_preflight.py --status
+PYTHONPATH=ros2_ws/src/robot_mqtt_gateway python3 -B ops/mqtt/c8_run.py collect --evidence-dir "$C8_EVIDENCE_DIR" --backend-command "$C8_BACKEND_COMMAND_FILE" --backend-result "$C8_BACKEND_RESULT_FILE" --backend-ack "$C8_BACKEND_ACK_FILE" --journal-inspection "$C8_JOURNAL_INSPECTION_FILE"
 ```
 
-Rollback is operational: leave the C8 Gateway stopped/restart disabled; return
-external `enabled` to false. Preserve image/container, journal/WAL/tombstones and
-new C8 logs for reconciliation; no Compose down, volume removal, Git reset/clean,
-credential changes or broker operations. Do not resume the C7 Mock or historical
-WSS/G4 runtime as rollback. Source rollback, if later requested, uses a reviewed
-`git revert` of the C8 implementation commit while runtimes remain stopped.
+Collector exit 0 requires: clean recorded run, matching Backend integer tuple and
+schemas, exact command fingerprint and result SHA256 in ACKED inspection with the
+approved namespace, exactly one accepted actual ROS WAIT result matching private
+ROS IDs/output, matching observed/confirmed Agent PID/start plus direct-child
+exit 0 without timeout, and clean exact-launch Gateway terminal metadata. Failed,
+missing, stale-scope, duplicate or conflicting evidence returns 2. Logs alone,
+a stop request, MQTT connection/PUBACK, status exit 2, or successful Docker-client
+exit cannot pass it. It outputs `C8_ROBOT_EVIDENCE_CORRELATED`,
+`robot_evidence_complete:true`, `backend_database_success_verified:false`,
+`c8_live_go:false`; it does not independently authenticate exported files or
+verify Backend database state. The coordinator must separately retain/review the
+canonical StepRun/TaskRun/WorkflowRun terminal GET and actual principal custody.
+
+## Owned rollback — future live commands only
+
+For normal stop use `request-stop`; for failure let the foreground launcher's
+finally block finish. Keep its first failure and every cleanup failure. Never
+rerun to manufacture a passing record. If interrupted before completion, review
+`agent-owner.json`/`owners.json` and metadata; only a still-reserved matching
+Gateway start and unchanged ROS container identity authorize these actions:
+
+```sh
+timeout --signal=TERM --kill-after=2s 20s docker stop -t 15 "$C8_GATEWAY_CONTAINER_ID"
+timeout --signal=TERM --kill-after=2s 5s docker wait "$C8_GATEWAY_CONTAINER_ID"
+timeout --signal=TERM --kill-after=2s 8s docker exec -u ubuntu "$C8_ROS_CONTAINER_ID" python3 -B /tmp/hsmibot-c8-agent-owner.py down --pid "$C8_AGENT_PID" --start "$C8_AGENT_START" --timeout 5
+timeout --signal=TERM --kill-after=2s 5s docker inspect --format '{"id":{{json .Id}},"name":{{json .Name}},"started_at":{{json .State.StartedAt}},"finished_at":{{json .State.FinishedAt}},"status":{{json .State.Status}},"running":{{json .State.Running}},"pid":{{json .State.Pid}},"exit_code":{{json .State.ExitCode}},"oom_killed":{{json .State.OOMKilled}},"error":{{json .State.Error}},"restart_count":{{json .RestartCount}}}' "$C8_GATEWAY_CONTAINER_ID" > "$C8_EVIDENCE_DIR/gateway-exit-recovery.json"
+PYTHONPATH=ros2_ws/src/robot_mqtt_gateway python3 -B ops/mqtt/c8_observe.py gateway-exited --metadata-file "$C8_EVIDENCE_DIR/gateway-exit-recovery.json" --container-id "$C8_GATEWAY_CONTAINER_ID" --started-at "$C8_GATEWAY_STARTED_AT"
+```
+
+Use the existing `gateway-exited` validator on allowlisted post-wait metadata and
+require retained pidfd/child-reap proof; successful requests or missing owners do
+not prove exit. Set PID/start variables from the reviewed owner records, including
+`C8_GATEWAY_STARTED_AT`; never from a replacement runtime. Do not signal a changed
+owner. The launcher never starts/stops the
+ROS container, so its owner alone restores that container if prior staging
+started it. Leave Gateway stopped/restart-disabled, have the staging owner return
+external `enabled` to false, and preserve containers/images, C8 journal/WAL/
+tombstones and evidence. No Compose down, deletion, broker mutation, C7 restart,
+state reset, broad kill or command retry is rollback.
 
 ## GO / NO-GO and remaining blockers
 
 **GO: C8-PREP source implementation and offline verification. NO-GO: C8-LIVE.**
-Essential runtime prerequisites remain **UNVERIFIED**, not READY:
+Pre-run prerequisites remain **UNVERIFIED**, not READY. Post-run result/ACK/exit
+evidence is an acceptance condition, not a prerequisite for starting the approved test:
 
-- Controlled live evidence for the same new tuple: fresh owned Gateway readiness,
-  Agent pidfd startup/exit, accepted Agent WAIT result, matching Backend
-  RESULT_ACK + canonical terminal GET, clean exact-container Gateway exit and
-  post-stop durable ACKED inspection. None can be asserted from offline fixtures.
-  A nonempty WAL or lack of authorized uid 10001 inspector access blocks that
-  inspection; preserve state and obtain the specific owner review above.
+- Before launch, arrange authorized uid 10001 read-only inspection/export access,
+  coordinator frame export and terminal GET review, and exclusive reserved
+  container ownership. Do not require ACKED/result/exit files before launch.
+  Afterward, real correlated ROS/Backend/ACKED/exit evidence is mandatory for
+  acceptance; nonempty WAL or unavailable evidence means NO-GO acceptance.
 - Complete pinned-dependency offline regression: this continuation's host lacks
   `paho-mqtt==2.1.0`. Re-run the 13 transport and 5 C7 readiness tests in the
   existing pinned offline environment before live GO; do not substitute API stubs
@@ -485,7 +480,28 @@ Essential runtime prerequisites remain **UNVERIFIED**, not READY:
 These are live gates; none was bypassed to claim offline completion. No hardware
 adapter or motor-zero call lies in the reviewed WAIT-only import/startup closure.
 
-## Continuation offline verification (2026-10-26)
+## Bounded launcher verification (2026-10-26)
+
+Baseline `3785029b1d63d8b1bbbddebf7e98803b89bdae22`; **381 tests passed**:
+115 Gateway (including 14 new launcher/collector tests), 195 operations, 14 isolated
+Agent, 30 C7 and 27 Broker. The same 13 Paho transport + 5 C7 readiness tests remain
+dependency-blocked: no Paho install/download/stub or runtime was used. Python 3.10
+AST compatibility, shell syntax, disabled example configuration, protected source
+identity and whitespace checks also passed.
+
+The new tests simulate direct-child timeout/reap/KILL fallback, approval guard,
+single startup, incomplete live events, missing ownership, absolute deadlines,
+ambiguous start, conflicting evidence directories, changed Gateway/ROS ownership,
+interruptions with cleanup failures, and full correlation against actual temporary
+SQLite ACKED state. Missing/conflicting frames, result hashes, ROS output or exit
+evidence fail closed; absent post-run evidence never blocks launch itself.
+
+Run the existing regression commands below with `test_c8_run` added to the Gateway
+module list. Only `c8_agent_owner.py`, new `c8_run.py`, new `test_c8_run.py` and this
+runbook changed. The Gateway, Compose, `c8-agent.sh`, MQTT/Agent execution and
+disabled templates remain unchanged. Commit metadata is reported separately.
+
+## Previous observation continuation verification (2026-10-26)
 
 **367 tests passed; 18 dependency-blocked tests were not verified here.**
 No assertion failures occurred in runnable tests. Full discovery was attempted:
