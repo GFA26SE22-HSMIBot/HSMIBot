@@ -138,7 +138,14 @@ class Run:
         if self.ready is not None:
             args += ['--instance', self.ready['instance']]
         try:
-            return decode(self.docker.call(*args, timeout=1), limit=16384)
+            result = decode(self.docker.call(*args, timeout=3), limit=16384)
+            self.observation_error = None
+            return result
+        except subprocess.TimeoutExpired as exc:
+            self.observation_error = self.exception(exc)
+            if self.ready is None:
+                return None  # Startup: retry read-only readiness within deadline.
+            raise  # Already READY: observation loss must fail closed.
         except subprocess.CalledProcessError as exc:
             self.observation_error = self.exception(exc)
             return None
