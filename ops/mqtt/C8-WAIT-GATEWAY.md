@@ -561,6 +561,14 @@ Package paths above are relative to `ros2_ws/src/`. No contract/schema, C6 broke
 C7 Mock/evidence/state, historical WSS/G4, Docker image source, FULL/MINIMAL planner
 or existing container/network configuration was changed.
 
+## Attempt 2 follow-up (4/4/4)
+
+See [C8-ATTEMPT2-REPAIR.md](C8-ATTEMPT2-REPAIR.md) for the actual Robot evidence,
+proven forced-cleanup explanation for exit 137, missing original exception,
+focused repair and current minimal stopped-container deployment procedure.
+Both 3/3/3 and 4/4/4 are consumed; neither may be reused. The deployment procedure
+below is historical and is superseded by that handoff for the current repair.
+
 ## Failed attempt 3/3/3: startup repair (2026-10-27)
 
 Pi evidence remains untouched at

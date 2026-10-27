@@ -5,6 +5,7 @@ import json
 import os
 import signal
 import sys
+import traceback
 
 from robot_mqtt_gateway.config import Authority, Config
 from robot_mqtt_gateway.protocol import Rejected
@@ -67,12 +68,18 @@ def run(config, authority, observation_dir=None):
             print(json.dumps(fields, sort_keys=True), flush=True)
         node.create_timer(5.0, report)
         transport.start()
-        rclpy.spin(node)
+        # Our Python TERM handler replaces ROS's wakeup handler. Bound the DDS
+        # wait so idle shutdown can reach the finally block.
+        while rclpy.ok():
+            rclpy.spin_once(node, timeout_sec=0.1)
     finally:
         # Attempt every cleanup and preserve the original execution failure.
         # SIGTERM/KeyboardInterrupt is a normal stop, so cleanup failures still
         # make that stop unsuccessful. Durable intent is never changed here.
         original = sys.exc_info()[1]
+        if original is not None and not isinstance(original, KeyboardInterrupt):
+            traceback.print_exception(type(original), original, original.__traceback__, file=sys.stderr)
+            sys.stderr.flush()  # Preserve the cause even if teardown blocks.
         failure = None
         callbacks = []
         if snapshot is not None:
@@ -124,6 +131,7 @@ def main(argv=None):
         print('MQTT_GATEWAY_BLOCKED: ' + exc.args[0], file=sys.stderr)
         return 2
     except Exception:
+        traceback.print_exc(file=sys.stderr)
         print('MQTT_GATEWAY_BLOCKED: RUNTIME_OR_PERSISTENCE_FAILURE; review journal; no automatic replay', file=sys.stderr)
         return 70
 

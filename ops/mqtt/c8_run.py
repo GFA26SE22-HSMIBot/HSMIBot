@@ -10,13 +10,13 @@ import signal
 import subprocess
 import sys
 import time
+import traceback
 
 from robot_mqtt_gateway.observation import gateway_exited, private_path
 from robot_mqtt_gateway.protocol import Rejected, canonical, decode, fingerprint, validate
 
 OWNER = '/tmp/hsmibot-c8-agent-owner.py'
-OBSERVE = '/tmp/c8-observe.py'
-SOURCE = Path(__file__).resolve().parent
+OBSERVE = '/usr/local/bin/c8-observe.py'
 NAMESPACE = 'hsmibot.tailefcec3.ts.net:8883/hsmibot/v1'
 FORMAT = ('{"id":{{json .Id}},"name":{{json .Name}},"started_at":{{json .State.StartedAt}},'
           '"finished_at":{{json .State.FinishedAt}},"status":{{json .State.Status}},'
@@ -50,8 +50,9 @@ def events(path, prefix, live=False):
 
 
 class Docker:
-    def call(self, *args, timeout=5):
-        return subprocess.run(['docker', *args], check=True, capture_output=True,
+    def call(self, *args, timeout=5, include_stderr=False):
+        return subprocess.run(['docker', *args], check=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT if include_stderr else subprocess.PIPE,
                               timeout=timeout).stdout
 
     def start_child(self, args, path):
@@ -75,6 +76,9 @@ class Run:
         self.ros_start = None
         self.primary, self.cleanup_errors = None, []
         self.ready = None
+        self.stage = 'preflight'
+        self.observation_error = None
+        self.cleanup_details = []
 
     def save(self, name, row):
         path = self.directory / name
@@ -83,6 +87,25 @@ class Run:
 
     def owner(self, action, *args):
         return ['exec', '-u', 'ubuntu', self.ros, 'python3', '-B', OWNER, action, *args]
+
+    def exception(self, exc):
+        # Private evidence only; no locals/environment/config or credentials.
+        row = dict(stage=self.stage, type=type(exc).__name__, message=str(exc),
+                   traceback=''.join(traceback.format_exception(type(exc), exc, exc.__traceback__)))
+        if isinstance(exc, (subprocess.CalledProcessError, subprocess.TimeoutExpired)):
+            row.update(command=exc.cmd, returncode=getattr(exc, 'returncode', None))
+            for name in ('stdout', 'stderr'):
+                raw = getattr(exc, name, None) or b''
+                row[name] = raw[:1048576].decode('utf-8', errors='replace') if isinstance(raw, bytes) else raw[:1048576]
+        return row
+
+    def gateway_logs(self, name):
+        args = ['logs']
+        if self.gateway_start is not None:
+            args += ['--since', self.gateway_start]
+        raw = self.docker.call(*args, self.gateway, timeout=5, include_stderr=True)
+        require(len(raw) <= 1048576, 'LOG_LIMIT')
+        (self.directory / name).write_bytes(raw)
 
     def wait_for(self, predicate, deadline):
         while self.clock() < deadline:
@@ -116,15 +139,17 @@ class Run:
             args += ['--instance', self.ready['instance']]
         try:
             return decode(self.docker.call(*args, timeout=1), limit=16384)
-        except subprocess.CalledProcessError:
+        except subprocess.CalledProcessError as exc:
+            self.observation_error = self.exception(exc)
             return None
 
     def cleanup(self):
         def attempt(name, callback):
             try:
                 callback()
-            except (Exception, KeyboardInterrupt):
+            except (Exception, KeyboardInterrupt) as exc:
                 self.cleanup_errors.append(name)
+                self.cleanup_details.append(dict(action=name, **self.exception(exc)))
 
         def stop_gateway():
             current = self.docker.inspect(self.gateway)
@@ -132,6 +157,7 @@ class Run:
                     'GATEWAY_OWNER_CHANGED')
             if self.gateway_start is not None:
                 require(current['started_at'] == self.gateway_start, 'GATEWAY_START_CHANGED')
+            self.save('gateway-before-stop.json', current)
             # The supplied stopped container was reserved exclusively for this
             # launch before requesting start, including ambiguous start failures.
             if current['running']:
@@ -143,6 +169,9 @@ class Run:
             gateway_exited(terminal, self.gateway, self.gateway_start)
 
         if self.started:
+            # Capture both streams before any TERM/KILL can obscure the cause,
+            # including ambiguous starts with no recorded start timestamp yet.
+            attempt('GATEWAY_LOGS_BEFORE_STOP', lambda: self.gateway_logs('gateway-before-stop.log'))
             attempt('GATEWAY_STOP_OR_EXIT', stop_gateway)
         if self.agent_owner is not None:
             def down():
@@ -177,11 +206,9 @@ class Run:
                         raise
                 attempt(name, reap)
         if self.started and self.gateway_start is not None:
-            def logs():
-                raw = self.docker.call('logs', '--since', self.gateway_start, self.gateway, timeout=5)
-                require(len(raw) <= 1048576, 'LOG_LIMIT')
-                (self.directory / 'gateway.log').write_bytes(raw)
-            attempt('GATEWAY_LOGS', logs)
+            attempt('GATEWAY_LOGS', lambda: self.gateway_logs('gateway.log'))
+        if self.cleanup_details:
+            self.save('cleanup-errors.json', self.cleanup_details)
 
     def execute(self):
         require(self.directory.is_absolute() and self.directory.resolve() == self.directory,
@@ -211,6 +238,7 @@ class Run:
                     'STOPPED_GATEWAY_OWNER_REQUIRED')
             self.save('before.json', dict(ros=ros, gateway=gateway, ids=self.ids))
             self.ros_start = ros['started_at']
+            self.stage = 'agent_startup'
             args = ['exec', '-u', 'ubuntu', '-e', 'HSMIBOT_C8_LIVE_APPROVED=YES',
                     '-e', 'ROS_DOMAIN_ID=78', '-e', 'ROS_LOCALHOST_ONLY=0',
                     '-e', 'RMW_IMPLEMENTATION=rmw_cyclonedds_cpp',
@@ -225,6 +253,7 @@ class Run:
                 '--start', self.agent_owner['start'], '--timeout', '85'), self.directory / 'agent-observer.log')
             self.wait_for(lambda: events(self.directory / 'agent-observer.log', 'OWNED_WAIT_AGENT_OBSERVED', live=True), startup)
             self.started = True  # Reserve cleanup before the start request.
+            self.stage = 'gateway_start'
             self.docker.call('start', self.gateway)
             running = self.docker.inspect(self.gateway)
             require(running['id'] == self.gateway and running['restart_count'] == 0
@@ -236,23 +265,33 @@ class Run:
             # A short-lived entrypoint can exit before inspect. Retain its
             # identity/logs, but never treat that exit as readiness or success.
             require(running['running'] is True, 'GATEWAY_EXITED_BEFORE_READINESS')
-            self.docker.call('cp', str(SOURCE / 'c8_observe.py'), self.gateway + ':' + OBSERVE)
+            # The observer is immutable image content. Docker archive extraction
+            # into a read-only container is not a startup/readiness operation.
+            self.stage = 'gateway_readiness'
             self.ready = self.wait_for(self.gateway_ready, min(deadline, self.clock() + 10))
             self.save('ready.json', self.ready)
             print('C8_OWNED_READY; coordinate the sole Backend command; request-stop only stops, never attests success', flush=True)
+            self.stage = 'gateway_observation'
             def stop_requested():
                 require(self.gateway_ready() is not None, 'GATEWAY_OBSERVATION_LOST')
                 marker = self.directory / 'request-stop'
                 return marker.exists() and read(marker) == b'STOP\n'
             self.wait_for(stop_requested, deadline)
-        except KeyboardInterrupt:
+        except KeyboardInterrupt as exc:
             self.primary = 'INTERRUPTED'
+            self.save('failure.json', self.exception(exc))
         except Exception as exc:
             self.primary = ('OBSERVATION_DEADLINE' if str(exc) == 'OBSERVATION_DEADLINE' else
                             'DOCKER_OPERATION_TIMEOUT' if isinstance(exc, subprocess.TimeoutExpired) else
                             'LAUNCH_OR_OBSERVATION_FAILED')
+            self.save('failure.json', self.exception(exc))
         finally:
-            self.cleanup()
+            try:
+                if self.observation_error is not None:
+                    self.save('gateway-observation-error.json', self.observation_error)
+            finally:
+                self.stage = 'cleanup'
+                self.cleanup()
             self.save('run.json', dict(ids=self.ids, ros_container=self.ros, gateway_container=self.gateway,
                 gateway_started_at=self.gateway_start, agent=self.agent_owner,
                 gateway_instance=self.ready['instance'] if self.ready is not None else None,

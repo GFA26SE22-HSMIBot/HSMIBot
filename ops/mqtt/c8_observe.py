@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sqlite3
 import sys
+import traceback
 
 from robot_mqtt_gateway.observation import gateway_exited, inspect_ack, ready_snapshot
 from robot_mqtt_gateway.protocol import Rejected, decode
@@ -47,6 +48,7 @@ def main(argv=None):
         return 0 if ok else 2
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError,
             OverflowError, sqlite3.Error, Rejected):
+        traceback.print_exc(file=sys.stderr)
         print('C8_OBSERVATION_UNVERIFIED; preserve evidence and reconcile', file=sys.stderr)
         return 2
 

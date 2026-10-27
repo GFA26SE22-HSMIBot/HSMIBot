@@ -237,10 +237,11 @@ class C8Tests(GatewayCase):
             ros.shutdown.side_effect = lambda: events.append('ros')
             engine.ros_result.return_value = dict(workflow_id='w', step_id='s', status='FAILED',
                                                  output={'private': 'not-for-logs'}, error='private-error')
-            def report_then_stop(_):
+            def report_then_stop(_, timeout_sec):
+                self.assertEqual(timeout_sec, 0.1)
                 node.create_subscription.call_args.args[2](SimpleNamespace(data='injected-result'))
                 signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
-            ros.spin.side_effect = report_then_stop
+            ros.spin_once.side_effect = report_then_stop
             ros.init.side_effect = lambda **_: signal.signal(signal.SIGTERM, signal.SIG_DFL)
             previous = signal.getsignal(signal.SIGTERM)
             # Dummy transport module prevents importing Paho in this lifecycle test.

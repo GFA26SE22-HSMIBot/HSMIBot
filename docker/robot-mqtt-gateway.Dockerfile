@@ -17,6 +17,7 @@ RUN python3 -m pip install --no-cache-dir --no-deps --no-build-isolation /opt/ro
     && chown 10001:10001 /var/lib/hsmibot-mqtt \
     && chmod 0700 /var/lib/hsmibot-mqtt
 COPY ops/mqtt/entrypoint.sh /usr/local/bin/robot-mqtt-entrypoint
+COPY ops/mqtt/c8_observe.py /usr/local/bin/c8-observe.py
 RUN chmod 0755 /usr/local/bin/robot-mqtt-entrypoint
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 ROS_LOG_DIR=/tmp/ros-log ROS_HOME=/tmp/ros \
     ROS_DOMAIN_ID=78 \

@@ -15,6 +15,16 @@ from robot_mqtt_gateway.protocol import Rejected
 
 
 class ObservationTests(GatewayCase):
+    def test_gateway_early_import_failure_retains_python_exception(self):
+        from robot_mqtt_gateway.__main__ import main
+        with mock.patch('robot_mqtt_gateway.__main__.Config.load', return_value=self.config), \
+                mock.patch('robot_mqtt_gateway.__main__.Authority'), \
+                mock.patch('robot_mqtt_gateway.__main__.run', side_effect=ModuleNotFoundError('missing ROS dependency')), \
+                mock.patch('sys.stderr', new=io.StringIO()) as error:
+            self.assertEqual(main(['--config', '/unused', '--run-wait-only-staging']), 70)
+        self.assertIn('ModuleNotFoundError: missing ROS dependency', error.getvalue())
+        self.assertIn('Traceback', error.getvalue())
+
     def acked(self):
         self.complete()
         self.receive(result_ack(self.cmd), kind='RESULT_ACK')
@@ -234,15 +244,19 @@ class ObservationTests(GatewayCase):
             engine.clock_consistent.return_value = True
             bridge.ready.return_value = True
             directory = self.directory / 'runtime-observation'
-            def fail_after_report(_):
+            def fail_after_report(_, timeout_sec):
+                self.assertEqual(timeout_sec, 0.1)
                 node.create_timer.call_args_list[1].args[1]()
                 row = json.loads((directory / 'status.json').read_text())
                 self.assertEqual(row['lifecycle'], 'running')
                 self.assertTrue(row['authority_valid'])
                 self.assertTrue(row['ros_wait_graph_ready'])
                 raise ValueError('original execution failure')
-            ros.spin.side_effect = fail_after_report
-            engine.close.side_effect = RuntimeError('cleanup also failed')
+            ros.spin_once.side_effect = fail_after_report
+            def fail_cleanup():
+                self.assertIn('ValueError: original execution failure', error.getvalue())
+                raise RuntimeError('cleanup also failed')
+            engine.close.side_effect = fail_cleanup
             fake_transport = SimpleNamespace(MqttTransport=mock.Mock(return_value=transport))
             with mock.patch.dict(sys.modules, {'robot_mqtt_gateway.mqtt_transport': fake_transport}), \
                     mock.patch('rclpy.node.Node', return_value=node), \

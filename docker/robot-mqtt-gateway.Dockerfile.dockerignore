@@ -7,6 +7,7 @@
 !ops/
 !ops/mqtt/
 !ops/mqtt/entrypoint.sh
+!ops/mqtt/c8_observe.py
 !docker/
 !docker/robot-mqtt-gateway.Dockerfile
 ros2_ws/src/robot_mqtt_gateway/test/

@@ -67,7 +67,7 @@ class Docker:
             self.write(path.name, [dict(event='OWNED_WAIT_AGENT_OBSERVED', pid=123, start='456', readiness_verified=False)])
         return child
 
-    def call(self, *args, timeout=5):
+    def call(self, *args, timeout=5, include_stderr=False):
         self.calls.append((args, timeout))
         if args[0] == 'start':
             self.running = True
@@ -122,6 +122,70 @@ class RunTests(GatewayCase):
         report = json.loads((self.directory_run / 'run.json').read_text())
         self.assertFalse(report['execution_success_verified'])
         self.assertIsNone(report['primary_failure'])
+
+    def test_readonly_gateway_uses_baked_observer_without_archive_copy(self):
+        call = self.docker.call
+        def readonly(*args, **kwargs):
+            if args[0] == 'cp':
+                raise subprocess.CalledProcessError(1, args, stderr=b'container rootfs is marked read-only')
+            return call(*args, **kwargs)
+        with mock.patch.object(self.docker, 'call', side_effect=readonly):
+            self.assertEqual(self.execute(), 0)
+        calls = [args for args, _ in self.docker.calls]
+        self.assertTrue(any('ready' in args and '/usr/local/bin/c8-observe.py' in args for args in calls))
+        root = self.module.Path(__file__).resolve().parents[4]
+        self.assertIn('COPY ops/mqtt/c8_observe.py /usr/local/bin/c8-observe.py',
+                      (root / 'docker/robot-mqtt-gateway.Dockerfile').read_text())
+        self.assertIn('!ops/mqtt/c8_observe.py',
+                      (root / 'docker/robot-mqtt-gateway.Dockerfile.dockerignore').read_text())
+
+    def test_early_docker_failure_is_saved_before_cleanup_with_original_streams(self):
+        call = self.docker.call
+        def fail(*args, **kwargs):
+            if args[0] == 'start':
+                call(*args, **kwargs)  # Ambiguous start: cleanup must still run.
+                raise subprocess.CalledProcessError(1, ['docker', *args],
+                    output=b'start stdout\n', stderr=b'underlying daemon failure\n')
+            if args[0] == 'logs':
+                row = json.loads((self.directory_run / 'failure.json').read_text())
+                self.assertEqual(row['stage'], 'gateway_start')
+                self.assertEqual(row['returncode'], 1)
+                self.assertEqual(row['stderr'], 'underlying daemon failure\n')
+                self.assertIn('CalledProcessError', row['traceback'])
+            return call(*args, **kwargs)
+        with mock.patch.object(self.docker, 'call', side_effect=fail):
+            self.assertEqual(self.execute(), 2)
+        self.assertFalse(self.docker.running)
+        self.assertTrue(any('down' in args for args, _ in self.docker.calls))
+
+    def test_failed_readiness_retains_last_observer_exception_and_pre_stop_logs(self):
+        call = self.docker.call
+        def unready(*args, **kwargs):
+            if 'ready' in args:
+                raise subprocess.CalledProcessError(2, ['docker', *args],
+                    stderr=b'Traceback: PermissionError: unsafe snapshot\n')
+            if args[0] == 'logs':
+                self.assertTrue(kwargs['include_stderr'])
+                return b'python ROS exception on stderr\n'
+            if args[0] == 'stop':
+                self.assertIn('ROS exception', (self.directory_run / 'gateway-before-stop.log').read_text())
+            return call(*args, **kwargs)
+        with mock.patch.object(self.docker, 'call', side_effect=unready):
+            self.assertEqual(self.execute(), 2)
+        self.assertEqual(self.run.primary, 'OBSERVATION_DEADLINE')
+        row = json.loads((self.directory_run / 'gateway-observation-error.json').read_text())
+        self.assertIn('PermissionError', row['stderr'])
+        self.assertEqual(row['stage'], 'gateway_readiness')
+        self.assertTrue(json.loads((self.directory_run / 'gateway-before-stop.json').read_text())['running'])
+        self.assertFalse((self.directory_run / 'ready.json').exists())
+
+    def test_docker_logs_include_stderr_but_other_calls_keep_streams_separate(self):
+        docker = self.module.Docker()
+        with mock.patch.object(self.module.subprocess, 'run', return_value=mock.Mock(stdout=b'logs')) as run:
+            docker.call('logs', 'reserved', include_stderr=True)
+            self.assertEqual(run.call_args.kwargs['stderr'], subprocess.STDOUT)
+            docker.call('inspect', 'reserved')
+            self.assertEqual(run.call_args.kwargs['stderr'], subprocess.PIPE)
 
     def test_deadline_preserved_when_gateway_stop_fails_agent_cleanup_still_runs(self):
         self.docker.finish, self.docker.fail_stop = False, True
