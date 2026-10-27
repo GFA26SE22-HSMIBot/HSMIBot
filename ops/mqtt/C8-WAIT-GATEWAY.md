@@ -560,3 +560,89 @@ Original baseline changed files (historical, all under this repository):
 Package paths above are relative to `ros2_ws/src/`. No contract/schema, C6 broker,
 C7 Mock/evidence/state, historical WSS/G4, Docker image source, FULL/MINIMAL planner
 or existing container/network configuration was changed.
+
+## Failed attempt 3/3/3: startup repair (2026-10-27)
+
+Pi evidence remains untouched at
+`/home/hsmibot/c8-live-20261027-08c66a0456e0`. Backend evidence is coordinator-held
+at `/private/tmp/hsmibot-c8-live-ra2cu_lk` on the Mac and was not inspected here.
+The coordinator reports zero COMMAND publications and cancellation of all three
+IDs. **Command/workflow/step tuple 3/3/3 is consumed; never reuse it. No retry.**
+
+The Gateway exited 2 at `2026-10-27T06:29:27.105334121Z`, before readiness:
+`AMENT_TRACE_SETUP_FILES: parameter not set`. Its entrypoint enabled nounset
+before sourcing Humble setup, which reads optional unset variables. The repair
+disables only nounset around that source operation, retaining errexit and
+restoring nounset before the Python exec.
+
+`run.json` records `LAUNCH_OR_OBSERVATION_FAILED`, null Gateway start/instance,
+and GATEWAY_STOP_OR_EXIT, AGENT_DOWN, OBSERVER and AGENT_SUPERVISOR cleanup failures.
+`owners.json` is absent because the launcher required the Gateway still running
+before recording its actual start time. It now captures a matching fresh launch
+and owners before that readiness check, collects its logs even after early exit,
+and skips an unnecessary stop request when already exited. A nonzero Gateway
+exit still fails strict exit validation; even an early exit 0 cannot pass launch.
+Failed Agent-down stdout/stderr are retained as `agent-down.log` for the next run.
+
+The original Agent log has a launch and readiness message, but no supervisor reap;
+the observer log has no exit-confirmed event. Those missing historical records
+cannot be reconstructed. The retained ROS container is now idle, which is not
+proof of that run's cleanup. Source inspection found a shutdown hazard: replacing
+rclpy's signal handler while using unbounded idle `spin()` can prevent Python
+SIGTERM handling from waking the DDS wait. The WAIT-only entrypoint now uses
+`spin_once(timeout_sec=0.1)`, preserving worker drain, node destruction and ROS
+shutdown without adding timers or any hardware path. This fixes the concrete
+unbounded wait; the failed records alone do not prove its exact historical cause.
+
+Focused verification: 3 shell entrypoint regressions, 16 launcher/collector
+checks, 1 existing Agent lock/SIGTERM check, and 15 isolated Agent checks passed
+(35 total). The actual retained Humble setup also passed with
+AMENT_TRACE_SETUP_FILES unset and errexit/nounset restored, without ROS init.
+No image rebuild, container replacement, source restaging or new runtime occurred.
+
+### Prepared rebuild/replacement — execute only with Docker lifecycle approval
+
+Run from the repository at the reported fix commit. These commands preserve the
+existing external C8 config/authority/credentials/journal and failed evidence.
+They restage only the changed WAIT entrypoint, rebuild the existing ARM64 image,
+and recreate only the stopped Gateway. The disposable `--help` probe exercises
+the **actual image entrypoint**, with no mounts/network or configured runtime.
+Keep the existing config disabled; its canceled tuple is not admission for a new
+attempt. A fresh Backend-owned tuple and renewed authority are separate live gates.
+
+```sh
+set -eu
+cd /home/hsmibot/GFA26SE22-HSMIBot
+: "${C8_FIX_COMMIT:?reported repair commit SHA}"
+test "$(git rev-parse HEAD)" = "$C8_FIX_COMMIT"
+export HSMIBOT_ROS_BASE_IMAGE=ros:humble-ros-base-jammy@sha256:49472ce5ac155365329a6366ea332610efcdb613de73c802299ac7bc6cd4454d
+export HSMIBOT_C8_STATE_DIR=/var/lib/hsmibot-c8/journal
+export HSMIBOT_C8_CONFIG_FILE=/etc/hsmibot-c8/gateway.json
+export HSMIBOT_C8_AUTHORITY_FILE=/etc/hsmibot-c8/authority-review.json
+export HSMIBOT_C8_CA_FILE=/srv/hsmibot/c6-broker/tls/ca.pem
+export HSMIBOT_C8_PASSWORD_FILE=/etc/hsmibot-c8/robot-password
+export HSMIBOT_C8_DDS_FILE="$PWD/ops/mqtt/cyclonedds.c8.xml"
+C8_ROS_CONTAINER_ID=f2c56cfbc371135d2699580244b4e389a8a99a62cf0b6cd983c07ccbc42e3747
+C8_OLD_GATEWAY_ID=b646baf96fc82008641c83752dca96bbe7910b7193ede410cb473907996934d4
+test "$(docker inspect --format '{{.Id}} {{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' hsmibot-c8-mqtt-gateway)" = "$C8_OLD_GATEWAY_ID false no"
+test "$(docker inspect --format '{{.Id}} {{.State.Running}} {{json .Config.Cmd}}' gfa26se22-hsmibot-ros)" = "$C8_ROS_CONTAINER_ID true [\"sleep\",\"infinity\"]"
+docker top "$C8_ROS_CONTAINER_ID" -eo pid,ppid,user,args
+# Stop if top contains anything other than sleep infinity; never replace a running owner.
+docker image tag "$(docker inspect --format '{{.Image}}' "$C8_OLD_GATEWAY_ID")" hsmibot-robot-mqtt-gateway:c8-before-startup-repair
+docker compose -p hsmibot-c8 -f ops/mqtt/compose.c8.yaml --profile c8-wait build robot-mqtt-gateway
+test "$(docker image inspect --format '{{.Architecture}}' hsmibot-robot-mqtt-gateway:c8-wait-only)" = arm64
+docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true hsmibot-robot-mqtt-gateway:c8-wait-only --help
+C8_WAIT_SOURCE=ros2_ws/src/robot_agent/robot_agent/wait_only_test_node.py
+C8_WAIT_DEST=/tmp/hsmibot-c8-agent-source/robot_agent/wait_only_test_node.py
+docker cp "$C8_WAIT_SOURCE" "$C8_ROS_CONTAINER_ID:$C8_WAIT_DEST"
+test "$(sha256sum "$C8_WAIT_SOURCE" | cut -d ' ' -f 1)" = "$(docker exec -u ubuntu "$C8_ROS_CONTAINER_ID" sha256sum "$C8_WAIT_DEST" | cut -d ' ' -f 1)"
+test "$(docker inspect --format '{{.Id}} {{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' hsmibot-c8-mqtt-gateway)" = "$C8_OLD_GATEWAY_ID false no"
+docker compose -p hsmibot-c8 -f ops/mqtt/compose.c8.yaml --profile c8-wait create --force-recreate --no-build --pull never robot-mqtt-gateway
+docker inspect hsmibot-c8-mqtt-gateway --format 'id={{.Id}} image={{.Image}} status={{.State.Status}} pid={{.State.Pid}} restart={{.HostConfig.RestartPolicy.Name}} restarts={{.RestartCount}}'
+docker top "$C8_ROS_CONTAINER_ID" -eo pid,ppid,user,args
+```
+
+Retain the new full image/container IDs and the old rollback image. Leave the
+Gateway CREATED/PID0/restart=no and ROS idle. Do not use the prior UID10001 source
+snapshot as a substitute for restaging this changed Agent file. The inspector
+itself is unchanged. No live attempt is authorized by these preparation commands.

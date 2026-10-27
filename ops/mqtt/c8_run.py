@@ -134,7 +134,8 @@ class Run:
                 require(current['started_at'] == self.gateway_start, 'GATEWAY_START_CHANGED')
             # The supplied stopped container was reserved exclusively for this
             # launch before requesting start, including ambiguous start failures.
-            self.docker.call('stop', '-t', '15', self.gateway, timeout=20)
+            if current['running']:
+                self.docker.call('stop', '-t', '15', self.gateway, timeout=20)
             self.docker.call('wait', self.gateway, timeout=2)
             terminal = self.docker.inspect(self.gateway)
             self.save('gateway-exit.json', terminal)
@@ -148,8 +149,14 @@ class Run:
                 ros = self.docker.inspect(self.ros)
                 require(ros['id'] == self.ros and ros['started_at'] == self.ros_start
                         and ros['running'] is True, 'ROS_OWNER_CHANGED')
-                self.docker.call(*self.owner('down', '--pid', str(self.agent_owner['pid']),
-                    '--start', self.agent_owner['start'], '--timeout', '5'), timeout=7)
+                try:
+                    raw = self.docker.call(*self.owner('down', '--pid', str(self.agent_owner['pid']),
+                        '--start', self.agent_owner['start'], '--timeout', '5'), timeout=7)
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                    (self.directory / 'agent-down.log').write_bytes(
+                        (exc.stdout or b'') + (exc.stderr or b''))
+                    raise
+                (self.directory / 'agent-down.log').write_bytes(raw)
             attempt('AGENT_DOWN', down)
         # A missing owner cannot authorize a signal; the container supervisor
         # retains the direct child and its independent 90+5+2 second hard bound.
@@ -220,12 +227,15 @@ class Run:
             self.started = True  # Reserve cleanup before the start request.
             self.docker.call('start', self.gateway)
             running = self.docker.inspect(self.gateway)
-            require(running['id'] == self.gateway and running['running'] is True
+            require(running['id'] == self.gateway and running['restart_count'] == 0
                     and running['started_at'] != gateway['started_at'], 'GATEWAY_START_UNVERIFIED')
             self.gateway_start = running['started_at']
             self.save('owners.json', dict(agent=self.agent_owner, ros_container=self.ros,
                 ros_started_at=self.ros_start, gateway_container=self.gateway,
                 gateway_started_at=self.gateway_start))
+            # A short-lived entrypoint can exit before inspect. Retain its
+            # identity/logs, but never treat that exit as readiness or success.
+            require(running['running'] is True, 'GATEWAY_EXITED_BEFORE_READINESS')
             self.docker.call('cp', str(SOURCE / 'c8_observe.py'), self.gateway + ':' + OBSERVE)
             self.ready = self.wait_for(self.gateway_ready, min(deadline, self.clock() + 10))
             self.save('ready.json', self.ready)

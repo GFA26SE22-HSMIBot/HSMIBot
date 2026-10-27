@@ -65,7 +65,10 @@ def _run(args):
     node = None
     try:
         node = WaitOnlyTestAgentNode()
-        rclpy.spin(node)
+        # Our Python SIGTERM handler replaces rclpy's wakeup handler. Bound
+        # idle DDS waits so Python can handle TERM even with no incoming work.
+        while rclpy.ok():
+            rclpy.spin_once(node, timeout_sec=0.1)
     except KeyboardInterrupt:
         pass
     finally:

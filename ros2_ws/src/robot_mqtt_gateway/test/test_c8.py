@@ -211,9 +211,10 @@ class C8Tests(GatewayCase):
             ros.init.assert_not_called()
             previous = signal.getsignal(signal.SIGTERM)
             ros.init.side_effect = lambda **_: signal.signal(signal.SIGTERM, signal.SIG_DFL)
-            def stop(node):
+            def stop(node, timeout_sec):
+                self.assertEqual(timeout_sec, 0.1)
                 signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
-            ros.spin.side_effect = stop
+            ros.spin_once.side_effect = stop
             with mock.patch.object(target.WaitOnlyTestAgentNode, 'close') as close:
                 target.main()
             close.assert_called_once()

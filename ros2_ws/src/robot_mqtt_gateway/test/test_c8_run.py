@@ -200,6 +200,48 @@ class RunTests(GatewayCase):
         self.assertFalse(self.docker.running)
         self.assertIn('GATEWAY_STOP_OR_EXIT', self.run.cleanup_errors)
 
+    def test_early_gateway_exit_retains_launch_logs_and_remains_failed(self):
+        call, inspect = self.docker.call, self.docker.inspect
+        def exited(ident):
+            row = inspect(ident)
+            if ident == self.docker.gateway_id and any(
+                    args[0] == 'start' for args, _ in self.docker.calls):
+                row.update(running=False, status='exited', pid=0, exit_code=2)
+            return row
+        def startup_error(*args, **kwargs):
+            if args[0] == 'logs':
+                return b'AMENT_TRACE_SETUP_FILES: parameter not set\n'
+            return call(*args, **kwargs)
+        with mock.patch.object(self.docker, 'inspect', side_effect=exited), \
+                mock.patch.object(self.docker, 'call', side_effect=startup_error):
+            self.assertEqual(self.execute(), 2)
+        report = json.loads((self.directory_run / 'run.json').read_text())
+        self.assertEqual(report['gateway_started_at'], '2026-10-26T01:01:00Z')
+        self.assertEqual(report['primary_failure'], 'LAUNCH_OR_OBSERVATION_FAILED')
+        self.assertEqual(report['cleanup_failures'], ['GATEWAY_STOP_OR_EXIT'])
+        self.assertFalse(report['execution_success_verified'])
+        self.assertTrue((self.directory_run / 'owners.json').is_file())
+        self.assertEqual(json.loads((self.directory_run / 'gateway-exit.json').read_text())['exit_code'], 2)
+        self.assertIn('AMENT_TRACE_SETUP_FILES', (self.directory_run / 'gateway.log').read_text())
+        self.assertFalse(any(args[0] == 'stop' for args, _ in self.docker.calls))
+        self.assertTrue(any(args[0] == 'wait' for args, _ in self.docker.calls))
+        self.assertTrue(any('down' in args for args, _ in self.docker.calls))
+        self.assertTrue(all(child.code == 0 for child in self.docker.children))
+
+    def test_failed_agent_down_diagnostics_are_preserved_without_exit_claim(self):
+        call = self.docker.call
+        def failed(*args, **kwargs):
+            if 'down' in args:
+                raise subprocess.CalledProcessError(2, 'simulated-owner',
+                    output=b'OWNED_WAIT_AGENT_OBSERVED\n', stderr=b'NO_VERIFIED_WAIT_AGENT_OWNER\n')
+            return call(*args, **kwargs)
+        with mock.patch.object(self.docker, 'call', side_effect=failed):
+            self.assertEqual(self.execute(), 2)
+        self.assertIn('AGENT_DOWN', self.run.cleanup_errors)
+        self.assertIn('NO_VERIFIED_WAIT_AGENT_OWNER', (self.directory_run / 'agent-down.log').read_text())
+        self.assertIn('OBSERVER', self.run.cleanup_errors)
+        self.assertIn('AGENT_SUPERVISOR', self.run.cleanup_errors)
+
     def test_incomplete_live_json_event_is_not_an_owned_start(self):
         self.directory_run.mkdir()
         path = self.directory_run / 'agent-launch.log'

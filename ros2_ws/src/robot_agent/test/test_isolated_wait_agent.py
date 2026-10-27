@@ -68,7 +68,8 @@ def module(name, **attrs):
 @contextmanager
 def fake_ros_agent(standard=False):
     """Load trusted source while refusing all real ROS/hardware imports."""
-    ros = module('rclpy', init=mock.Mock(), spin=mock.Mock(), ok=lambda: True, shutdown=mock.Mock())
+    ros = module('rclpy', init=mock.Mock(), spin=mock.Mock(),
+                 spin_once=mock.Mock(side_effect=KeyboardInterrupt), ok=lambda: True, shutdown=mock.Mock())
     fakes = {'rclpy': ros, 'rclpy.node': module('rclpy.node', Node=FakeNode),
              'std_msgs': module('std_msgs'), 'std_msgs.msg': module('std_msgs.msg', String=SimpleNamespace)}
     with mock.patch.dict(sys.modules), mock.patch.object(sys, 'path', sys.path[:]):
@@ -320,7 +321,9 @@ class IsolatedWaitAgentTests(unittest.TestCase):
         with fake_ros_agent() as (target, ros):
             target.main(args=['test-selection'])
             ros.init.assert_called_once_with(args=['test-selection'])
-            ros.spin.assert_called_once()
+            ros.spin_once.assert_called_once()
+            self.assertEqual(ros.spin_once.call_args.kwargs, {'timeout_sec': 0.1})
+            ros.spin.assert_not_called()
             ros.shutdown.assert_called_once()
         with fake_ros_agent(standard=True) as (target, ros):
             target.main(args=None)
@@ -329,6 +332,27 @@ class IsolatedWaitAgentTests(unittest.TestCase):
         setup = (ROOT / 'ros2_ws/src/robot_agent/setup.py').read_text()
         self.assertIn('robot_agent_node = robot_agent.agent_node:main', setup)
         self.assertIn('robot_agent_wait_only_test_node = robot_agent.wait_only_test_node:main', setup)
+
+    def test_idle_wait_is_bounded_and_sigterm_drains_and_destroys_node(self):
+        import signal
+        with fake_ros_agent() as (target, ros):
+            previous = signal.getsignal(signal.SIGTERM)
+            node = mock.Mock()
+            ros.init.side_effect = lambda **_: signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            def idle_then_term(actual, timeout_sec):
+                self.assertIs(actual, node)
+                self.assertEqual(timeout_sec, 0.1)
+                if ros.spin_once.call_count == 2:
+                    signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            ros.spin_once.side_effect = idle_then_term
+            with mock.patch.object(target, 'WaitOnlyTestAgentNode', return_value=node):
+                target.main()
+            self.assertEqual(ros.spin_once.call_count, 2)
+            ros.spin.assert_not_called()
+            node.close.assert_called_once_with()
+            node.destroy_node.assert_called_once_with()
+            ros.shutdown.assert_called_once_with()
+            self.assertIs(signal.getsignal(signal.SIGTERM), previous)
 
 
 
