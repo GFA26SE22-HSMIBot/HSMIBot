@@ -44,15 +44,25 @@ def fake_ros():
     """No ROS installation, node construction, subprocesses or Docker required."""
     modules = {}
     exports = {
-        'launch': {'LaunchDescription': Action, 'LaunchService': Action},
+        'launch': {'Action': Action, 'LaunchDescription': Action, 'LaunchService': Action},
         'launch.actions': {name: Action for name in (
             'DeclareLaunchArgument', 'IncludeLaunchDescription', 'OpaqueFunction',
             'GroupAction', 'SetEnvironmentVariable')},
         'launch.launch_description_sources': {'PythonLaunchDescriptionSource': Action},
         'launch.substitutions': {'LaunchConfiguration': Configuration, 'PythonExpression': Action},
         'launch.conditions': {'UnlessCondition': Action},
+        'launch.events': {'Shutdown': Action},
+        'launch.logging': {'get_logger': lambda name: mock.Mock()},
+        'launch.utilities': {
+            'normalize_to_list_of_substitutions': lambda value: [value],
+            'perform_substitutions': lambda context, values: ''.join(str(evaluate(v, context)) for v in values)},
         'launch_ros.actions': {'Node': Action, 'LoadComposableNodes': Action},
         'launch_ros.descriptions': {'ComposableNode': Action},
+        'launch_ros.actions.load_composable_nodes': {
+            'get_composable_node_load_request': mock.Mock(side_effect=AssertionError('requires Humble converter test'))},
+        'launch_ros.ros_adapters': {'get_ros_node': mock.Mock(side_effect=AssertionError('ROS runtime forbidden'))},
+        'composition_interfaces.srv': {'LoadNode': types.SimpleNamespace(Request=types.SimpleNamespace),
+                                       'ListNodes': types.SimpleNamespace(Request=types.SimpleNamespace)},
         'ament_index_python.packages': {'get_package_share_directory': lambda name: str(NAV)},
     }
     for name, attributes in exports.items():
@@ -125,26 +135,32 @@ class FullMapDefaultTests(unittest.TestCase):
         include = includes[0]
         self.assertEqual(include.args[0].args[0], str(NAV / 'launch/include/bringup.launch.py'))
         arguments = dict(include.kwargs['launch_arguments'])
+        arguments = {key: evaluate(value, {}) for key, value in arguments.items()}
         self.assertEqual(arguments['map'], str(ROOT / active_map.MAPS_REL / NEW_MAP))
         self.assertEqual(arguments['autostart'], 'false')
         with fake_ros(), mock.patch.dict(os.environ, {'need_compile': 'False'}):
-            actions = runpy.run_path(str(NAV / 'launch/include/bringup.launch.py'))['launch_setup'](arguments)
+            source = runpy.run_path(str(NAV / 'launch/include/bringup.launch.py'))
+            actions = source['launch_setup'](arguments)
+            for action in actions:
+                if action.args and isinstance(action.args[0], str) and 'default_value' in action.kwargs:
+                    arguments.setdefault(action.args[0], action.kwargs['default_value'])
             group = next(action for action in actions if action.args and isinstance(action.args[0], list))
-            children = group.args[0]
-            self.assertEqual(len(children), 3)  # container, localization, navigation
-            localization = children[1]
-            self.assertTrue(localization.args[0].args[0].endswith('/localization.launch.py'))
-            context = {key: evaluate(value, arguments) for key, value in
-                       localization.kwargs['launch_arguments']}
-            self.assertEqual(context['map'], arguments['map'])
-            self.assertEqual(context['autostart'], 'false')
-            nodes = runpy.run_path(str(NAV / 'launch/include/localization.launch.py'))['launch_setup'](context)[-1]
-        components = {node.kwargs['name']: node for node in nodes.kwargs['composable_node_descriptions']}
-        self.assertEqual(set(components), {'map_server', 'amcl', 'lifecycle_manager_localization'})
+            assemble = group.args[0][0]
+            self.assertIs(assemble.kwargs['function'], source['_assemble'])
+            children = source['_assemble'](arguments, str(NAV))
+            self.assertEqual(len(children), 2)  # one container, one loader for both groups
+            self.assertEqual(children[0].kwargs['executable'], 'component_container_isolated')
+            nodes = children[1].descriptions
+        components = {node.kwargs['name']: node for node in nodes}
+        self.assertEqual(len(components), 11)
+        self.assertTrue({'map_server', 'amcl', 'lifecycle_manager_localization',
+                         'controller_server', 'bt_navigator', 'lifecycle_manager_navigation'} <= set(components))
         params = components['map_server'].kwargs['parameters'][-1]
-        self.assertEqual(evaluate(params['yaml_filename'], context), arguments['map'])
+        self.assertEqual(evaluate(params['yaml_filename'], arguments), arguments['map'])
         lifecycle = components['lifecycle_manager_localization'].kwargs['parameters'][0]
-        self.assertEqual(evaluate(lifecycle['autostart'], context), 'false')
+        self.assertEqual(evaluate(lifecycle['autostart'], arguments), 'false')
+        lifecycle = components['lifecycle_manager_navigation'].kwargs['parameters'][0]
+        self.assertEqual(evaluate(lifecycle['autostart'], arguments), 'false')
 
     def test_partial_override_never_uses_default_hashes(self):
         launch = self.load_launch()

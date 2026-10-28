@@ -7,16 +7,12 @@ from launch_ros.descriptions import ComposableNode
 from launch.substitutions import LaunchConfiguration
 from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable, OpaqueFunction
 
-def launch_setup(context):
+def composable_nodes(context):
     # Get the launch directory
-    namespace = LaunchConfiguration('namespace')
     use_sim_time = LaunchConfiguration('use_sim_time')
     autostart = LaunchConfiguration('autostart')
-    container_name = LaunchConfiguration('container_name')
     map_yaml_file = LaunchConfiguration('map')
     params_file = LaunchConfiguration('params_file').perform(context)
-    use_namespace = LaunchConfiguration('use_namespace').perform(context)
-    container_name_full = (namespace, container_name)
 
     lifecycle_nodes = ['map_server', 'amcl']
 
@@ -29,85 +25,54 @@ def launch_setup(context):
     remappings = [('/tf', 'tf'),
                   ('/tf_static', 'tf_static')]
 
-    stdout_linebuf_envvar = SetEnvironmentVariable(
-        'RCUTILS_LOGGING_BUFFERED_STREAM', '1')
-
-    declare_namespace_cmd = DeclareLaunchArgument(
-        'namespace',
-        default_value='',
-        description='Top-level namespace')
-
-    declare_map_yaml_cmd = DeclareLaunchArgument(
-        'map',
-        description='Full path to map yaml file to load')
-
-    declare_use_sim_time_cmd = DeclareLaunchArgument(
-        'use_sim_time',
-        default_value='false',
-        description='Use simulation (Gazebo) clock if true')
-
-    declare_params_file_cmd = DeclareLaunchArgument(
-        'params_file',
-        default_value='/home/ubuntu/ros2_ws/src/navigation/config/nav2_params.yaml',
-        description='Full path to the ROS2 parameters file to use for all launched nodes')
-
-    declare_autostart_cmd = DeclareLaunchArgument(
-        'autostart', default_value='true',
-        description='Automatically startup the nav2 stack')
-
-    declare_container_name_cmd = DeclareLaunchArgument(
-        'container_name', default_value='nav2_container',
-        description='the name of conatiner that nodes will load in if use composition')
-
-    declare_use_namespace_cmd = DeclareLaunchArgument(
-        'use_namespace', default_value='false')
-
-    load_composable_nodes = LoadComposableNodes(
-        target_container=container_name_full,
-        composable_node_descriptions=[
-            ComposableNode(
-                package='nav2_map_server',
-                plugin='nav2_map_server::MapServer',
-                name='map_server',
-                parameters=[params_file, {'use_sim_time': use_sim_time, 'yaml_filename': map_yaml_file}],
-                remappings=remappings),
-            ComposableNode(
-                package='nav2_amcl',
-                plugin='nav2_amcl::AmclNode',
-                name='amcl',
-                parameters=[params_file, {'use_sim_time': use_sim_time}],
-                remappings=remappings),
-            ComposableNode(
-                package='nav2_lifecycle_manager',
-                plugin='nav2_lifecycle_manager::LifecycleManager',
-                name='lifecycle_manager_localization',
-                parameters=[{'use_sim_time': use_sim_time,
-                             'autostart': autostart,
-                             'node_names': lifecycle_nodes}]),
-        ],
-    )
-
     return [
-        stdout_linebuf_envvar,
-        declare_namespace_cmd,
-        declare_use_namespace_cmd,
-        declare_map_yaml_cmd,
-        declare_use_sim_time_cmd,
-        declare_params_file_cmd,
-        declare_autostart_cmd,
-        declare_container_name_cmd,
-        load_composable_nodes,
+        ComposableNode(
+            package='nav2_map_server',
+            plugin='nav2_map_server::MapServer',
+            name='map_server',
+            parameters=[params_file, {'use_sim_time': use_sim_time, 'yaml_filename': map_yaml_file}],
+            remappings=remappings),
+        ComposableNode(
+            package='nav2_amcl',
+            plugin='nav2_amcl::AmclNode',
+            name='amcl',
+            parameters=[params_file, {'use_sim_time': use_sim_time}],
+            remappings=remappings),
+        ComposableNode(
+            package='nav2_lifecycle_manager',
+            plugin='nav2_lifecycle_manager::LifecycleManager',
+            name='lifecycle_manager_localization',
+            parameters=[{'use_sim_time': use_sim_time,
+                         'autostart': autostart,
+                         'node_names': lifecycle_nodes}]),
     ]
 
+
+def _load_components(context):
+    return [LoadComposableNodes(
+        target_container=(LaunchConfiguration('namespace'), LaunchConfiguration('container_name')),
+        composable_node_descriptions=composable_nodes(context))]
+
+
+def launch_setup(context):
+    return [
+        SetEnvironmentVariable('RCUTILS_LOGGING_BUFFERED_STREAM', '1'),
+        DeclareLaunchArgument('namespace', default_value=''),
+        DeclareLaunchArgument('use_namespace', default_value='false'),
+        DeclareLaunchArgument('map'),
+        DeclareLaunchArgument('use_sim_time', default_value='false'),
+        DeclareLaunchArgument('params_file', default_value='/home/ubuntu/ros2_ws/src/navigation/config/nav2_params.yaml'),
+        DeclareLaunchArgument('autostart', default_value='true'),
+        DeclareLaunchArgument('container_name', default_value='nav2_container'),
+        OpaqueFunction(function=_load_components),
+    ]
+
+
 def generate_launch_description():
-    return LaunchDescription([
-        OpaqueFunction(function = launch_setup)
-    ])
+    return LaunchDescription([OpaqueFunction(function=launch_setup)])
+
 
 if __name__ == '__main__':
-    ld = generate_launch_description()
-
     ls = LaunchService()
-    ls.include_launch_description(ld)
+    ls.include_launch_description(generate_launch_description())
     ls.run()
-

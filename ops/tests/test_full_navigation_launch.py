@@ -13,9 +13,8 @@ class FullNavigationLaunchTests(unittest.TestCase):
     def components(self, enabled):
         with fake_ros(), patch.dict(os.environ, {'need_compile': 'False'}):
             launch = runpy.run_path(str(NAV / 'launch/include/navigation_base.launch.py'))
-            actions = launch['launch_setup'](dict(full_navigation=enabled, use_namespace='false'))
-        loader = next(action for action in actions if 'composable_node_descriptions' in action.kwargs)
-        return {node.kwargs['name']: node.kwargs for node in loader.kwargs['composable_node_descriptions']}
+            nodes = launch['composable_nodes'](dict(full_navigation=enabled, use_namespace='false'))
+        return {node.kwargs['name']: node.kwargs for node in nodes}
 
     def test_full_velocity_chain_and_private_action_are_connected(self):
         nodes = self.components('true')
@@ -24,6 +23,8 @@ class FullNavigationLaunchTests(unittest.TestCase):
         self.assertIn(('cmd_vel', '/full/cmd_vel_nav'), nodes['velocity_smoother']['remappings'])
         self.assertIn(('cmd_vel_smoothed', '/full/cmd_vel_smoothed'), nodes['velocity_smoother']['remappings'])
         self.assertIn(('navigate_to_pose', '/full/navigate_to_pose'), nodes['bt_navigator']['remappings'])
+        self.assertIn(('speed_limit', '/full/speed_limit'), nodes['controller_server']['remappings'])
+        self.assertIn(('navigate_through_poses', '/full/disabled_navigate_through_poses'), nodes['bt_navigator']['remappings'])
 
     def test_default_navigation_remaps_unchanged(self):
         nodes = self.components('false')
