@@ -65,6 +65,9 @@ class Journal:
                     state TEXT NOT NULL CHECK(state IN ('RECEIVED','IN_FLIGHT','RESULT','ACKED','REVIEW','UNCONFIRMED')),
                     result TEXT, attempts INTEGER NOT NULL DEFAULT 0, next_retry REAL NOT NULL DEFAULT 0,
                     UNIQUE(workflow, step))''')
+                # A CANCEL may arrive before its COMMAND; the tombstone prevents a later dispatch.
+                self.db.execute('''CREATE TABLE IF NOT EXISTS cancels (
+                    id INTEGER PRIMARY KEY, workflow INTEGER NOT NULL, step INTEGER NOT NULL)''')
             self.db.execute('CREATE INDEX IF NOT EXISTS result_due ON commands(state,next_retry,id)')
             fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
             try:
@@ -145,6 +148,24 @@ class Journal:
         delay = min(5.0, 0.5 * 2 ** min(row['attempts'], 4))
         with self.db:
             self.db.execute('UPDATE commands SET attempts=attempts+1,next_retry=? WHERE id=?', (now + delay, ident))
+
+    def cancel(self, value):
+        ident, owner = value['commandId'], (value['workflowRunId'], value['stepRunId'])
+        row = self.get(ident)
+        if row and (row['workflow'], row['step']) != owner:
+            raise Rejected('CANCEL_OWNERSHIP_MISMATCH')
+        old = self.db.execute('SELECT workflow, step FROM cancels WHERE id=?', (ident,)).fetchone()
+        if old:
+            if tuple(old) != owner:
+                raise Rejected('CANCEL_OWNERSHIP_MISMATCH')
+            return False
+        self.capacity()
+        with self.db:
+            self.db.execute('INSERT INTO cancels (id, workflow, step) VALUES (?,?,?)', (ident, *owner))
+        return True
+
+    def canceled(self, ident):
+        return self.db.execute('SELECT 1 FROM cancels WHERE id=?', (ident,)).fetchone() is not None
 
     def acknowledge(self, ack):
         row = self.get(ack['commandId'])

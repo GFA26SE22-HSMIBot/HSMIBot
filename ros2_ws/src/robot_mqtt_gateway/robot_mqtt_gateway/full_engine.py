@@ -20,11 +20,16 @@ class FullEngine(Engine):
         journal = args[1] if len(args) > 1 else kwargs['journal']
         uncertain = bool(journal.rows('RECEIVED', 'IN_FLIGHT'))
         super().__init__(*args, **kwargs)
+        self.topics = full_protocol.topics(self.config.topic_prefix)
         if uncertain:
             self.ros.stop(None, fault=True)
 
     def required_seconds(self, command):
         return command['input']['timeout_seconds']
+
+    def dispatchable(self):
+        # A canceled goal's worker must exit before another goal may start.
+        return self.ros.ready() and self.ros.idle()
 
     def request(self, row):
         return dict(workflow_id=row['ros_workflow'], step_id=row['ros_step'],
@@ -35,6 +40,9 @@ class FullEngine(Engine):
         arrived = self.monotonic()
         # Expiry wins over a delayed duplicate: never resume interrupted motion.
         self.fence_pending()
+        if topic == self.topics['CANCEL']:
+            self.cancel(raw, qos, retained)
+            return
         if topic == self.topics['COMMAND']:
             value = self.validate(decode(raw), 'COMMAND')
             old = self.journal.get(value['commandId'])
@@ -43,9 +51,29 @@ class FullEngine(Engine):
         super().receive(topic, raw, qos, retained, epoch)
         if topic == self.topics['COMMAND']:
             row = self.journal.get(value['commandId'])
-            if row and row['state'] in ('RECEIVED', 'IN_FLIGHT'):
+            if row and row['state'] == 'RECEIVED' and self.journal.canceled(row['id']):
+                # Never dispatched, so there is no motion to revoke.
+                Engine.failure(self, row, full_protocol.CANCELED_BY_BACKEND)
+            elif row and row['state'] in ('RECEIVED', 'IN_FLIGHT'):
                 # Persistence/ACK latency must not manufacture fresher authority.
                 self.backend_seen[row['id']] = arrived
+
+    def cancel(self, raw, qos, retained):
+        # Stopping is always permitted: no authority, epoch or renewal check.
+        if self.closed:
+            raise Rejected('GATEWAY_CLOSED')
+        if qos != 1 or retained:
+            raise Rejected('QOS_OR_RETAIN_REJECTED')
+        value = full_protocol.validate_cancel(decode(raw))
+        self.journal.cancel(value)  # Commit the tombstone BEFORE inbound MQTT PUBACK.
+        row = self.journal.get(value['commandId'])
+        if row is None or row['state'] not in ('RECEIVED', 'IN_FLIGHT'):
+            return  # unknown yet, or terminal: the cached result is replayed as usual
+        with self.transport.gate:
+            self.ros.cancel(row['ros_step'])  # revoke motor authority before persistence
+            Engine.failure(self, row, full_protocol.CANCELED_BY_BACKEND)
+            self.started.pop(row['id'], None)
+            self.backend_seen.pop(row['id'], None)
 
     def failure(self, row, code):
         # Revoke physical authority first, even if durable failure recording fails.

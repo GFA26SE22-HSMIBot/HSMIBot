@@ -69,6 +69,9 @@ class Ros:
     def ready(self):
         return self.is_ready
 
+    def idle(self):
+        return True
+
     def dispatch(self, value):
         self.requests.append(value)
 

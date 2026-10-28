@@ -47,14 +47,16 @@ def valid_password_files():
 
 
 def invalid_password_files():
-    raw=password_lines();first,second=raw.splitlines()
+    raw=password_lines();first,*others=raw.splitlines();second='\n'.join(others)
     user,encoded=first.split(':');parts=encoded.split('$')
+    robot=next(line for line in others if line.startswith('hsmibot-robot:'))
     cases={
         'empty':b'', 'one-user':(first+'\n').encode(), 'duplicate-file':(raw+raw).encode(),
         'duplicate-user':(first+'\n'+first+'\n').encode(),
         'unknown-user':raw.replace('hsmibot-robot','developer').encode(),
         'extra-user':(raw+'developer:'+encoded+'\n').encode(),
-        'duplicate-hash':(first+'\nhsmibot-robot:'+encoded+'\n').encode(),
+        'duplicate-hash':raw.replace(robot,'hsmibot-robot:'+encoded).encode(),
+        'missing-telemetry':'\n'.join(l for l in raw.splitlines() if not l.startswith('hsmibot-robot-telemetry:')).encode(),
         'blank-line':(raw+'\n').encode(), 'crlf':raw.replace('\n','\r\n').encode(),
         'non-ascii':raw.encode()+b'\xff', 'nul':raw.replace('210000','210000\x00').encode(),
         'extra-colon':raw.replace(':', '::',1).encode(), 'no-colon':raw.replace(':','',1).encode(),
@@ -164,9 +166,16 @@ class StaticTests(TestCase):
         self.assertEqual((ROOT/'acl').read_bytes(),(ROOT.parent/'acl.contract.example').read_bytes())
         original=(ROOT/'acl').read_text()
         for extra in ('\ntopic write hsmibot/v1/robots/hsmibot/commands\n',
-                      '\nuser developer\ntopic write #\n', '\npattern write %c/#\n'):
+                      '\nuser developer\ntopic write #\n', '\npattern write %c/#\n',
+                      '\ntopic write hsmibot/v1/robots/hsmibot/step-results\n',
+                      '\ntopic read hsmibot/v1/robots/hsmibot/cancels\n'):
             path=self.root/'acl';path.write_text(original+extra)
             with self.subTest(extra=extra),self.assertRaises(ValueError):pf.static_check(self.root)
+        grants=pf.expected_acl();root='hsmibot/v1/robots/hsmibot/'
+        # Telemetry can neither read commands nor forge receipts/results.
+        self.assertEqual(grants['hsmibot-robot-telemetry'],{('write',root+'telemetry')})
+        self.assertNotIn(('write',root+'telemetry'),grants['hsmibot-robot'])
+        self.assertIn(('write',root+'cancels'),grants['hsmibot-backend-active'])
 
     def test_broker_compose_is_nonprivileged_manual_and_separate(self):
         compose=yaml.safe_load((ROOT/'compose.yaml').read_text())
@@ -242,7 +251,7 @@ class StaticTests(TestCase):
         source=(ROOT/'entrypoint.sh').read_text()
         self.assertLess(source.index('C6_BROKER_DISABLED'),source.index('exec /usr/sbin/mosquitto'))
         self.assertIn('1883:1883',source)
-        self.assertIn('NR!=2',source)
+        self.assertIn('NR!=3',source)
         self.assertIn('sha256sum -c',source)
         self.assertNotIn('chown',source)
         self.assertNotIn('docker ',source)
@@ -270,7 +279,7 @@ class ArtifactTests(TestCase):
         for name in ('localhost','mosquitto','broker.staging.example','thing.invalid','100.101.102.103','https://pi.ts.net','*.tail.ts.net','different.ts.net'):
             with self.subTest(name=name),self.assertRaises(ValueError):pf.network_settings(dict(self.env,C6_BROKER_TLS_NAME=name))
 
-    def test_exact_two_encoded_password_principals(self):
+    def test_exact_three_encoded_password_principals(self):
         for label,raw in valid_password_files().items():
             with self.subTest(label=label):self.assertEqual(pf.password_users(raw),pf.USERS)
 

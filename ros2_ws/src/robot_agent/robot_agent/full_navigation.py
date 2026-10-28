@@ -21,12 +21,15 @@ class NavigationExecution:
         self.result = None
         self.stopped = False
         self.faulted = False
+        # Backend CANCEL: the outcome is decided by Nav2's cancel confirmation.
+        self.clean_stop = False
+        self.confirming = False
 
     def start(self, params):
         with self.lock:
-            if self.thread is not None or self.faulted:
+            if self.thread is not None or self.faulted or self.confirming:
                 raise RuntimeError('NAVIGATION_OWNER_BUSY_OR_FAULTED')
-            self.stopped = False
+            self.stopped = self.clean_stop = False
             self.result = None
             self.thread = threading.Thread(target=self._execute, args=(params,), daemon=True)
             self.thread.start()
@@ -38,22 +41,54 @@ class NavigationExecution:
             result = None
         with self.lock:
             self.result = result
+            if self.clean_stop:
+                return
             if result is None or not result.success or self.stopped:
                 self.faulted = True
 
     def poll(self):
         with self.lock:
-            if self.thread is None or self.thread.is_alive():
+            if self.thread is None or self.thread.is_alive() or self.confirming:
                 return False, None
             result = self.result
             self.thread = None
             return True, result
+
+    def idle(self):
+        with self.lock:
+            return self.thread is None and not self.confirming
+
+    def stop_cleanly(self):
+        """Backend CANCEL after the caller revoked the motor lease.
+
+        Unlike cancel(), a confirmed Nav2 cancellation leaves the owner usable.
+        An unconfirmed or failed cancellation latches the fault as before.
+        """
+        with self.lock:
+            if self.thread is None or self.stopped:
+                return
+            self.stopped = True
+            if not self.thread.is_alive():
+                return  # already finished; its own outcome stands
+            self.clean_stop = self.confirming = True
+
+        def confirm():
+            try:
+                confirmed = bool(self.adapter.cancel_current_goal(timeout=0.5).success)
+            except Exception:
+                confirmed = False
+            with self.lock:
+                self.confirming = False
+                if not confirmed:
+                    self.faulted = True
+        threading.Thread(target=confirm, daemon=True).start()
 
     def cancel(self):
         # The caller must revoke the motor lease BEFORE this method. Cancellation
         # is best effort and must never block the authority/watchdog timer.
         with self.lock:
             if self.stopped:
+                self.faulted = True
                 return
             self.stopped = self.faulted = True
         def cancel():

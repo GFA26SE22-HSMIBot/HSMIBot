@@ -6,7 +6,33 @@ the input/success shapes and renewable-command semantics before live use.
 
 import math
 
-from robot_mqtt_gateway.protocol import COMMON, Rejected, canonical, validate as wait_validate
+from robot_mqtt_gateway.protocol import (
+    COMMON, Rejected, canonical, topics as wait_topics, validate as wait_validate,
+)
+
+# Only a Backend CANCEL produces this FAILED error; Backend maps it to CANCELED.
+CANCELED_BY_BACKEND = 'CANCELED_BY_BACKEND'
+MAX_ID = 9223372036854775807
+
+
+def topics(prefix):
+    value = wait_topics(prefix)
+    root = value['COMMAND'].rsplit('/', 1)[0] + '/'
+    value.update(CANCEL=root + 'cancels', TELEMETRY=root + 'telemetry')
+    return value
+
+
+def validate_cancel(value):
+    # Exactly the common identity: a CANCEL can only stop, never create, an execution.
+    if (not isinstance(value, dict) or set(value) != set(COMMON) | {'type'} or
+            value['type'] != 'CANCEL' or value['robotId'] != 'hsmibot' or
+            type(value['schemaVersion']) is not int or value['schemaVersion'] != 1):
+        raise Rejected('INVALID_CANCEL')
+    for key in ('commandId', 'workflowRunId', 'stepRunId'):
+        if type(value[key]) is not int or not 0 < value[key] <= MAX_ID:
+            raise Rejected('JSON_INTEGER_REQUIRED')
+    canonical(value)
+    return value
 
 
 def parameters(value):

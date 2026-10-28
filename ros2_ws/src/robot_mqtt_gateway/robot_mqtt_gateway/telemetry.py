@@ -1,0 +1,272 @@
+"""Robot -> Backend telemetry over a separate, write-only MQTT principal.
+
+Independent of the command Gateway: no subscriptions, journal, motion lease or
+execution authority. QoS 0, retain false, 5-second MQTT 5 message expiry.
+--help/--check-config import no ROS and open no sockets.
+"""
+
+import argparse
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import json
+import math
+from pathlib import Path
+import re
+import signal
+import ssl
+import sys
+import time
+import uuid
+
+from robot_mqtt_gateway.config import private_file
+from robot_mqtt_gateway.full_protocol import topics
+from robot_mqtt_gateway.protocol import Rejected, canonical, decode
+
+POSE_FRESH_SECONDS = 5.0
+BATTERY_FRESH_SECONDS = 30.0
+NAVIGATION_FRESH_SECONDS = 1.0
+MESSAGE_EXPIRY_SECONDS = 5
+COMMAND_PRINCIPALS = ('hsmibot-robot', 'hsmibot-backend-active')
+ROS_TOPIC = re.compile(r'(/[A-Za-z][A-Za-z0-9_]*)+')
+
+
+@dataclass(frozen=True)
+class TelemetryConfig:
+    enabled: bool
+    broker_host: str
+    broker_port: int
+    ca_file: str
+    username: str
+    password_file: str
+    client_id: str
+    topic_prefix: str
+    period_seconds: float = 1.0
+    pose_topic: str = '/amcl_pose'
+    battery_topic: str = '/ros_robot_controller/battery'
+    navigation_status_topic: str = '/full/motor_status'
+
+    def __post_init__(self):
+        if type(self.enabled) is not bool or type(self.broker_port) is not int or self.broker_port != 8883:
+            raise Rejected('TLS_PORT_8883_REQUIRED')
+        if not isinstance(self.broker_host, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.:-]{0,252}', self.broker_host):
+            raise Rejected('INVALID_BROKER_HOST')
+        for value in (self.client_id, self.username):
+            if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', value):
+                raise Rejected('INVALID_CLIENT_IDENTITY')
+        # Telemetry must never share a command-capable credential or its broker session.
+        if self.username in COMMAND_PRINCIPALS or self.client_id in COMMAND_PRINCIPALS:
+            raise Rejected('TELEMETRY_PRINCIPAL_REQUIRED')
+        for value in (self.ca_file, self.password_file):
+            if not isinstance(value, str) or not Path(value).is_absolute() or '..' in Path(value).parts:
+                raise Rejected('ABSOLUTE_PATH_REQUIRED')
+        if type(self.period_seconds) not in (int, float) or not 0.5 <= self.period_seconds <= 10:
+            raise Rejected('INVALID_TELEMETRY_PERIOD')
+        for value in (self.pose_topic, self.battery_topic, self.navigation_status_topic):
+            if not isinstance(value, str) or not ROS_TOPIC.fullmatch(value):
+                raise Rejected('INVALID_ROS_TOPIC')
+        topics(self.topic_prefix)
+
+    @classmethod
+    def load(cls, filename):
+        try:
+            return cls(**decode(Path(filename).read_bytes(), limit=16384))
+        except (OSError, TypeError):
+            raise Rejected('INVALID_CONFIG') from None
+
+
+def instant(wall):
+    return datetime.fromtimestamp(wall, timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+class TelemetryState:
+    """Latest observations only; stale values are reported as null, never guessed."""
+
+    def __init__(self, monotonic=time.monotonic):
+        self.monotonic = monotonic
+        self.pose = self.battery = self.navigation = None
+
+    def on_pose(self, frame_id, x, y, qz, qw):
+        yaw = math.atan2(2.0 * qw * qz, 1.0 - 2.0 * qz * qz)
+        if frame_id.lstrip('/') != 'map' or not all(math.isfinite(v) for v in (x, y, yaw)):
+            return
+        if abs(x) > 1000 or abs(y) > 1000:
+            return
+        self.pose = (dict(frameId='map', x=round(x, 3), y=round(y, 3), yaw=round(yaw, 4)), self.monotonic())
+
+    def on_battery(self, millivolts):
+        if type(millivolts) is int and 0 < millivolts <= 65535:
+            self.battery = (millivolts, self.monotonic())
+
+    def on_navigation_status(self, raw):
+        try:
+            value = json.loads(raw)
+            if (not isinstance(value, dict) or type(value.get('faulted')) is not bool or
+                    type(value.get('graph_ready')) is not bool):
+                return
+            self.navigation = (dict(armed=value.get('execution') is not None, faulted=value['faulted'],
+                                    graphReady=value['graph_ready']), self.monotonic())
+        except (ValueError, TypeError):
+            return
+
+    def _fresh(self, item, limit):
+        if item is None:
+            return None, None
+        age = self.monotonic() - item[1]
+        return (item[0], age) if age <= limit else (None, None)
+
+    def snapshot(self, boot_id, sequence, wall):
+        pose, age = self._fresh(self.pose, POSE_FRESH_SECONDS)
+        battery, _ = self._fresh(self.battery, BATTERY_FRESH_SECONDS)
+        navigation, _ = self._fresh(self.navigation, NAVIGATION_FRESH_SECONDS)
+        if pose is not None:
+            pose = dict(pose, ageMs=int(age * 1000))
+        value = dict(schemaVersion=1, type='TELEMETRY', robotId='hsmibot', bootId=boot_id,
+                     sequence=sequence, sentAt=instant(wall), pose=pose,
+                     batteryMillivolts=battery, navigation=navigation)
+        canonical(value)
+        return value
+
+
+class TelemetryPublisher:
+    def __init__(self, config, mqtt=None):
+        if mqtt is None:
+            import paho.mqtt.client as mqtt
+        self.mqtt, self.config = mqtt, config
+        self.connected = False
+        self.started = False
+        self.topic = topics(config.topic_prefix)['TELEMETRY']
+        self.client = mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
+            client_id=config.client_id, protocol=mqtt.MQTTv5, transport='tcp', reconnect_on_failure=True)
+        context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=config.ca_file)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.check_hostname = True
+        self.client.tls_set_context(context)
+        password = private_file(config.password_file, 1024).decode('utf-8').rstrip('\n')
+        if not password or '\n' in password or '\r' in password or '\x00' in password:
+            raise Rejected('INVALID_PASSWORD_FILE')
+        self.client.username_pw_set(config.username, password)
+        self.client.reconnect_delay_set(min_delay=1, max_delay=10)
+        self.client.max_queued_messages_set(1)
+        self.client.on_connect = self.on_connect
+        self.client.on_disconnect = self.on_disconnect
+
+    def start(self):
+        from paho.mqtt.packettypes import PacketTypes
+        from paho.mqtt.properties import Properties
+        props = Properties(PacketTypes.CONNECT)
+        props.SessionExpiryInterval = 0  # latest state only; nothing to resume
+        self.client.connect_async(self.config.broker_host, port=self.config.broker_port,
+                                  keepalive=30, clean_start=True, properties=props)
+        self.started = True
+        self.client.loop_start()
+
+    def on_connect(self, _client, _userdata, _flags, reason, _properties):
+        self.connected = not reason.is_failure
+
+    def on_disconnect(self, _client, _userdata, _flags, _reason, _properties):
+        self.connected = False
+
+    def publish(self, value):
+        if not self.connected:
+            return False
+        from paho.mqtt.packettypes import PacketTypes
+        from paho.mqtt.properties import Properties
+        props = Properties(PacketTypes.PUBLISH)
+        props.MessageExpiryInterval = MESSAGE_EXPIRY_SECONDS
+        props.ContentType = 'application/json'
+        info = self.client.publish(self.topic, canonical(value), qos=0, retain=False, properties=props)
+        return info.rc == self.mqtt.MQTT_ERR_SUCCESS
+
+    def close(self):
+        self.connected = False
+        self.client.disconnect()
+        if self.started:
+            self.client.loop_stop()
+            self.started = False
+
+
+class TelemetryLoop:
+    def __init__(self, state, publisher, clock=time.time):
+        self.state, self.publisher, self.clock = state, publisher, clock
+        self.boot_id = uuid.uuid4().hex
+        self.sequence = 0
+        self.published = self.dropped = 0
+
+    def tick(self):
+        self.sequence += 1
+        if self.publisher.publish(self.state.snapshot(self.boot_id, self.sequence, self.clock())):
+            self.published += 1
+        else:
+            self.dropped += 1
+
+
+def run(config):
+    # Local imports are intentional: configuration checks cannot initialize ROS.
+    import rclpy
+    from rclpy.node import Node
+    from geometry_msgs.msg import PoseWithCovarianceStamped
+    from std_msgs.msg import String, UInt16
+
+    def terminate(_signum, _frame):
+        raise KeyboardInterrupt
+    publisher = TelemetryPublisher(config)
+    previous = signal.signal(signal.SIGTERM, terminate)
+    rclpy.init(args=[])
+    signal.signal(signal.SIGTERM, terminate)
+    node = None
+    try:
+        node = Node('robot_mqtt_telemetry', enable_rosout=False, start_parameter_services=False)
+        state = TelemetryState()
+        loop = TelemetryLoop(state, publisher)
+
+        def pose(msg):
+            p = msg.pose.pose
+            state.on_pose(msg.header.frame_id, p.position.x, p.position.y, p.orientation.z, p.orientation.w)
+        node.create_subscription(PoseWithCovarianceStamped, config.pose_topic, pose, 1)
+        node.create_subscription(UInt16, config.battery_topic, lambda msg: state.on_battery(msg.data), 1)
+        node.create_subscription(String, config.navigation_status_topic,
+                                 lambda msg: state.on_navigation_status(msg.data), 1)
+        node.create_timer(float(config.period_seconds), loop.tick)
+
+        def report():
+            print('TELEMETRY connected=%s published=%d dropped=%d' %
+                  (publisher.connected, loop.published, loop.dropped), flush=True)
+        node.create_timer(10.0, report)
+        publisher.start()
+        while rclpy.ok():
+            rclpy.spin_once(node, timeout_sec=0.1)
+    finally:
+        publisher.close()
+        if node is not None:
+            node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+        signal.signal(signal.SIGTERM, previous)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', required=True)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--check-config', action='store_true')
+    action.add_argument('--run', action='store_true')
+    args = parser.parse_args(argv)
+    try:
+        config = TelemetryConfig.load(args.config)
+        if args.check_config:
+            print('TELEMETRY_CONFIG_SHAPE_VALID')
+            return 0
+        if not config.enabled:
+            raise Rejected('TELEMETRY_DISABLED')
+        run(config)
+        return 0
+    except KeyboardInterrupt:
+        return 0
+    except Rejected as exc:
+        print('TELEMETRY_BLOCKED: ' + exc.args[0], file=sys.stderr)
+        return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

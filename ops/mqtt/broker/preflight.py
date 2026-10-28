@@ -15,7 +15,7 @@ import yaml
 
 from verify_image_pin import ROOT, verify
 
-USERS = {'hsmibot-backend-active', 'hsmibot-robot'}
+USERS = {'hsmibot-backend-active', 'hsmibot-robot', 'hsmibot-robot-telemetry'}
 BROKER_IP = '100.101.138.78'
 TLS_NAME = 'hsmibot.tailefcec3.ts.net'
 KEYS = {'C6_BROKER_' + suffix for suffix in (
@@ -76,11 +76,12 @@ def acl_grants(text):
 
 def expected_acl():
     root = 'hsmibot/v1/robots/hsmibot/'
-    backend = {('write', root + 'commands'), ('write', root + 'result-acks'),
+    command = {('write', root + 'commands'), ('write', root + 'result-acks'), ('write', root + 'cancels'),
                ('read', root + 'command-acks'), ('read', root + 'step-results')}
-    return {'hsmibot-backend-active': backend,
+    return {'hsmibot-backend-active': command | {('read', root + 'telemetry')},
             'hsmibot-robot': {('read' if direction == 'write' else 'write', topic)
-                             for direction, topic in backend}}
+                             for direction, topic in command},
+            'hsmibot-robot-telemetry': {('write', root + 'telemetry')}}
 
 
 def static_check(root=ROOT):
@@ -188,7 +189,7 @@ def password_users(raw):
     lines = raw.decode('ascii').split('\n')
     if lines[-1] == '':
         lines.pop()
-    require(len(lines) == 2, 'EXACT_PASSWORD_PRINCIPALS_REQUIRED')
+    require(len(lines) == len(USERS), 'EXACT_PASSWORD_PRINCIPALS_REQUIRED')
     for line in lines:
         user, encoded = line.split(':')
         require(user in USERS and user not in values, 'PASSWORD_PRINCIPALS_REJECTED')

@@ -25,6 +25,9 @@ class Engine:
         return dict(workflow_id=row['ros_workflow'], step_id=row['ros_step'],
                     type='CONDITION', action='WAIT', params={'duration_seconds': 1})
 
+    def dispatchable(self):
+        return self.ros.ready()
+
     def success_output(self, row, value):
         out = value['output']
         if (not isinstance(out, dict) or set(out) != {'action', 'duration_seconds', 'reason'} or
@@ -145,7 +148,7 @@ class Engine:
                 self.failure(row, self.insufficient_deadline_code)
                 continue
             if (inflight or not self.transport.ready or not self.authority.permits() or
-                    not self.clock_consistent() or not self.ros.ready()):
+                    not self.clock_consistent() or not self.dispatchable()):
                 continue
             # Recheck the deadline after ROS graph observation, immediately before
             # the irreversible durable intent. Never retry this ROS publication.

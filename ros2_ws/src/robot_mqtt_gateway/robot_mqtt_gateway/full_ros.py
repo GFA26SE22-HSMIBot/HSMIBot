@@ -118,6 +118,17 @@ class FullRos:
             self.execution.cancel()
         self.active = None
 
+    def cancel(self, step):
+        """Backend CANCEL: zero the motor lease now, then request Nav2 cancellation."""
+        if self.active is None or self.active['step_id'] != step:
+            return
+        self.lease.publish(self.string_type(data='{}'))
+        self.execution.stop_cleanly()
+        self.active = None
+
+    def idle(self):
+        return self.execution.idle()
+
     def poll(self):
         done, result = self.execution.poll()
         if not done or self.active is None:

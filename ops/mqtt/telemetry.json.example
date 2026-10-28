@@ -1,0 +1,14 @@
+{
+  "enabled": false,
+  "broker_host": "hsmibot.tailefcec3.ts.net",
+  "broker_port": 8883,
+  "ca_file": "/run/mqtt/broker-ca.pem",
+  "username": "hsmibot-robot-telemetry",
+  "password_file": "/run/mqtt/telemetry-password",
+  "client_id": "hsmibot-robot-telemetry",
+  "topic_prefix": "hsmibot/v1",
+  "period_seconds": 1.0,
+  "pose_topic": "/amcl_pose",
+  "battery_topic": "/ros_robot_controller/battery",
+  "navigation_status_topic": "/full/motor_status"
+}

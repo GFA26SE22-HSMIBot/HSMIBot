@@ -2,10 +2,17 @@
 
 import time
 
+from robot_mqtt_gateway import full_protocol
 from robot_mqtt_gateway.mqtt_transport import MqttTransport
 
 
 class FullMqttTransport(MqttTransport):
+    SUBSCRIPTIONS = ('COMMAND', 'RESULT_ACK', 'CANCEL')
+
+    def __init__(self, config, mqtt=None):
+        super().__init__(config, mqtt)
+        self.topics = full_protocol.topics(config.topic_prefix)
+
     def delivery_permitted(self, msg):
         if msg.topic != self.topics['COMMAND']:
             return True

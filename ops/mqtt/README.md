@@ -1,5 +1,8 @@
 # C5 controlled WAIT-only MQTT Gateway
 
+CANCEL/TELEMETRY extension and the live rollout order (broker, telemetry, Backend, Stage A/B):
+[LIVE-CANCEL-TELEMETRY.md](LIVE-CANCEL-TELEMETRY.md).
+
 Current C8 preparation: [real Gateway to isolated ROS WAIT Agent](C8-WAIT-GATEWAY.md).
 It reuses this implementation with a separate host/loopback staging profile.
 C8-LIVE remains NO-GO pending its explicit preflight gates and separate approval.

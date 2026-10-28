@@ -55,14 +55,17 @@ The authoritative [Backend v1 contract](../../../docs/contracts/mqtt-v1/robot-ga
 and [schema](../../../docs/contracts/mqtt-v1/mqtt-v1.schema.json) are unchanged.
 Prefix is exactly `hsmibot/v1/robots/hsmibot/`:
 
-| Suffix | Type | `hsmibot-backend-active` | `hsmibot-robot` |
-| --- | --- | --- | --- |
-| `commands` | COMMAND | publish | subscribe |
-| `command-acks` | COMMAND_ACK / RECEIVED | subscribe | publish |
-| `step-results` | STEP_RESULT / SUCCEEDED or FAILED | subscribe | publish |
-| `result-acks` | RESULT_ACK / ACCEPTED | publish | subscribe |
+| Suffix | Type | `hsmibot-backend-active` | `hsmibot-robot` | `hsmibot-robot-telemetry` |
+| --- | --- | --- | --- | --- |
+| `commands` | COMMAND | publish | subscribe | — |
+| `command-acks` | COMMAND_ACK / RECEIVED | subscribe | publish | — |
+| `step-results` | STEP_RESULT / SUCCEEDED or FAILED | subscribe | publish | — |
+| `result-acks` | RESULT_ACK / ACCEPTED | publish | subscribe | — |
+| `cancels` | CANCEL ([extension](../../../docs/contracts/mqtt-v1/mqtt-v1-extensions.md)) | publish | subscribe | — |
+| `telemetry` | TELEMETRY, QoS 0 | subscribe | — | publish |
 
-All other grants are absent. `acl` is byte-identical to C5's ACL template. No
+The entrypoint and preflight now require exactly these **three** password records; add the telemetry
+record without `-c` as in [the live rollout](../LIVE-CANCEL-TELEMETRY.md). All other grants are absent. `acl` is byte-identical to C5's ACL template. No
 wildcard/client-ID patterns or extra command writer are accepted. No health
 principal/topic is created; `$SYS` publication is disabled. Do not give developers,
 monitoring tools or diagnostics command-write credentials. A wildcard subscription

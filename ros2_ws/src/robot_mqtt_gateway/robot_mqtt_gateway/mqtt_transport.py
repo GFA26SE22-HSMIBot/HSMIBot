@@ -9,6 +9,8 @@ from robot_mqtt_gateway.protocol import Rejected, topics
 
 
 class MqttTransport:
+    SUBSCRIPTIONS = ('COMMAND', 'RESULT_ACK')
+
     def __init__(self, config, mqtt=None):
         if mqtt is None:
             import paho.mqtt.client as mqtt
@@ -68,8 +70,7 @@ class MqttTransport:
                 return
             self.connected = True
             options = SubscribeOptions(qos=1, noLocal=True, retainAsPublished=True, retainHandling=2)
-            rc, mid = client.subscribe([(self.topics['COMMAND'], options),
-                                        (self.topics['RESULT_ACK'], options)])
+            rc, mid = client.subscribe([(self.topics[kind], options) for kind in self.SUBSCRIPTIONS])
             if rc == self.mqtt.MQTT_ERR_SUCCESS:
                 self.sub_mid = mid
             else:
@@ -77,7 +78,8 @@ class MqttTransport:
 
     def on_subscribe(self, client, _userdata, mid, reasons, _properties):
         with self.gate:
-            if mid == self.sub_mid and len(reasons) == 2 and all(reason.value == 1 for reason in reasons):
+            if (mid == self.sub_mid and len(reasons) == len(self.SUBSCRIPTIONS) and
+                    all(reason.value == 1 for reason in reasons)):
                 self.ready = True
             else:
                 self.ready = False

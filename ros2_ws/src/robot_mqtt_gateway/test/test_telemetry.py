@@ -1,0 +1,195 @@
+"""Telemetry offline tests: fake MQTT client and clock; no ROS, sockets or devices."""
+
+import contextlib
+from dataclasses import asdict, replace
+import io
+import json
+import math
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from helpers import ROOT
+from robot_mqtt_gateway.protocol import Rejected, canonical
+from robot_mqtt_gateway.telemetry import (
+    MESSAGE_EXPIRY_SECONDS, TelemetryConfig, TelemetryLoop, TelemetryPublisher, TelemetryState, main,
+)
+
+EXAMPLE = ROOT / 'ops/mqtt/telemetry.json.example'
+
+
+class ConfigTests(unittest.TestCase):
+    def test_example_is_disabled_and_check_is_offline(self):
+        self.assertFalse(TelemetryConfig.load(EXAMPLE).enabled)
+        with patch('robot_mqtt_gateway.telemetry.run', side_effect=AssertionError('live forbidden')), \
+                patch('socket.create_connection', side_effect=AssertionError('network forbidden')), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(['--config', str(EXAMPLE), '--check-config']), 0)
+            self.assertNotIn('rclpy', sys.modules)
+
+    def test_disabled_config_refuses_to_run(self):
+        with patch('robot_mqtt_gateway.telemetry.run', side_effect=AssertionError('live forbidden')), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(['--config', str(EXAMPLE), '--run']), 2)
+
+    def test_command_capable_principals_rejected(self):
+        base = asdict(TelemetryConfig.load(EXAMPLE))
+        for changes in (dict(username='hsmibot-robot'), dict(client_id='hsmibot-robot'),
+                        dict(username='hsmibot-backend-active')):
+            with self.subTest(changes=changes), self.assertRaises(Rejected):
+                TelemetryConfig(**dict(base, **changes))
+
+    def test_bounds_and_topics_validated(self):
+        base = asdict(TelemetryConfig.load(EXAMPLE))
+        for changes in (dict(broker_port=1883), dict(period_seconds=0.1), dict(period_seconds=True),
+                        dict(pose_topic='amcl_pose'), dict(battery_topic='/bad topic'),
+                        dict(ca_file='relative.pem'), dict(topic_prefix='/bad'), dict(enabled='yes')):
+            with self.subTest(changes=changes), self.assertRaises(Rejected):
+                TelemetryConfig(**dict(base, **changes))
+        with self.assertRaises(Rejected):
+            TelemetryConfig.load(Path('/nonexistent/telemetry.json'))
+        with tempfile.TemporaryDirectory(prefix='mqtt-telemetry-') as directory:
+            path = Path(directory) / 'extra.json'
+            path.write_text(json.dumps(dict(base, unknown=1)))
+            with self.assertRaises(Rejected):
+                TelemetryConfig.load(path)
+
+
+class StateTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 100.0
+        self.state = TelemetryState(monotonic=lambda: self.now)
+
+    def snapshot(self):
+        return self.state.snapshot('b' * 32, 7, 1800000000.25)
+
+    def test_empty_state_reports_nulls_not_guesses(self):
+        value = self.snapshot()
+        self.assertEqual(value['type'], 'TELEMETRY')
+        self.assertEqual(value['robotId'], 'hsmibot')
+        self.assertEqual(value['sentAt'], '2027-01-15T08:00:00.250Z')
+        self.assertIsNone(value['pose'])
+        self.assertIsNone(value['batteryMillivolts'])
+        self.assertIsNone(value['navigation'])
+
+    def test_planar_quaternion_yaw_and_rounding(self):
+        yaw = 1.2
+        self.state.on_pose('map', 1.23456, -2.0, math.sin(yaw / 2), math.cos(yaw / 2))
+        self.now += 0.25
+        pose = self.snapshot()['pose']
+        self.assertEqual((pose['x'], pose['y'], pose['frameId']), (1.235, -2.0, 'map'))
+        self.assertAlmostEqual(pose['yaw'], 1.2, places=4)
+        self.assertEqual(pose['ageMs'], 250)
+
+    def test_non_map_frame_nonfinite_and_out_of_range_pose_ignored(self):
+        for args in (('odom', 1, 1, 0, 1), ('map', math.nan, 0, 0, 1), ('map', 0, math.inf, 0, 1),
+                     ('map', 2000, 0, 0, 1)):
+            with self.subTest(args=args):
+                self.state.on_pose(*args)
+                self.assertIsNone(self.snapshot()['pose'])
+
+    def test_stale_values_become_null(self):
+        self.state.on_pose('map', 1, 2, 0, 1)
+        self.state.on_battery(7900)
+        self.state.on_navigation_status(json.dumps(dict(deadline=1, execution=None, faulted=False, graph_ready=True)))
+        value = self.snapshot()
+        self.assertEqual(value['batteryMillivolts'], 7900)
+        self.assertEqual(value['navigation'], dict(armed=False, faulted=False, graphReady=True))
+        self.now += 5.01
+        value = self.snapshot()
+        self.assertIsNone(value['pose'])
+        self.assertIsNone(value['navigation'])
+        self.assertEqual(value['batteryMillivolts'], 7900)
+        self.now += 25
+        self.assertIsNone(self.snapshot()['batteryMillivolts'])
+
+    def test_invalid_battery_and_status_ignored(self):
+        for value in (0, -1, 70000, True, 7.9):
+            self.state.on_battery(value)
+        for raw in ('{', '[]', json.dumps(dict(faulted='no', graph_ready=True))):
+            self.state.on_navigation_status(raw)
+        value = self.snapshot()
+        self.assertIsNone(value['batteryMillivolts'])
+        self.assertIsNone(value['navigation'])
+
+    def test_armed_execution_reported(self):
+        self.state.on_navigation_status(json.dumps(dict(deadline=1, execution='s:step', faulted=False, graph_ready=True)))
+        self.assertTrue(self.snapshot()['navigation']['armed'])
+
+    def test_payload_within_wire_limit(self):
+        self.state.on_pose('map', -999.999, 999.999, -0.7, 0.7)
+        self.state.on_battery(65535)
+        self.assertLess(len(canonical(self.snapshot())), 4096)
+
+
+class FakeMqtt:
+    MQTTv5 = 5
+    MQTT_ERR_SUCCESS = 0
+    CallbackAPIVersion = SimpleNamespace(VERSION2=2)
+
+    def __init__(self):
+        self.client = Mock()
+        self.client.publish.return_value = SimpleNamespace(rc=0)
+
+    def Client(self, **kwargs):
+        self.kwargs = kwargs
+        return self.client
+
+
+class PublisherTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='mqtt-telemetry-')
+        self.addCleanup(self.temp.cleanup)
+        directory = Path(self.temp.name)
+        password = directory / 'password'
+        password.write_text('telemetry-secret\n')
+        password.chmod(0o600)
+        self.config = replace(TelemetryConfig.load(EXAMPLE), enabled=True, password_file=str(password),
+                              ca_file=str(directory / 'ca.pem'))
+        self.mqtt = FakeMqtt()
+        with patch('robot_mqtt_gateway.telemetry.ssl.create_default_context') as context:
+            self.publisher = TelemetryPublisher(self.config, mqtt=self.mqtt)
+        self.context = context.return_value
+
+    def test_tls_verification_and_separate_principal(self):
+        self.assertTrue(self.context.check_hostname)
+        self.assertEqual(self.mqtt.kwargs['client_id'], 'hsmibot-robot-telemetry')
+        self.mqtt.client.username_pw_set.assert_called_once_with('hsmibot-robot-telemetry', 'telemetry-secret')
+        self.mqtt.client.subscribe.assert_not_called()
+
+    def test_clean_session_without_persistence(self):
+        self.publisher.start()
+        kwargs = self.mqtt.client.connect_async.call_args.kwargs
+        self.assertTrue(kwargs['clean_start'])
+        self.assertEqual(kwargs['properties'].SessionExpiryInterval, 0)
+        self.assertEqual(kwargs['port'], 8883)
+
+    def test_publishes_qos0_nonretained_with_short_expiry_only_when_connected(self):
+        value = TelemetryState().snapshot('b' * 32, 1, 1800000000.0)
+        self.assertFalse(self.publisher.publish(value))
+        self.mqtt.client.publish.assert_not_called()
+        self.publisher.on_connect(None, None, None, SimpleNamespace(is_failure=False), None)
+        self.assertTrue(self.publisher.publish(value))
+        args, kwargs = self.mqtt.client.publish.call_args
+        self.assertEqual(args[0], 'hsmibot/v1/robots/hsmibot/telemetry')
+        self.assertEqual(json.loads(args[1]), value)
+        self.assertEqual((kwargs['qos'], kwargs['retain']), (0, False))
+        self.assertEqual(kwargs['properties'].MessageExpiryInterval, MESSAGE_EXPIRY_SECONDS)
+        self.publisher.on_disconnect(None, None, None, None, None)
+        self.assertFalse(self.publisher.publish(value))
+
+    def test_loop_counts_drops_and_increments_sequence(self):
+        loop = TelemetryLoop(TelemetryState(), self.publisher, clock=lambda: 1800000000.0)
+        loop.tick()
+        self.publisher.on_connect(None, None, None, SimpleNamespace(is_failure=False), None)
+        loop.tick()
+        self.assertEqual((loop.published, loop.dropped, loop.sequence), (1, 1, 2))
+        sent = json.loads(self.mqtt.client.publish.call_args.args[1])
+        self.assertEqual((sent['sequence'], sent['bootId']), (2, loop.boot_id))
+
+
+if __name__ == '__main__':
+    unittest.main()

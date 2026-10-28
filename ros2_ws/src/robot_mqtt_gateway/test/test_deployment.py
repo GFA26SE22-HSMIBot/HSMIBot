@@ -69,7 +69,10 @@ class DeploymentTests(unittest.TestCase):
             if words[0]=='user':user=words[1];grants[user]=set()
             elif words[0]=='topic':grants[user].add(tuple(words[1:]))
         root='hsmibot/v1/robots/hsmibot/'
+        self.assertEqual(set(grants),{'hsmibot-robot','hsmibot-backend-active','hsmibot-robot-telemetry'})
         self.assertEqual(grants['hsmibot-robot'],{('read',root+'commands'),('read',root+'result-acks'),
-            ('write',root+'command-acks'),('write',root+'step-results')})
+            ('read',root+'cancels'),('write',root+'command-acks'),('write',root+'step-results')})
         self.assertEqual(grants['hsmibot-backend-active'],{('write',root+'commands'),('write',root+'result-acks'),
-            ('read',root+'command-acks'),('read',root+'step-results')})
+            ('write',root+'cancels'),('read',root+'command-acks'),('read',root+'step-results'),
+            ('read',root+'telemetry')})
+        self.assertEqual(grants['hsmibot-robot-telemetry'],{('write',root+'telemetry')})
