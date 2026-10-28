@@ -26,10 +26,20 @@ class FullNavigationLaunchTests(unittest.TestCase):
         self.assertIn(('speed_limit', '/full/speed_limit'), nodes['controller_server']['remappings'])
         self.assertIn(('navigate_through_poses', '/full/disabled_navigate_through_poses'), nodes['bt_navigator']['remappings'])
 
+    def test_hidden_action_endpoints_and_goal_pose_are_remapped(self):
+        remaps = self.components('true')['bt_navigator']['remappings']
+        for endpoint in ('send_goal', 'cancel_goal', 'get_result', 'feedback', 'status'):
+            self.assertIn(('navigate_to_pose/_action/' + endpoint, '/full/navigate_to_pose/_action/' + endpoint), remaps)
+            self.assertIn(('navigate_through_poses/_action/' + endpoint,
+                           '/full/disabled_navigate_through_poses/_action/' + endpoint), remaps)
+        self.assertIn(('goal_pose', '/full/disabled_goal_pose'), remaps)
+
     def test_default_navigation_remaps_unchanged(self):
         nodes = self.components('false')
         self.assertIn(('cmd_vel_smoothed', 'cmd_vel'), nodes['velocity_smoother']['remappings'])
         self.assertNotIn(('cmd_vel', '/full/cmd_vel_nav'), nodes['behavior_server']['remappings'])
+        self.assertFalse(any('_action' in key or key == 'goal_pose'
+                             for key, _ in nodes['bt_navigator']['remappings']))
 
     def test_no_new_odometry_ekf_or_tf_components(self):
         nodes = self.components('true')

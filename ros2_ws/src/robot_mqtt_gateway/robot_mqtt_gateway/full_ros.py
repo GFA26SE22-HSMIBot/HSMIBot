@@ -69,22 +69,25 @@ class FullRos:
             )
             if not all(owner(self.node, *check) for check in checks):
                 return False
+            # Humble's behavior_server has one publisher per behavior plugin; identity matters, not count.
             velocity_sources = self.node.get_publishers_info_by_topic('/full/cmd_vel_nav')
-            if (len(velocity_sources) != 2 or
-                    {(v.node_name, v.node_namespace) for v in velocity_sources} !=
+            if ({(v.node_name, v.node_namespace) for v in velocity_sources} !=
                     {('controller_server', '/'), ('behavior_server', '/')} or
                     not owner(self.node, '/full/cmd_vel_nav', 'velocity_smoother', True)):
+                return False
+            # bt_navigator's own goal_pose relay is inert only while nothing feeds its disabled topic.
+            if self.node.get_publishers_info_by_topic('/full/disabled_goal_pose'):
                 return False
             # Reject additional action clients, including RViz, on the FULL action.
             send_goal = '/full/navigate_to_pose/_action/send_goal'
             clients = []
             for name, ns in nodes:
                 for service, _types in self.node.get_client_names_and_types_by_node(name, ns):
-                    if service == '/full/disabled_navigate_through_poses/_action/send_goal':
+                    if service == '/full/disabled_navigate_through_poses/_action/send_goal' and name != 'bt_navigator':
                         return False
                     if service == send_goal:
                         clients.append(name)
-            if clients != ['robot_agent_nav2_adapter']:
+            if sorted(clients) not in (['robot_agent_nav2_adapter'], ['bt_navigator', 'robot_agent_nav2_adapter']):
                 return False
             return (not self.faulted and self.status.get('faulted') is False and
                     self.status.get('graph_ready') is True and

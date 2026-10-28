@@ -7,6 +7,14 @@ from launch_ros.descriptions import ComposableNode
 from launch.substitutions import LaunchConfiguration
 from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable, OpaqueFunction
 
+ACTION_ENDPOINTS = ('send_goal', 'cancel_goal', 'get_result', 'feedback', 'status')
+
+
+def action_remaps(name, target):
+    return [(name, target)] + [(name + '/_action/' + endpoint, target + '/_action/' + endpoint)
+                               for endpoint in ACTION_ENDPOINTS]
+
+
 def composable_nodes(context):
     # Get the launch directory
     compiled = os.environ.get('need_compile', 'False')
@@ -22,8 +30,11 @@ def composable_nodes(context):
     full_navigation = full_arg == 'true'
     velocity_input = '/full/cmd_vel_nav' if full_navigation else 'cmd_vel_nav'
     velocity_output = '/full/cmd_vel_smoothed' if full_navigation else 'cmd_vel'
-    full_actions = ([('navigate_to_pose', '/full/navigate_to_pose'),
-                     ('navigate_through_poses', '/full/disabled_navigate_through_poses')]
+    # Humble does not apply an action's base-name remap to its hidden _action endpoints.
+    # goal_pose would otherwise let any RViz "2D Goal Pose" start a FULL goal.
+    full_actions = (action_remaps('navigate_to_pose', '/full/navigate_to_pose') +
+                    action_remaps('navigate_through_poses', '/full/disabled_navigate_through_poses') +
+                    [('goal_pose', '/full/disabled_goal_pose')]
                     if full_navigation else [])
     full_speed = [('speed_limit', '/full/speed_limit')] if full_navigation else []
     use_sim_time = LaunchConfiguration('use_sim_time')

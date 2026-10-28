@@ -106,6 +106,20 @@ class FullRosTests(unittest.TestCase):
             self.assertFalse(self.ros.ready())
             self.pubs[topic].pop()
 
+    def test_humble_behavior_plugins_each_publish_without_blocking(self):
+        info = lambda name: SimpleNamespace(node_name=name, node_namespace='/')
+        self.pubs['/full/cmd_vel_nav'] = [info('controller_server')] + [info('behavior_server')] * 5
+        self.assertTrue(self.ros.ready())
+        self.pubs['/full/cmd_vel_nav'].append(info('teleop'))
+        self.assertFalse(self.ros.ready())
+
+    def test_bt_navigator_relay_allowed_only_while_goal_pose_is_unfed(self):
+        self.clients['bt_navigator'] = [('/full/navigate_to_pose/_action/send_goal', []),
+                                        ('/full/disabled_navigate_through_poses/_action/send_goal', [])]
+        self.assertTrue(self.ros.ready())
+        self.pubs['/full/disabled_goal_pose'] = [SimpleNamespace(node_name='rviz', node_namespace='/')]
+        self.assertFalse(self.ros.ready())
+
     def test_rviz_client_on_full_action_blocks(self):
         self.nodes.append(('rviz2', '/'))
         self.clients['rviz2'] = [('/full/navigate_to_pose/_action/send_goal', [])]
