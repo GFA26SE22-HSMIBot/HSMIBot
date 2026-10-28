@@ -72,6 +72,9 @@ class Ros:
     def idle(self):
         return True
 
+    def graph_ready(self):
+        return self.is_ready
+
     def dispatch(self, value):
         self.requests.append(value)
 

@@ -28,6 +28,9 @@ class Engine:
     def dispatchable(self):
         return self.ros.ready()
 
+    def isolation_lost(self):
+        return not self.ros.ready()
+
     def success_output(self, row, value):
         out = value['output']
         if (not isinstance(out, dict) or set(out) != {'action', 'duration_seconds', 'reason'} or
@@ -184,7 +187,7 @@ class Engine:
                 code = 'MQTT_DELIVERY_UNCERTAIN'
             elif not self.authority.permits() or not self.clock_consistent():
                 code = 'EXECUTION_AUTHORITY_OR_CLOCK_LOST'
-            elif row['state'] == 'IN_FLIGHT' and not self.ros.ready():
+            elif row['state'] == 'IN_FLIGHT' and self.isolation_lost():
                 code = 'ROS_GRAPH_ISOLATION_LOST'
             if code:
                 self.failure(row, code)
@@ -208,7 +211,7 @@ class Engine:
                         row['ros_workflow'] == value['workflow_id']), None)
             if row is None:
                 raise Rejected('UNOWNED_OR_DUPLICATE_ROS_RESULT')
-            if not self.ros.ready():
+            if self.isolation_lost():
                 raise Rejected('ROS_GRAPH_ISOLATION_LOST')
             if self.now() >= Decimal(row['deadline']):
                 self.journal.mark(row['id'], 'REVIEW')

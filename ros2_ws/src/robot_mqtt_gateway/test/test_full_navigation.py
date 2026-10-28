@@ -319,6 +319,17 @@ class FullEngineTests(GatewayCase):
         with self.assertRaises(OSError):
             self.engine.tick()
 
+    def test_nav2_failure_latch_keeps_actual_error_instead_of_graph_isolation(self):
+        request = self.dispatch()
+        # Live Pi 2026-10-29: the worker's own failure latch made ready() false
+        # one tick before its actual result was read.
+        self.ros.ready = lambda: False
+        self.engine.tick()
+        self.assertEqual(self.journal.get(1)['state'], 'IN_FLIGHT')
+        self.engine.ros_result(canonical(dict(workflow_id=request['workflow_id'], step_id=request['step_id'],
+            status='FAILED', output={}, error='NAV2_EXECUTION_FAILED')))
+        self.assertEqual(json.loads(self.journal.get(1)['result'])['error'], 'NAV2_EXECUTION_FAILED')
+
     def test_graph_loss_cancels_inflight(self):
         self.dispatch()
         self.ros.is_ready = False

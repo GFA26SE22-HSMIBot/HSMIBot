@@ -31,6 +31,10 @@ class FullEngine(Engine):
         # A canceled goal's worker must exit before another goal may start.
         return self.ros.ready() and self.ros.idle()
 
+    def isolation_lost(self):
+        # The execution's own failure latch must not relabel its actual Nav2 result.
+        return not self.ros.graph_ready()
+
     def request(self, row):
         return dict(workflow_id=row['ros_workflow'], step_id=row['ros_step'],
                     type='NAVIGATE', action='MOVE_TO_POINT',

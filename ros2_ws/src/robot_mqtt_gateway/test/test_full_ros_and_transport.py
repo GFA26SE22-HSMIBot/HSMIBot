@@ -106,6 +106,11 @@ class FullRosTests(unittest.TestCase):
             self.assertFalse(self.ros.ready())
             self.pubs[topic].pop()
 
+    def test_execution_fault_blocks_admission_but_not_graph_observation(self):
+        self.ros.execution.faulted = True
+        self.assertFalse(self.ros.ready())
+        self.assertTrue(self.ros.graph_ready())
+
     def test_humble_behavior_plugins_each_publish_without_blocking(self):
         info = lambda name: SimpleNamespace(node_name=name, node_namespace='/')
         self.pubs['/full/cmd_vel_nav'] = [info('controller_server')] + [info('behavior_server')] * 5

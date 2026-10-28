@@ -45,6 +45,9 @@ class FullRos:
             self.status = {}
 
     def ready(self):
+        return not self.faulted and self.graph_ready()
+
+    def graph_ready(self):
         try:
             nodes = self.node.get_node_names_and_namespaces()
             for name in ('robot_mqtt_gateway_full', 'robot_agent_nav2_adapter',
@@ -89,7 +92,7 @@ class FullRos:
                         clients.append(name)
             if sorted(clients) not in (['robot_agent_nav2_adapter'], ['bt_navigator', 'robot_agent_nav2_adapter']):
                 return False
-            return (not self.faulted and self.status.get('faulted') is False and
+            return (self.status.get('faulted') is False and
                     self.status.get('graph_ready') is True and
                     time.monotonic() < self.status.get('deadline', 0))
         except Exception:
