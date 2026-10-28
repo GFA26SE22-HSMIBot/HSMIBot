@@ -17,6 +17,16 @@ def launch_setup(context):
 
     use_namespace = LaunchConfiguration('use_namespace').perform(context)
     use_teb = LaunchConfiguration('use_teb', default='false').perform(context)
+    full_arg = LaunchConfiguration('full_navigation', default='false').perform(context)
+    if full_arg not in ('true', 'false'):
+        raise RuntimeError('INVALID_FULL_NAVIGATION_FLAG')
+    full_navigation = full_arg == 'true'
+    velocity_input = '/full/cmd_vel_nav' if full_navigation else 'cmd_vel_nav'
+    velocity_output = '/full/cmd_vel_smoothed' if full_navigation else 'cmd_vel'
+    full_actions = ([('navigate_to_pose', '/full/navigate_to_pose'),
+                     ('navigate_through_poses', '/full/disabled_navigate_through_poses')]
+                    if full_navigation else [])
+    full_speed = [('speed_limit', '/full/speed_limit')] if full_navigation else []
     nav2_controller_file = LaunchConfiguration('nav2_controller_param')
     namespace = LaunchConfiguration('namespace')
     use_sim_time = LaunchConfiguration('use_sim_time')
@@ -88,7 +98,7 @@ def launch_setup(context):
                 plugin='nav2_controller::ControllerServer',
                 name='controller_server',
                 parameters=[controller_param],
-                remappings=remappings + [('cmd_vel', 'cmd_vel_nav')]),
+                remappings=remappings + [('cmd_vel', velocity_input)] + full_speed),
             ComposableNode(
                 package='nav2_smoother',
                 plugin='nav2_smoother::SmootherServer',
@@ -106,13 +116,13 @@ def launch_setup(context):
                 plugin='behavior_server::BehaviorServer',
                 name='behavior_server',
                 parameters=[params_file],
-                remappings=remappings),
+                remappings=remappings + ([('cmd_vel', velocity_input)] if full_navigation else [])),
             ComposableNode(
                 package='nav2_bt_navigator',
                 plugin='nav2_bt_navigator::BtNavigator',
                 name='bt_navigator',
                 parameters=[params_file],
-                remappings=remappings),
+                remappings=remappings + full_actions),
             ComposableNode(
                 package='nav2_waypoint_follower',
                 plugin='nav2_waypoint_follower::WaypointFollower',
@@ -125,7 +135,7 @@ def launch_setup(context):
                 name='velocity_smoother',
                 parameters=[params_file],
                 remappings=remappings +
-                           [('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel')]),
+                           [('cmd_vel', velocity_input), ('cmd_vel_smoothed', velocity_output)]),
             ComposableNode(
                 package='nav2_lifecycle_manager',
                 plugin='nav2_lifecycle_manager::LifecycleManager',

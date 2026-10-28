@@ -103,6 +103,7 @@ def launch_setup(context):
                               'use_sim_time': use_sim_time,
                               'autostart': autostart,
                               'params_file': params_file,
+                              'full_navigation': LaunchConfiguration('full_navigation', default='false'),
                               'use_teb': use_teb}.items()),
     ])
 

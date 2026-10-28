@@ -97,15 +97,23 @@ class MqttTransport:
                 client.disconnect()  # Leave unacknowledged for persistent redelivery.
                 return
             try:
+                if not self.delivery_permitted(msg):
+                    client.ack(msg.mid, msg.qos)
+                    return
                 if len(msg.payload) > 4096:
                     client.ack(msg.mid, msg.qos)  # Invalid oversized payload; no application ACK.
                     return
-                self.events.put_nowait((msg.topic, bytes(msg.payload), msg.qos,
-                                        msg.retain, msg.mid, epoch))
+                self.events.put_nowait(self.delivery_event(msg, epoch))
             except (UnicodeError, queue.Full):
                 # No loss hidden behind automatic PUBACK; requires operator restart.
                 self.ready = False
                 client.disconnect()
+
+    def delivery_permitted(self, msg):
+        return True
+
+    def delivery_event(self, msg, epoch):
+        return (msg.topic, bytes(msg.payload), msg.qos, msg.retain, msg.mid, epoch)
 
     def active(self, epoch):
         with self.gate:

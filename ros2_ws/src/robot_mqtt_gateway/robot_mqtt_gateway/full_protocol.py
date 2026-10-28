@@ -1,0 +1,53 @@
+"""Opt-in Robot NAVIGATE proposal; canonical C8/WAIT v1 remains unchanged.
+
+Reuses the v1 envelope and ACK/failure shapes. Backend must explicitly support
+the input/success shapes and renewable-command semantics before live use.
+"""
+
+import math
+
+from robot_mqtt_gateway.protocol import COMMON, Rejected, canonical, validate as wait_validate
+
+
+def parameters(value):
+    required = {'x', 'y', 'yaw', 'timeout_seconds'}
+    if (not isinstance(value, dict) or not required <= set(value) or
+            set(value) - required - {'frame_id', 'max_speed'}):
+        raise Rejected('INVALID_NAVIGATION_PARAMETERS')
+    for key, bound in (('x', 1000), ('y', 1000), ('yaw', math.pi)):
+        number = value[key]
+        if type(number) not in (int, float) or not -bound <= number <= bound:
+            raise Rejected('INVALID_NAVIGATION_POSE')
+    timeout = value['timeout_seconds']
+    if type(timeout) is not int or not 1 <= timeout <= 120:
+        raise Rejected('INVALID_NAVIGATION_TIMEOUT')
+    speed = value.get('max_speed', 0.2)
+    if type(speed) not in (int, float) or not 0 < speed <= 0.2:
+        raise Rejected('INVALID_NAVIGATION_SPEED')
+    if value.get('frame_id', 'map') != 'map':
+        raise Rejected('MAP_FRAME_REQUIRED')
+    canonical(value)
+    return dict(value, frame_id='map', max_speed=float(speed))
+
+
+def validate(value, expected_type=None):
+    # Validate the entire unchanged envelope (including strict integer IDs),
+    # changing only the profile-specific command and success body in a copy.
+    proxy = dict(value)
+    kind = value.get('type')
+    if kind == 'COMMAND':
+        if value.get('stepType') != 'NAVIGATE' or value.get('action') != 'MOVE_TO_POINT':
+            raise Rejected('FULL_NAVIGATION_ONLY')
+        parameters(value.get('input'))
+        proxy.update(stepType='CONDITION', action='WAIT', input={'duration_seconds': 1})
+    elif kind == 'STEP_RESULT' and value.get('status') == 'SUCCEEDED':
+        if value.get('output') != {'action': 'MOVE_TO_POINT'}:
+            raise Rejected('INVALID_NAVIGATION_SUCCESS')
+        proxy['output'] = {'duration_seconds': 1}
+    wait_validate(proxy, expected_type)
+    canonical(value)
+    return value
+
+
+def message(command, kind, **fields):
+    return validate(dict({key: command[key] for key in COMMON}, type=kind, **fields), kind)

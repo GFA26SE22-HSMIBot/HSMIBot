@@ -13,6 +13,29 @@ SESSION_SECONDS = 86400
 
 
 class Engine:
+    validate = staticmethod(validate)
+    message = staticmethod(message)
+    insufficient_deadline_code = 'INSUFFICIENT_WAIT_DEADLINE'
+    result_deadline_code = 'WAIT_RESULT_DEADLINE_EXCEEDED'
+
+    def required_seconds(self, command):
+        return 1
+
+    def request(self, row):
+        return dict(workflow_id=row['ros_workflow'], step_id=row['ros_step'],
+                    type='CONDITION', action='WAIT', params={'duration_seconds': 1})
+
+    def success_output(self, row, value):
+        out = value['output']
+        if (not isinstance(out, dict) or set(out) != {'action', 'duration_seconds', 'reason'} or
+                out['action'] != 'WAIT' or type(out['duration_seconds']) is not int or
+                out['duration_seconds'] != 1 or out['reason'] != 'DELAY' or value['error'] is not None):
+            raise Rejected('INVALID_ROS_SUCCESS')
+        began = self.started.get(row['id'])
+        if began is None or self.monotonic() - began < 1.0:
+            raise Rejected('PREMATURE_WAIT_SUCCESS')
+        return {'duration_seconds': 1}
+
     def __init__(self, config, journal, transport, ros, authority,
                  clock=time.time, monotonic=time.monotonic):
         self.config, self.journal, self.transport, self.ros = config, journal, transport, ros
@@ -48,7 +71,7 @@ class Engine:
             self.journal.mark(row['id'], 'REVIEW')
             return
         command = json.loads(row['command'])
-        self.journal.result(row['id'], message(command, 'STEP_RESULT',
+        self.journal.result(row['id'], self.message(command, 'STEP_RESULT',
                             status='FAILED', output=None, error=code))
 
     def publish(self, kind, value):
@@ -66,7 +89,7 @@ class Engine:
         kind = next((kind for kind in ('COMMAND', 'RESULT_ACK') if self.topics[kind] == topic), None)
         if kind is None:
             raise Rejected('UNAUTHORIZED_TOPIC')
-        value = validate(decode(raw), kind)
+        value = self.validate(decode(raw), kind)
         if kind == 'RESULT_ACK':
             self.journal.acknowledge(value)  # Commit BEFORE inbound MQTT PUBACK.
             return
@@ -79,7 +102,7 @@ class Engine:
         row, new = self.journal.accept(value)  # Commit BEFORE COMMAND_ACK/ROS.
         if new:
             self.receipt_epochs[row['id']] = epoch
-        ack_sent = self.publish('COMMAND_ACK', message(value, 'COMMAND_ACK', status='RECEIVED'))
+        ack_sent = self.publish('COMMAND_ACK', self.message(value, 'COMMAND_ACK', status='RECEIVED'))
         if not new:
             # DUP flag and MQTT packet/client IDs have no role in idempotency.
             if row['result'] and self.now() <= Decimal(row['deadline']) + SESSION_SECONDS:
@@ -88,8 +111,8 @@ class Engine:
         if not ack_sent:
             self.failure(row, 'COMMAND_ACK_DELIVERY_UNCERTAIN')
             return
-        if instant(value['expiresAt']) - self.now() <= 1 + self.config.transit_margin_seconds:
-            self.failure(row, 'INSUFFICIENT_WAIT_DEADLINE')
+        if instant(value['expiresAt']) - self.now() <= self.required_seconds(value) + self.config.transit_margin_seconds:
+            self.failure(row, self.insufficient_deadline_code)
 
     def pump(self, maximum=16):
         """MQTT network callbacks only enqueue; all SQLite/ROS mutations occur here."""
@@ -112,35 +135,35 @@ class Engine:
         self.pump()
         for row in self.journal.rows('IN_FLIGHT'):
             if Decimal(row['deadline']) - self.now() <= self.config.transit_margin_seconds:
-                self.failure(row, 'WAIT_RESULT_DEADLINE_EXCEEDED')
+                self.failure(row, self.result_deadline_code)
                 self.started.pop(row['id'], None)
         inflight = self.journal.rows('IN_FLIGHT')
         for row in self.journal.rows('RECEIVED', limit=16):
+            required = self.required_seconds(json.loads(row['command']))
             remaining = Decimal(row['deadline']) - self.now()
-            if remaining <= 1 + self.config.transit_margin_seconds:
-                self.failure(row, 'INSUFFICIENT_WAIT_DEADLINE')
+            if remaining <= required + self.config.transit_margin_seconds:
+                self.failure(row, self.insufficient_deadline_code)
                 continue
             if (inflight or not self.transport.ready or not self.authority.permits() or
                     not self.clock_consistent() or not self.ros.ready()):
                 continue
             # Recheck the deadline after ROS graph observation, immediately before
             # the irreversible durable intent. Never retry this ROS publication.
-            if Decimal(row['deadline']) - self.now() <= 1 + self.config.transit_margin_seconds:
-                self.failure(row, 'INSUFFICIENT_WAIT_DEADLINE')
+            if Decimal(row['deadline']) - self.now() <= required + self.config.transit_margin_seconds:
+                self.failure(row, self.insufficient_deadline_code)
                 continue
             self.journal.mark_dispatch(row['id'])
             # FULL synchronous commit can itself consume deadline budget or race
             # with a disconnect/revocation. Fence again after the commit.
             with self.transport.gate:
-                if (Decimal(row['deadline']) - self.now() <= 1 + self.config.transit_margin_seconds or
+                if (Decimal(row['deadline']) - self.now() <= required + self.config.transit_margin_seconds or
                         not self.transport.active(self.receipt_epochs.get(row['id'])) or
                         not self.authority.permits() or not self.clock_consistent()):
                     self.failure(row, 'DISPATCH_FENCED_AFTER_DURABLE_INTENT')
                     break
                 self.started[row['id']] = self.monotonic()
                 try:
-                    self.ros.dispatch(dict(workflow_id=row['ros_workflow'], step_id=row['ros_step'],
-                        type='CONDITION', action='WAIT', params={'duration_seconds': 1}))
+                    self.ros.dispatch(self.request(row))
                 except Exception:
                     self.failure(row, 'ROS_PUBLICATION_UNCERTAIN')
                     self.started.pop(row['id'], None)
@@ -188,17 +211,10 @@ class Engine:
                 self.journal.mark(row['id'], 'REVIEW')
                 raise Rejected('EXPIRED_ROS_RESULT')
             if value['status'] == 'SUCCEEDED':
-                out = value['output']
-                if (not isinstance(out, dict) or set(out) != {'action', 'duration_seconds', 'reason'} or
-                        out['action'] != 'WAIT' or type(out['duration_seconds']) is not int or
-                        out['duration_seconds'] != 1 or out['reason'] != 'DELAY' or value['error'] is not None):
-                    raise Rejected('INVALID_ROS_SUCCESS')
-                began = self.started.get(row['id'])
-                if began is None or self.monotonic() - began < 1.0:
-                    raise Rejected('PREMATURE_WAIT_SUCCESS')
+                output = self.success_output(row, value)
                 command = json.loads(row['command'])
-                self.journal.result(row['id'], message(command, 'STEP_RESULT', status='SUCCEEDED',
-                                    output={'duration_seconds': 1}, error=None))
+                self.journal.result(row['id'], self.message(command, 'STEP_RESULT', status='SUCCEEDED',
+                                    output=output, error=None))
             elif (value['status'] == 'FAILED' and isinstance(value['error'], str) and
                   value['error'].strip() and isinstance(value['output'], dict)):
                 # The wire failure shape has output:null and a 256-code-point

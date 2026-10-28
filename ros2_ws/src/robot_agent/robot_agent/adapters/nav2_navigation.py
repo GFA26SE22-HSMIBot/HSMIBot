@@ -345,6 +345,11 @@ class Nav2NavigationAdapter(NavigationAdapter):
             },
         )
 
+    def has_active_goal(self) -> bool:
+        """Motor authority may begin only after this adapter owns an accepted goal."""
+        with self._goal_lock:
+            return self._current_goal_handle is not None
+
     def _handle_navigation_timeout(
         self,
         goal_handle,

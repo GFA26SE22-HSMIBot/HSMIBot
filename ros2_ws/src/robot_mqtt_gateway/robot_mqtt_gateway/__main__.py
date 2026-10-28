@@ -114,6 +114,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         config = Config.load(args.config)
+        if config.profile != 'wait_only':
+            raise Rejected('WAIT_ONLY_PROFILE_REQUIRED')
         if args.check_config:
             print('CONFIG_SHAPE_VALID; AUTHORITY_AND_LIVE_E2E_UNVERIFIED; FULL_READY=false; MINIMAL_READY=false')
             return 0

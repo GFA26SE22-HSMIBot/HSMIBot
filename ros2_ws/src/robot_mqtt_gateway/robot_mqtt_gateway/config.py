@@ -44,8 +44,13 @@ class Config:
     max_records: int = 10000
     max_state_bytes: int = 67108864
     expected_command_ids: list = None
+    profile: str = 'wait_only'
 
     def __post_init__(self):
+        if self.profile not in ('wait_only', 'full_navigation'):
+            raise Rejected('INVALID_PROFILE')
+        if self.profile == 'full_navigation' and self.expected_command_ids is not None:
+            raise Rejected('C8_SCOPE_NOT_FULL_NAVIGATION')
         if type(self.enabled) is not bool or self.broker_port != 8883 or type(self.broker_port) is not int:
             raise Rejected('TLS_PORT_8883_REQUIRED')
         if not isinstance(self.broker_host, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.:-]{0,252}', self.broker_host):
@@ -99,6 +104,10 @@ class Authority:
                 backend_username='hsmibot-backend-active', single_backend_acl_verified=True,
                 retained_messages_disabled=True, canonical_database_preserved=True,
                 dds_wait_only_isolation_verified=True)
+            if cfg.profile == 'full_navigation':
+                expected.pop('dds_wait_only_isolation_verified')
+                expected.update(dds_full_navigation_isolation_verified=True,
+                                backend_navigation_lease_verified=True)
             if set(record) != set(expected) | {'valid_until'}:
                 raise Rejected('AUTHORITY_REVIEW_REQUIRED')
             if any(type(record[key]) is not type(value) or record[key] != value
@@ -113,4 +122,9 @@ class Authority:
         return self
 
     def permits(self):
+        if self.config.profile == 'full_navigation':
+            try:
+                self.load()  # Removing/revoking the review fences an active execution.
+            except (Rejected, OSError, ValueError):
+                return False
         return self.config.enabled and Decimal(str(self.clock())) < self.expiry

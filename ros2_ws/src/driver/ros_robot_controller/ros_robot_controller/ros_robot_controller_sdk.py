@@ -104,7 +104,8 @@ class Board:
         self.enable_recv = False
         self.frame = []
         self.recv_count = 0
-        self.port = serial.Serial(None, baudrate, timeout=timeout)
+        self.port = serial.Serial(None, baudrate, timeout=timeout, write_timeout=0.2)
+        self.tx_lock = threading.Lock()
         self.port.rts = False
         self.port.dtr = False
         self.port.setPort(device)
@@ -325,7 +326,8 @@ class Board:
         buf.extend(data)
         buf.append(checksum_crc8(bytes(buf[2:])))
         buf = bytes(buf)
-        self.port.write(buf)
+        with self.tx_lock:
+            self.port.write(buf)
         #print(buf)
 
 

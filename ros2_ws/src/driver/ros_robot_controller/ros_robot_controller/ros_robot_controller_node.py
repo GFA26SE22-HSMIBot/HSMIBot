@@ -15,6 +15,7 @@ from std_srvs.srv import Trigger
 from sensor_msgs.msg import Imu, Joy
 from std_msgs.msg import UInt16, Bool
 from ros_robot_controller.ros_robot_controller_sdk import Board, PacketReportKeyEvents
+from ros_robot_controller.motor_watchdog import MotorWatchdog
 from ros_robot_controller_msgs.srv import GetBusServoState, GetPWMServoState
 from ros_robot_controller_msgs.msg import (
     ButtonState, BuzzerState, MotorsState, BusServoState, LedState,
@@ -31,6 +32,12 @@ class RosRobotController(Node):
         self.board = Board()
         self.board.enable_reception()
         self.running = True
+        self.declare_parameter('full_navigation_only', False)
+        self.full_navigation_only = self.get_parameter('full_navigation_only').value
+        self.motor_watchdog = MotorWatchdog(self.board.set_motor_speed)
+        self.motor_watchdog_exit = threading.Event()
+        self.motor_watchdog_thread = threading.Thread(target=self.watch_motors, daemon=True)
+        self.motor_watchdog_thread.start()
 
         self.declare_parameter('imu_frame', 'imu_link')
         self.declare_parameter('init_finish', False)
@@ -44,7 +51,7 @@ class RosRobotController(Node):
         self.create_subscription(LedState, '~/set_led', self.set_led_state, 5)
         self.create_subscription(BuzzerState, '~/set_buzzer', self.set_buzzer_state, 5)
         self.create_subscription(OLEDState, '~/set_oled', self.set_oled_state, 5)
-        self.create_subscription(MotorsState, '~/set_motor', self.set_motor_state, 10)
+        self.create_subscription(MotorsState, '~/set_motor', self.set_motor_state, 1)
         self.create_subscription(Bool, '~/enable_reception', self.enable_reception, 1)
         self.create_subscription(SetBusServoState, '~/bus_servo/set_state', self.set_bus_servo_state, 10)
         self.create_subscription(ServosPosition, '~/bus_servo/set_position', self.set_bus_servo_position, 10)
@@ -57,7 +64,7 @@ class RosRobotController(Node):
         self.load_servo_offsets()
 
         # 初始化电机速度
-        self.board.set_motor_speed([[1, 0], [2, 0], [3, 0], [4, 0]])
+        self.motor_watchdog.stop()
 
         self.clock = self.get_clock()
         threading.Thread(target=self.pub_callback, daemon=True).start()
@@ -109,7 +116,6 @@ class RosRobotController(Node):
                 time.sleep(0.02)
             else:
                 time.sleep(0.02)
-        rclpy.shutdown()
 
     def enable_reception(self, msg):
         self.get_logger().info('\033[1;32m%s\033[0m' % ('enable_reception ' + str(msg.data)))
@@ -129,10 +135,32 @@ class RosRobotController(Node):
         self.board.set_rgb(pixels)
 
     def set_motor_state(self, msg):
-        data = []
-        for i in msg.data:
-            data.extend([[i.id, i.rps]])
-        self.board.set_motor_speed(data)
+        authorized = True
+        if self.full_navigation_only:
+            try:
+                publishers = self.get_publishers_info_by_topic('/full/set_motor')
+                authorized = (len(publishers) == 1 and
+                              publishers[0].node_name == 'minimal_motor_bridge' and
+                              publishers[0].node_namespace == '/')
+            except Exception:
+                authorized = False
+        self.motor_watchdog.command([[i.id, i.rps] for i in msg.data], authorized)
+
+    def watch_motors(self):
+        # Independent thread: ROS executor starvation cannot keep a stale speed.
+        while not self.motor_watchdog_exit.wait(0.05):
+            try:
+                self.motor_watchdog.tick()
+            except Exception:
+                # Retry zero after serial failure; no failed command renews last.
+                self.get_logger().error('MOTOR_WATCHDOG_WRITE_FAILED')
+
+    def stop_motors(self):
+        self.motor_watchdog_exit.set()
+        try:
+            self.motor_watchdog.close()
+        finally:
+            self.motor_watchdog_thread.join(timeout=0.5)
 
     def set_oled_state(self, msg):
         self.board.set_oled_text(int(msg.index), msg.text)
@@ -335,17 +363,24 @@ class RosRobotController(Node):
             pub.publish(msg)
 
 def main():
+    def terminate(_signum, _frame):
+        raise KeyboardInterrupt
+    previous = signal.signal(signal.SIGTERM, terminate)
     node = RosRobotController('ros_robot_controller')
+    signal.signal(signal.SIGTERM, terminate)
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
-        # 安全关闭电机速度
-        node.board.set_motor_speed([[1, 0], [2, 0], [3, 0], [4, 0]])
-        node.destroy_node()
-        rclpy.shutdown()
-        print('shutdown')
+        pass
     finally:
-        print('shutdown finish')
+        try:
+            node.stop_motors()
+        finally:
+            node.running = False
+            node.destroy_node()
+            if rclpy.ok():
+                rclpy.shutdown()
+            signal.signal(signal.SIGTERM, previous)
 
 if __name__ == '__main__':
     main()

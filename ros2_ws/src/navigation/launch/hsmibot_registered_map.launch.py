@@ -82,6 +82,7 @@ def _verify_map(context):
             'namespace': '', 'use_namespace': 'false',
             'autostart': 'false', 'use_sim_time': 'false',
             'use_teb': 'false',
+            'full_navigation': LaunchConfiguration('full_navigation', default='false'),
         }.items(),
     )]
 
@@ -92,5 +93,6 @@ def generate_launch_description():
         DeclareLaunchArgument('map_yaml', default_value=''),
         DeclareLaunchArgument('map_yaml_sha256', default_value=''),
         DeclareLaunchArgument('map_image_sha256', default_value=''),
+        DeclareLaunchArgument('full_navigation', default_value='false'),
         OpaqueFunction(function=_verify_map),
     ])
