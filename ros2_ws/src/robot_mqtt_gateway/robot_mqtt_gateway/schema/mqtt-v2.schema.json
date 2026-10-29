@@ -1,0 +1,588 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:hsmibot:mqtt:v2",
+  "title": "HSMIBot single robot MQTT v2: WAIT and MOVE_TO_POINT commands, CANCEL, TELEMETRY",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "commandId",
+        "missionId",
+        "missionStepId",
+        "stepType",
+        "action",
+        "input",
+        "expiresAt"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "COMMAND"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "commandId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionStepId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "stepType": {
+          "const": "CONDITION"
+        },
+        "action": {
+          "const": "WAIT"
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "duration_seconds"
+          ],
+          "properties": {
+            "duration_seconds": {
+              "type": "integer",
+              "const": 1
+            }
+          }
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "commandId",
+        "missionId",
+        "missionStepId",
+        "stepType",
+        "action",
+        "input",
+        "expiresAt"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "COMMAND"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "commandId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionStepId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "stepType": {
+          "const": "NAVIGATE"
+        },
+        "action": {
+          "const": "MOVE_TO_POINT"
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "x",
+            "y",
+            "yaw",
+            "timeout_seconds"
+          ],
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "y": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "yaw": {
+              "type": "number",
+              "minimum": -3.141592653589793,
+              "maximum": 3.141592653589793
+            },
+            "timeout_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120
+            },
+            "frame_id": {
+              "const": "map"
+            },
+            "max_speed": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 0.2
+            }
+          }
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "commandId",
+        "missionId",
+        "missionStepId",
+        "status"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "COMMAND_ACK"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "commandId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionStepId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "status": {
+          "const": "RECEIVED"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "commandId",
+        "missionId",
+        "missionStepId",
+        "status",
+        "output",
+        "error"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "STEP_RESULT"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "commandId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionStepId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "status": {
+          "const": "SUCCEEDED"
+        },
+        "output": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "duration_seconds"
+          ],
+          "properties": {
+            "duration_seconds": {
+              "type": "integer",
+              "const": 1
+            }
+          }
+        },
+        "error": {
+          "type": "null"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "commandId",
+        "missionId",
+        "missionStepId",
+        "status",
+        "output",
+        "error"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "STEP_RESULT"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "commandId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionStepId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "status": {
+          "const": "SUCCEEDED"
+        },
+        "output": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action"
+          ],
+          "properties": {
+            "action": {
+              "const": "MOVE_TO_POINT"
+            }
+          }
+        },
+        "error": {
+          "type": "null"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "commandId",
+        "missionId",
+        "missionStepId",
+        "status",
+        "output",
+        "error"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "STEP_RESULT"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "commandId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionStepId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "status": {
+          "const": "FAILED"
+        },
+        "output": {
+          "type": "null"
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "\\S"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "commandId",
+        "missionId",
+        "missionStepId",
+        "status"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "RESULT_ACK"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "commandId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionStepId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "status": {
+          "const": "ACCEPTED"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "commandId",
+        "missionId",
+        "missionStepId"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "CANCEL"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "commandId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionStepId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "bootId",
+        "sequence",
+        "sentAt",
+        "pose",
+        "batteryMillivolts",
+        "navigation"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "TELEMETRY"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "bootId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "sentAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "pose": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "frameId",
+                "x",
+                "y",
+                "yaw",
+                "ageMs"
+              ],
+              "properties": {
+                "frameId": {
+                  "const": "map"
+                },
+                "x": {
+                  "type": "number",
+                  "minimum": -1000,
+                  "maximum": 1000
+                },
+                "y": {
+                  "type": "number",
+                  "minimum": -1000,
+                  "maximum": 1000
+                },
+                "yaw": {
+                  "type": "number",
+                  "minimum": -3.141592653589793,
+                  "maximum": 3.141592653589793
+                },
+                "ageMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 60000
+                }
+              }
+            }
+          ]
+        },
+        "batteryMillivolts": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          ]
+        },
+        "navigation": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "armed",
+                "faulted",
+                "graphReady"
+              ],
+              "properties": {
+                "armed": {
+                  "type": "boolean"
+                },
+                "faulted": {
+                  "type": "boolean"
+                },
+                "graphReady": {
+                  "type": "boolean"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

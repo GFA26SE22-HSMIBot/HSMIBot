@@ -1,0 +1,8 @@
+paho-mqtt==2.1.0
+jsonschema==4.19.2
+# Exact transitive pins for reproducible Python 3.10 / ARM64 installation.
+attrs==25.3.0
+jsonschema-specifications==2023.12.1
+referencing==0.36.2
+rpds-py==0.21.0
+typing_extensions==4.13.2

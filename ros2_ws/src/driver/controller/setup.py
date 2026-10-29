@@ -23,6 +23,7 @@ setup(
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
+            'minimal_motor_bridge = controller.minimal_motor_bridge:main',
             'odom_publisher = controller.odom_publisher_node:main',
             'init_pose = controller.init_pose:main'
         ],

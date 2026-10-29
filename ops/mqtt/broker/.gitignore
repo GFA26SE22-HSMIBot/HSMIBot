@@ -1,0 +1,13 @@
+.env*
+!.env.example
+!.env.client.example
+*.pem
+*.key
+*.csr
+*.p12
+*.pfx
+passwords
+passwords.*
+data/
+tls/
+__pycache__/

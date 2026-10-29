@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain Id="78">
+    <General>
+      <AllowMulticast>false</AllowMulticast>
+    </General>
+    <Discovery>
+      <ParticipantIndex>auto</ParticipantIndex>
+      <MaxAutoParticipantIndex>10</MaxAutoParticipantIndex>
+      <Peers>
+        <Peer Address="172.30.78.2"/>
+        <Peer Address="172.30.78.3"/>
+      </Peers>
+    </Discovery>
+  </Domain>
+</CycloneDDS>

@@ -1,0 +1,79 @@
+"""ROS-free, monotonic motor gate. Output is injected for offline verification."""
+
+import math
+import time
+
+
+class NavigationGate:
+    LEASE_SECONDS = 0.3
+    COMMAND_SECONDS = 0.25
+
+    def __init__(self, send, clock=time.monotonic):
+        self.send, self.clock = send, clock
+        self.execution = None
+        self.sequence = -1
+        self.deadline = self.last_command = 0.0
+        self.retired = set()
+        self.faulted = False
+        self.send(0.0, 0.0, 0.0)
+
+    def disarm(self, fault=False):
+        if self.execution is not None:
+            self.retired.add(self.execution)
+        self.execution = None
+        self.faulted |= fault or len(self.retired) >= 10000
+        self.send(0.0, 0.0, 0.0)
+
+    def lease(self, value):
+        now = self.clock()
+        if value == {}:
+            self.disarm()
+            return
+        if (not isinstance(value, dict) or set(value) != {'execution', 'sequence', 'deadline'} or
+                not isinstance(value['execution'], str) or not 1 <= len(value['execution']) <= 160 or
+                type(value['sequence']) is not int or value['sequence'] < 0 or
+                type(value['deadline']) not in (int, float) or
+                not now < value['deadline'] <= now + self.LEASE_SECONDS):
+            self.disarm(fault=self.execution is not None)
+            return
+        # Check expiry BEFORE accepting renewal; delayed traffic cannot rearm.
+        if self.execution is not None and (now >= self.deadline or
+                                           now - self.last_command >= self.COMMAND_SECONDS):
+            self.disarm(fault=True)
+        token = value['execution']
+        if self.faulted or token in self.retired:
+            self.disarm()
+            return
+        if self.execution is None:
+            self.execution = token
+            self.sequence = -1
+            self.last_command = now
+        if token != self.execution or value['sequence'] <= self.sequence:
+            self.disarm(fault=True)
+            return
+        self.sequence, self.deadline = value['sequence'], value['deadline']
+
+    def velocity(self, x, y, z, unused=(0.0, 0.0, 0.0)):
+        if not self.tick():
+            return
+        values = (x, y, z, *unused)
+        if (any(type(v) not in (int, float) or not math.isfinite(v) for v in values) or
+                any(v != 0 for v in unused)):
+            self.disarm(fault=True)
+            return
+        speed = math.hypot(x, y)
+        if speed > 0.2:
+            x, y = 0.2 * (x / speed), 0.2 * (y / speed)
+        z = max(-0.5, min(0.5, z))
+        self.last_command = self.clock()
+        self.send(float(x), float(y), float(z))
+
+    def tick(self):
+        now = self.clock()
+        if self.execution is None:
+            self.send(0.0, 0.0, 0.0)
+            return False
+        if now >= self.deadline or now - self.last_command >= self.COMMAND_SECONDS:
+            self.disarm(fault=True)
+            return False
+        return True

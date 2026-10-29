@@ -1,0 +1,14 @@
+{
+  "broker_host": "hsmibot-vps.tailefcec3.ts.net",
+  "broker_port": 8883,
+  "topic_prefix": "hsmibot/v2",
+  "robot_id": "hsmibot",
+  "robot_username": "hsmibot-robot",
+  "backend_username": "hsmibot-backend-active",
+  "single_backend_acl_verified": false,
+  "retained_messages_disabled": false,
+  "canonical_database_preserved": false,
+  "dds_full_navigation_isolation_verified": false,
+  "backend_navigation_lease_verified": false,
+  "valid_until": "2026-01-01T00:00:00Z"
+}

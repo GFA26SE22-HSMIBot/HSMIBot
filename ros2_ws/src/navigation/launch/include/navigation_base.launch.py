@@ -7,23 +7,39 @@ from launch_ros.descriptions import ComposableNode
 from launch.substitutions import LaunchConfiguration
 from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable, OpaqueFunction
 
-def launch_setup(context):
+ACTION_ENDPOINTS = ('send_goal', 'cancel_goal', 'get_result', 'feedback', 'status')
+
+
+def action_remaps(name, target):
+    return [(name, target)] + [(name + '/_action/' + endpoint, target + '/_action/' + endpoint)
+                               for endpoint in ACTION_ENDPOINTS]
+
+
+def composable_nodes(context):
     # Get the launch directory
-    compiled = os.environ['need_compile']
+    compiled = os.environ.get('need_compile', 'False')
     if compiled == 'True':
         navigation_package_path = get_package_share_directory('navigation')
     else:
         navigation_package_path = '/home/ubuntu/ros2_ws/src/navigation'
 
-    use_namespace = LaunchConfiguration('use_namespace').perform(context)
     use_teb = LaunchConfiguration('use_teb', default='false').perform(context)
-    nav2_controller_file = LaunchConfiguration('nav2_controller_param')
-    namespace = LaunchConfiguration('namespace')
+    full_arg = LaunchConfiguration('full_navigation', default='false').perform(context)
+    if full_arg not in ('true', 'false'):
+        raise RuntimeError('INVALID_FULL_NAVIGATION_FLAG')
+    full_navigation = full_arg == 'true'
+    velocity_input = '/full/cmd_vel_nav' if full_navigation else 'cmd_vel_nav'
+    velocity_output = '/full/cmd_vel_smoothed' if full_navigation else 'cmd_vel'
+    # Humble does not apply an action's base-name remap to its hidden _action endpoints.
+    # goal_pose would otherwise let any RViz "2D Goal Pose" start a FULL goal.
+    full_actions = (action_remaps('navigate_to_pose', '/full/navigate_to_pose') +
+                    action_remaps('navigate_through_poses', '/full/disabled_navigate_through_poses') +
+                    [('goal_pose', '/full/disabled_goal_pose')]
+                    if full_navigation else [])
+    full_speed = [('speed_limit', '/full/speed_limit')] if full_navigation else []
     use_sim_time = LaunchConfiguration('use_sim_time')
     autostart = LaunchConfiguration('autostart')
     params_file = LaunchConfiguration('params_file')
-    container_name = LaunchConfiguration('container_name')
-    container_name_full = (namespace, container_name)
 
     lifecycle_nodes = ['controller_server',
                        'smoother_server',
@@ -42,119 +58,94 @@ def launch_setup(context):
     remappings = [('/tf', 'tf'),
                   ('/tf_static', 'tf_static')]
 
-    stdout_linebuf_envvar = SetEnvironmentVariable(
-        'RCUTILS_LOGGING_BUFFERED_STREAM', '1')
-
-    declare_namespace_cmd = DeclareLaunchArgument(
-        'namespace',
-        default_value='',
-        description='Top-level namespace')
-
-    declare_use_sim_time_cmd = DeclareLaunchArgument(
-        'use_sim_time',
-        default_value='false',
-        description='Use simulation (Gazebo) clock if true')
-
-    declare_params_file_cmd = DeclareLaunchArgument(
-        'params_file',
-        default_value=os.path.join(navigation_package_path, 'config/nav2_params.yaml'),
-        description='Full path to the ROS2 parameters file to use for all launched nodes')
-
-    declare_autostart_cmd = DeclareLaunchArgument(
-        'autostart', default_value='true',
-        description='Automatically startup the nav2 stack')
-
-    declare_container_name_cmd = DeclareLaunchArgument(
-        'container_name', default_value='nav2_container',
-        description='the name of conatiner that nodes will load in if use composition')
-
-    declare_use_namespace_cmd = DeclareLaunchArgument(
-        'use_namespace', default_value='false')
-
-    declare_use_teb_cmd = DeclareLaunchArgument(
-        'use_teb', default_value='false')
-
     if use_teb == 'true':
         controller_param = os.path.join(navigation_package_path, 'config/nav2_controller_teb.yaml')
     else:
         controller_param = os.path.join(navigation_package_path, 'config/nav2_controller_dwb.yaml')
 
 
-    load_composable_nodes = LoadComposableNodes(
-        target_container=container_name_full,
-        composable_node_descriptions=[
-            ComposableNode(
-                package='nav2_controller',
-                plugin='nav2_controller::ControllerServer',
-                name='controller_server',
-                parameters=[controller_param],
-                remappings=remappings + [('cmd_vel', 'cmd_vel_nav')]),
-            ComposableNode(
-                package='nav2_smoother',
-                plugin='nav2_smoother::SmootherServer',
-                name='smoother_server',
-                parameters=[params_file],
-                remappings=remappings),
-            ComposableNode(
-                package='nav2_planner',
-                plugin='nav2_planner::PlannerServer',
-                name='planner_server',
-                parameters=[params_file],
-                remappings=remappings),
-            ComposableNode(
-                package='nav2_behaviors',
-                plugin='behavior_server::BehaviorServer',
-                name='behavior_server',
-                parameters=[params_file],
-                remappings=remappings),
-            ComposableNode(
-                package='nav2_bt_navigator',
-                plugin='nav2_bt_navigator::BtNavigator',
-                name='bt_navigator',
-                parameters=[params_file],
-                remappings=remappings),
-            ComposableNode(
-                package='nav2_waypoint_follower',
-                plugin='nav2_waypoint_follower::WaypointFollower',
-                name='waypoint_follower',
-                parameters=[params_file],
-                remappings=remappings),
-            ComposableNode(
-                package='nav2_velocity_smoother',
-                plugin='nav2_velocity_smoother::VelocitySmoother',
-                name='velocity_smoother',
-                parameters=[params_file],
-                remappings=remappings +
-                           [('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel')]),
-            ComposableNode(
-                package='nav2_lifecycle_manager',
-                plugin='nav2_lifecycle_manager::LifecycleManager',
-                name='lifecycle_manager_navigation',
-                parameters=[{'use_sim_time': use_sim_time,
-                             'autostart': autostart,
-                             'node_names': lifecycle_nodes}]),
-        ],
-    )
+    return [
+        ComposableNode(
+            package='nav2_controller',
+            plugin='nav2_controller::ControllerServer',
+            name='controller_server',
+            parameters=[controller_param],
+            remappings=remappings + [('cmd_vel', velocity_input)] + full_speed),
+        ComposableNode(
+            package='nav2_smoother',
+            plugin='nav2_smoother::SmootherServer',
+            name='smoother_server',
+            parameters=[params_file],
+            remappings=remappings),
+        ComposableNode(
+            package='nav2_planner',
+            plugin='nav2_planner::PlannerServer',
+            name='planner_server',
+            parameters=[params_file],
+            remappings=remappings),
+        ComposableNode(
+            package='nav2_behaviors',
+            plugin='behavior_server::BehaviorServer',
+            name='behavior_server',
+            parameters=[params_file],
+            remappings=remappings + ([('cmd_vel', velocity_input)] if full_navigation else [])),
+        ComposableNode(
+            package='nav2_bt_navigator',
+            plugin='nav2_bt_navigator::BtNavigator',
+            name='bt_navigator',
+            parameters=[params_file],
+            remappings=remappings + full_actions),
+        ComposableNode(
+            package='nav2_waypoint_follower',
+            plugin='nav2_waypoint_follower::WaypointFollower',
+            name='waypoint_follower',
+            parameters=[params_file],
+            remappings=remappings),
+        ComposableNode(
+            package='nav2_velocity_smoother',
+            plugin='nav2_velocity_smoother::VelocitySmoother',
+            name='velocity_smoother',
+            parameters=[params_file],
+            remappings=remappings +
+                       [('cmd_vel', velocity_input), ('cmd_vel_smoothed', velocity_output)]),
+        ComposableNode(
+            package='nav2_lifecycle_manager',
+            plugin='nav2_lifecycle_manager::LifecycleManager',
+            name='lifecycle_manager_navigation',
+            parameters=[{'use_sim_time': use_sim_time,
+                         'autostart': autostart,
+                         'node_names': lifecycle_nodes}]),
+    ]
 
-    return [stdout_linebuf_envvar,
-            declare_namespace_cmd,
-            declare_use_namespace_cmd,
-            declare_use_sim_time_cmd,
-            declare_params_file_cmd,
-            declare_autostart_cmd,
-            declare_container_name_cmd,
-            declare_use_teb_cmd,
-            load_composable_nodes]
+
+def _load_components(context):
+    return [LoadComposableNodes(
+        target_container=(LaunchConfiguration('namespace'), LaunchConfiguration('container_name')),
+        composable_node_descriptions=composable_nodes(context))]
+
+
+def launch_setup(context):
+    compiled = os.environ.get('need_compile', 'False')
+    package_path = (get_package_share_directory('navigation') if compiled == 'True'
+                    else '/home/ubuntu/ros2_ws/src/navigation')
+    return [
+        SetEnvironmentVariable('RCUTILS_LOGGING_BUFFERED_STREAM', '1'),
+        DeclareLaunchArgument('namespace', default_value=''),
+        DeclareLaunchArgument('use_namespace', default_value='false'),
+        DeclareLaunchArgument('use_sim_time', default_value='false'),
+        DeclareLaunchArgument('params_file', default_value=os.path.join(package_path, 'config/nav2_params.yaml')),
+        DeclareLaunchArgument('autostart', default_value='true'),
+        DeclareLaunchArgument('container_name', default_value='nav2_container'),
+        DeclareLaunchArgument('use_teb', default_value='false'),
+        OpaqueFunction(function=_load_components),
+    ]
+
 
 def generate_launch_description():
-    return LaunchDescription([
-        OpaqueFunction(function = launch_setup)
-    ])
+    return LaunchDescription([OpaqueFunction(function=launch_setup)])
+
 
 if __name__ == '__main__':
-    # 创建一个LaunchDescription对象(create a LaunchDescription object)
-    ld = generate_launch_description()
-
     ls = LaunchService()
-    ls.include_launch_description(ld)
+    ls.include_launch_description(generate_launch_description())
     ls.run()

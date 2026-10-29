@@ -1,0 +1,186 @@
+"""Real FULL facade, gate and transport with graph/ROS messages/network doubled."""
+
+import json
+import queue
+import threading
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from helpers import ROOT, topics
+import sys
+for relative in ('robot_agent', 'driver/controller', 'driver/ros_robot_controller'):
+    sys.path.insert(0, str(ROOT / 'ros2_ws/src' / relative))
+
+from controller.navigation_gate import NavigationGate
+from robot_mqtt_gateway.full_ros import FullRos
+from robot_mqtt_gateway.full_transport import FullMqttTransport
+from ros_robot_controller.motor_watchdog import MotorWatchdog, ZERO
+
+
+class FullTransportTests(unittest.TestCase):
+    def setUp(self):
+        self.transport = FullMqttTransport.__new__(FullMqttTransport)
+        self.transport.ready = self.transport.connected = True
+        self.transport.epoch = 1
+        self.transport.gate = threading.RLock()
+        self.transport.events = queue.Queue(maxsize=128)
+        self.transport.client = Mock()
+        self.transport.topics = topics('hsmibot/v2')
+        self.msg = SimpleNamespace(topic=self.transport.topics['COMMAND'],
+            payload=b'{}', qos=1, retain=False, mid=1,
+            properties=SimpleNamespace(MessageExpiryInterval=1))
+
+    def test_missing_or_unbounded_mqtt_delivery_expiry_cannot_renew(self):
+        for value in (None, 0, 2, 120, True):
+            self.msg.properties.MessageExpiryInterval = value
+            self.transport.on_message(self.transport.client, None, self.msg)
+            self.assertIsNone(self.transport.pop())
+        self.assertEqual(self.transport.client.ack.call_count, 5)
+
+    def test_bounded_fresh_delivery_uses_existing_engine_event(self):
+        self.transport.on_message(self.transport.client, None, self.msg)
+        self.assertEqual(self.transport.pop(), (self.msg.topic, b'{}', 1, False, 1, 1))
+
+    def test_stalled_local_queue_fences_transport(self):
+        with patch('robot_mqtt_gateway.full_transport.time.monotonic', return_value=100):
+            self.transport.on_message(self.transport.client, None, self.msg)
+        with patch('robot_mqtt_gateway.full_transport.time.monotonic', return_value=100.251):
+            self.assertIsNone(self.transport.pop())
+        self.assertFalse(self.transport.ready)
+        self.transport.client.disconnect.assert_called_once()
+
+    def test_result_ack_does_not_need_new_wire_properties(self):
+        self.msg.topic = self.transport.topics['RESULT_ACK']
+        self.msg.properties = None
+        self.transport.on_message(self.transport.client, None, self.msg)
+        self.assertIsNotNone(self.transport.pop())
+
+
+class FullRosTests(unittest.TestCase):
+    def setUp(self):
+        self.node = Mock()
+        self.nodes = [(name, '/') for name in ('robot_mqtt_gateway_full',
+            'robot_agent_nav2_adapter', 'minimal_motor_bridge', 'ros_robot_controller',
+            'velocity_smoother', 'bt_navigator', 'controller_server', 'behavior_server')]
+        self.node.get_node_names_and_namespaces.side_effect = lambda: self.nodes
+        def info(name):
+            return SimpleNamespace(node_name=name, node_namespace='/')
+        self.pubs = {topic: [info(name)] for topic, name in (
+            ('/full/execution_lease', 'robot_mqtt_gateway_full'),
+            ('/full/cmd_vel_smoothed', 'velocity_smoother'),
+            ('/full/set_motor', 'minimal_motor_bridge'),
+            ('/full/motor_status', 'minimal_motor_bridge'),
+            ('/full/navigate_to_pose/_action/status', 'bt_navigator'))}
+        self.pubs['/full/cmd_vel_nav'] = [info('controller_server'), info('behavior_server')]
+        self.subs = {topic: [info(name)] for topic, name in (
+            ('/full/execution_lease', 'minimal_motor_bridge'),
+            ('/full/set_motor', 'ros_robot_controller'),
+            ('/full/cmd_vel_nav', 'velocity_smoother'))}
+        self.node.get_publishers_info_by_topic.side_effect = lambda topic: self.pubs.get(topic, [])
+        self.node.get_subscriptions_info_by_topic.side_effect = lambda topic: self.subs.get(topic, [])
+        self.clients = {'robot_agent_nav2_adapter': [('/full/navigate_to_pose/_action/send_goal', [])]}
+        self.node.get_client_names_and_types_by_node.side_effect = lambda name, ns: self.clients.get(name, [])
+        self.adapter = Mock()
+        self.ros = FullRos(self.node, SimpleNamespace, self.adapter)
+        self.status()
+
+    def status(self):
+        self.ros.status = dict(deadline=time.monotonic() + 0.3, execution=None,
+                               faulted=False, graph_ready=True)
+
+    def test_exact_owner_graph_admitted(self):
+        self.assertTrue(self.ros.ready())
+
+    def test_duplicate_gateway_or_legacy_agent_blocks(self):
+        self.nodes.append(('robot_mqtt_gateway_full', '/'))
+        self.assertFalse(self.ros.ready())
+        self.nodes.pop()
+        self.nodes.append(('robot_agent_wait_only_test', '/'))
+        self.assertFalse(self.ros.ready())
+
+    def test_unrelated_velocity_or_motor_writer_blocks(self):
+        for topic in ('/full/cmd_vel_smoothed', '/full/set_motor', '/full/cmd_vel_nav'):
+            self.pubs[topic].append(SimpleNamespace(node_name='terminal', node_namespace='/'))
+            self.assertFalse(self.ros.ready())
+            self.pubs[topic].pop()
+
+    def test_execution_fault_blocks_admission_but_not_graph_observation(self):
+        self.ros.execution.faulted = True
+        self.assertFalse(self.ros.ready())
+        self.assertTrue(self.ros.graph_ready())
+
+    def test_humble_behavior_plugins_each_publish_without_blocking(self):
+        info = lambda name: SimpleNamespace(node_name=name, node_namespace='/')
+        self.pubs['/full/cmd_vel_nav'] = [info('controller_server')] + [info('behavior_server')] * 5
+        self.assertTrue(self.ros.ready())
+        self.pubs['/full/cmd_vel_nav'].append(info('teleop'))
+        self.assertFalse(self.ros.ready())
+
+    def test_bt_navigator_relay_allowed_only_while_goal_pose_is_unfed(self):
+        self.clients['bt_navigator'] = [('/full/navigate_to_pose/_action/send_goal', []),
+                                        ('/full/disabled_navigate_through_poses/_action/send_goal', [])]
+        self.assertTrue(self.ros.ready())
+        self.pubs['/full/disabled_goal_pose'] = [SimpleNamespace(node_name='rviz', node_namespace='/')]
+        self.assertFalse(self.ros.ready())
+
+    def test_rviz_client_on_full_action_blocks(self):
+        self.nodes.append(('rviz2', '/'))
+        self.clients['rviz2'] = [('/full/navigate_to_pose/_action/send_goal', [])]
+        self.assertFalse(self.ros.ready())
+
+    def test_stale_bridge_status_or_watchdog_fault_blocks(self):
+        self.ros.status['deadline'] = 0
+        self.assertFalse(self.ros.ready())
+        self.status()
+        self.ros.status['faulted'] = True
+        self.assertFalse(self.ros.ready())
+
+    def test_pending_nav2_acceptance_grants_no_motor_lease(self):
+        self.ros.active = dict(step_id='step')
+        self.adapter.has_active_goal.return_value = False
+        self.ros.renew('step', 2)
+        self.ros.lease.publish.assert_not_called()
+
+    def test_cancel_reaches_actual_gate_and_driver_zero_before_action_cancel(self):
+        writes = []
+        driver = MotorWatchdog(writes.append)
+        # Exercise the existing chassis conversion using only message-class doubles.
+        import importlib
+        modules = {'ros_robot_controller_msgs': SimpleNamespace(),
+                   'ros_robot_controller_msgs.msg': SimpleNamespace(MotorState=SimpleNamespace,
+                                                                    MotorsState=SimpleNamespace)}
+        with patch.dict(sys.modules, modules):
+            sys.modules.pop('controller.mecanum', None)
+            chassis = importlib.import_module('controller.mecanum').MecanumChassis()
+        def motor_command(x, y, z):
+            msg = chassis.set_velocity(x, y, z)
+            driver.command([[state.id, state.rps] for state in msg.data])
+        gate = NavigationGate(motor_command)
+        self.ros.lease.publish.side_effect = lambda msg: gate.lease(json.loads(msg.data))
+        entered, release = threading.Event(), threading.Event()
+        def move(**params):
+            entered.set()
+            release.wait(1)
+            return SimpleNamespace(success=False)
+        cancelled, cancel_writes = threading.Event(), []
+        def cancel(**params):
+            cancel_writes.append(writes[-1])
+            cancelled.set()
+        self.adapter.move_to_point.side_effect = move
+        self.adapter.cancel_current_goal.side_effect = cancel
+        self.ros.dispatch(dict(workflow_id='owned', step_id='step', params={}))
+        self.assertTrue(entered.wait(1))
+        self.ros.renew('step', 2)
+        gate.velocity(0.2, 0.0, 0.5)
+        self.assertNotEqual(writes[-1], ZERO)
+        self.ros.stop('step', fault=True)
+        self.assertEqual(writes[-1], ZERO)
+        self.assertTrue(cancelled.wait(1))
+        self.assertEqual(cancel_writes, [ZERO])
+        gate.velocity(0.2, 0, 0)
+        self.assertEqual(writes[-1], ZERO)
+        release.set()
+        self.ros.execution.thread.join(1)
+        self.assertTrue(self.ros.faulted)
