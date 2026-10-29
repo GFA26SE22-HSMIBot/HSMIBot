@@ -107,7 +107,7 @@ def inspect_ack(directory, namespace, ids):
             db.row_factory = sqlite3.Row
             db.execute('PRAGMA query_only=ON')
             if dict(db.execute('SELECT key,value FROM metadata')) != dict(
-                    version='1', namespace=namespace, robot='hsmibot'):
+                    version='2', namespace=namespace, robot='hsmibot'):
                 raise ValueError('JOURNAL_NAMESPACE_MISMATCH')
             rows = db.execute('SELECT * FROM commands WHERE id=? OR (workflow=? AND step=?)', ids).fetchall()
             if len(rows) != 1:
@@ -117,13 +117,13 @@ def inspect_ack(directory, namespace, ids):
                 raise ValueError('JOURNAL_SCOPE_MISMATCH')
             command = decode(row['command'])
             validate(command, 'COMMAND')
-            if ([command[key] for key in ('commandId', 'workflowRunId', 'stepRunId')] != ids or
+            if ([command[key] for key in ('commandId', 'missionId', 'missionStepId')] != ids or
                     fingerprint(command) != row['fingerprint']):
                 raise ValueError('JOURNAL_COMMAND_CONFLICT')
             result = decode(row['result']) if row['result'] else None
             if result is not None:
                 validate(result, 'STEP_RESULT')
-                if [result[key] for key in ('commandId', 'workflowRunId', 'stepRunId')] != ids:
+                if [result[key] for key in ('commandId', 'missionId', 'missionStepId')] != ids:
                     raise ValueError('JOURNAL_RESULT_CONFLICT')
             acked = row['state'] == 'ACKED' and result is not None
             return dict(event='C8_JOURNAL_INSPECTED', expected_command_ids=ids,

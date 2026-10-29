@@ -28,7 +28,7 @@ def main(argv=None):
     elif args.directory is None or args.ids is None:
         parser.error('ready/acked require --directory and --ids')
     if args.ids is not None and any(not 0 < value <= 9223372036854775807 for value in args.ids):
-        parser.error('positive MQTT v1 integer IDs required')
+        parser.error('positive MQTT v2 integer IDs required')
     if args.action == 'acked' and not args.namespace:
         parser.error('acked requires --namespace')
     try:

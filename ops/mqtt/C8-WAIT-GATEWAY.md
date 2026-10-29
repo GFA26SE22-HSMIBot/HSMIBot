@@ -47,37 +47,37 @@ one-second transit margin; no separate execution timing protocol was added.
 
 SUCCEEDED requires the actual correlated ROS StepResult, the exact WAIT output,
 and at least one monotonic second since dispatch. Agent FAILED preserves its
-error text, trimmed/bounded to the v1 limit of 256 Unicode code points; MQTT
+error text, trimmed/bounded to the contract limit of 256 Unicode code points; MQTT
 failure output is null. Arbitrary errors are not printed in Gateway diagnostics.
 Gateway-generated uncertainty/timeout errors are explicit failures, never claims
 that the Agent completed. Late/duplicate results cannot replace a cached outcome.
 
 ## Exact contracts and ownership
 
-Canonical sources: [MQTT v1 contract](../../docs/contracts/mqtt-v1/robot-gateway-mqtt-v1.md)
-and [schema](../../docs/contracts/mqtt-v1/mqtt-v1.schema.json), unchanged byte-for-byte.
+Canonical sources: [MQTT v2 contract](../../docs/contracts/mqtt-v2/robot-gateway-mqtt-v2.md)
+and [schema](../../docs/contracts/mqtt-v2/mqtt-v2.schema.json), unchanged byte-for-byte.
 
-| Topic under `hsmibot/v1/robots/hsmibot/` | Gateway operation |
+| Topic under `hsmibot/v2/robots/hsmibot/` | Gateway operation |
 | --- | --- |
 | `commands` | Subscribe COMMAND, only CONDITION/WAIT, `input:{"duration_seconds":1}` |
 | `command-acks` | Publish COMMAND_ACK, `status:"RECEIVED"` after durable receipt |
 | `step-results` | Publish actual mapped STEP_RESULT, SUCCEEDED or FAILED, durable before publication |
 | `result-acks` | Subscribe RESULT_ACK, `status:"ACCEPTED"`; commit before inbound PUBACK |
 
-Every message preserves integer `commandId`, `workflowRunId`, `stepRunId`, plus
+Every message preserves integer `commandId`, `missionId`, `missionStepId`, plus
 schemaVersion 1 and robotId `hsmibot`. ROS uses the existing five-field request
 `workflow_id,step_id,type,action,params`; private ROS string IDs are stored in the
 journal, including a random step suffix. Actual Agent result fields are
 `workflow_id,step_id,status,output,error`. No new ROS message type is introduced.
 
-Duplicates re-ACK and replay the identical cached result as specified by v1;
+Duplicates re-ACK and replay the identical cached result as specified by the contract;
 they never execute again. Expired new, malformed, unsupported, wrong-scope or
 unauthorized commands receive no application ACK/result. Conflicting reuse is
 rejected. ACKED tombstones survive forever. Lost RESULT_ACK retries keep identical
 payloads through reconnect/restart; ambiguous restart intent is never rerun.
 
 Use the existing robot principal `hsmibot-robot`, TLS hostname
-`hsmibot.tailefcec3.ts.net:8883`, prefix `hsmibot/v1`, and the same canonical Backend
+`hsmibot.tailefcec3.ts.net:8883`, prefix `hsmibot/v2`, and the same canonical Backend
 database. Broker ACL/exclusive credential custody remain external authority:
 MQTT does not disclose publishing username in COMMAND. Do not run the C7 Mock,
 historical Gateway, another Agent or another MQTT consumer using that identity.
@@ -101,7 +101,7 @@ execution and WAIT-only admission contracts required no changes.
 | Gateway ready and owned | `Journal` holds an exclusive same-directory flock; `__main__.py` samples transport SUBACK readiness and `RosBridge.ready()` on its existing node. Stdout alone lacked freshness and process identity. C8 now opts into `--observation-dir /tmp/c8-observation`, with exclusive 0700 directory creation and atomic 0600 `status.json` replacement. No new DDS participant. |
 | Agent actually started | `wait_only_test_node.instance_lock()` writes PID + `/proc` start tick before ROS init. `c8_agent_owner.py observe` now requires the lock to be held, matching PID/start/entrypoint and a stable pidfd. This proves process observation, not ROS readiness; the exact Gateway graph is the readiness gate. |
 | Agent actually terminated | Old `down` only requested SIGTERM, and status exit 2 conflated missing/stale/error states. New `observe` retains its pidfd through natural exit; `down --pid PID --start START` sends SIGTERM to that retained, revalidated identity and polls to a finite deadline. Only `OWNED_WAIT_AGENT_EXIT_CONFIRMED` and successful observer completion prove exit. It cannot obtain another parent's exit code. |
-| RESULT_ACK received and committed | `Engine.receive` validates the exact v1 RESULT_ACK, then `Journal.acknowledge` checks all three IDs and existing result and commits `ACKED` before inbound PUBACK. New `c8_observe.py acked` inspects this state after stop without constructing a writer or recovery Engine. The schema does not retain the original ACK envelope, timestamp or MQTT principal. Backend outbound ACK evidence must be matched live. |
+| RESULT_ACK received and committed | `Engine.receive` validates the exact v2 RESULT_ACK, then `Journal.acknowledge` checks all three IDs and existing result and commits `ACKED` before inbound PUBACK. New `c8_observe.py acked` inspects this state after stop without constructing a writer or recovery Engine. The schema does not retain the original ACK envelope, timestamp or MQTT principal. Backend outbound ACK evidence must be matched live. |
 | Gateway stopped | Existing SIGTERM finally block closes Engine, transport, node, ROS and journal. A successful Compose stop request alone does not prove this. Capture exact container ID + start time, bounded `docker wait`, then validate allowlisted terminal metadata with `c8_observe.py gateway-exited`; require exited/PID 0/exit 0/no OOM/no restart/no engine error. This metadata must be captured live. |
 | Failure/uncertainty | Existing FAILED result, REVIEW, UNCONFIRMED, diagnostics and fixed runtime exit codes remain. New observation failures return 2, never an execution/exit claim. Cleanup attempts every owned close and preserves an earlier execution exception; cleanup failure during a normal stop makes the stop unsuccessful. No process restart or command retry is introduced. |
 
@@ -220,10 +220,10 @@ export HSMIBOT_C8_DDS_FILE="$PWD/ops/mqtt/cyclonedds.c8.xml"
 : "${HSMIBOT_C8_PASSWORD_FILE:?absolute existing robot client password-file path}"
 : "${HSMIBOT_ROS_BASE_IMAGE:?approved immutable ARM64 ROS image digest}"
 : "${C8_COMMAND_ID:?actual newly committed Backend commandId}"
-: "${C8_WORKFLOW_RUN_ID:?actual Backend workflowRunId}"
-: "${C8_STEP_RUN_ID:?actual Backend stepRunId}"
+: "${C8_MISSION_ID:?actual Backend missionId}"
+: "${C8_MISSION_STEP_ID:?actual Backend missionStepId}"
 export HSMIBOT_C8_CA_FILE HSMIBOT_C8_PASSWORD_FILE HSMIBOT_ROS_BASE_IMAGE
-export C8_COMMAND_ID C8_WORKFLOW_RUN_ID C8_STEP_RUN_ID
+export C8_COMMAND_ID C8_MISSION_ID C8_MISSION_STEP_ID
 ```
 
 Operator provisions the C8 state directory 0700 owned by 10001:10001, nonsecret
@@ -252,7 +252,7 @@ import json, os
 from pathlib import Path
 config = json.loads(Path('ops/mqtt/gateway.c8.json.example').read_text())
 config['expected_command_ids'] = [int(os.environ[key]) for key in
-    ('C8_COMMAND_ID', 'C8_WORKFLOW_RUN_ID', 'C8_STEP_RUN_ID')]
+    ('C8_COMMAND_ID', 'C8_MISSION_ID', 'C8_MISSION_STEP_ID')]
 Path(os.environ['C8_CONFIG_DRAFT']).write_text(json.dumps(config, indent=2) + '\n')
 PY
 sudo install -m 0644 -o 10001 -g 10001 "$C8_CONFIG_DRAFT" "$HSMIBOT_C8_CONFIG_FILE"
@@ -266,7 +266,7 @@ The draft stays disabled until the operator edits it after verification. No
 credential is generated, read or copied by these commands.
 
 Prepare external config from `gateway.c8.json.example`, explicitly set
-`expected_command_ids:[commandId,workflowRunId,stepRunId]` as JSON integers, and only
+`expected_command_ids:[commandId,missionId,missionStepId]` as JSON integers, and only
 after all gates set `enabled:true`. Use `authority-review.json.example` for the
 existing exact review shape, real broker host and validity <=24 hours; each boolean
 must be independently verified before setting true. No blanket auto-attestation.
@@ -334,7 +334,7 @@ foreground from the repo; do not repeat the command after failure:
 
 ```sh
 : "${C8_EVIDENCE_DIR:?fresh nonexistent absolute evidence directory}"
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ros2_ws/src/robot_mqtt_gateway python3 -B ops/mqtt/c8_run.py run --live-approved --ros-container "$C8_ROS_CONTAINER_ID" --gateway-container "$C8_GATEWAY_CONTAINER_ID" --ids "$C8_COMMAND_ID" "$C8_WORKFLOW_RUN_ID" "$C8_STEP_RUN_ID" --evidence-dir "$C8_EVIDENCE_DIR"
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ros2_ws/src/robot_mqtt_gateway python3 -B ops/mqtt/c8_run.py run --live-approved --ros-container "$C8_ROS_CONTAINER_ID" --gateway-container "$C8_GATEWAY_CONTAINER_ID" --ids "$C8_COMMAND_ID" "$C8_MISSION_ID" "$C8_MISSION_STEP_ID" --evidence-dir "$C8_EVIDENCE_DIR"
 ```
 
 The launcher owns one local flock, verifies exact full container IDs, requires the
@@ -394,7 +394,7 @@ the owner; no automatic escalation, chmod/chown, runtime restart or journal copy
 is performed by the launcher. Preserve DB/WAL/SHM and refuse pending WAL as above:
 
 ```sh
-PYTHONPATH=ros2_ws/src/robot_mqtt_gateway python3 -B ops/mqtt/c8_observe.py acked --directory "$HSMIBOT_C8_STATE_DIR" --namespace 'hsmibot.tailefcec3.ts.net:8883/hsmibot/v1' --ids "$C8_COMMAND_ID" "$C8_WORKFLOW_RUN_ID" "$C8_STEP_RUN_ID"
+PYTHONPATH=ros2_ws/src/robot_mqtt_gateway python3 -B ops/mqtt/c8_observe.py acked --directory "$HSMIBOT_C8_STATE_DIR" --namespace 'hsmibot.tailefcec3.ts.net:8883/hsmibot/v2' --ids "$C8_COMMAND_ID" "$C8_MISSION_ID" "$C8_MISSION_STEP_ID"
 ```
 
 The coordinator supplies three separate private 0600 files containing its actual

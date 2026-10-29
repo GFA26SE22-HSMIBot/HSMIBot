@@ -51,9 +51,9 @@ Compose describes **only** Broker, in project `hsmibot-c6-broker`. It has:
 
 ## Contract and exact ACL
 
-The authoritative [Backend v1 contract](../../../docs/contracts/mqtt-v1/robot-gateway-mqtt-v1.md)
-and [schema](../../../docs/contracts/mqtt-v1/mqtt-v1.schema.json) are unchanged.
-Prefix is exactly `hsmibot/v1/robots/hsmibot/`:
+The authoritative [Backend v2 contract](../../../docs/contracts/mqtt-v2/robot-gateway-mqtt-v2.md)
+and [schema](../../../docs/contracts/mqtt-v2/mqtt-v2.schema.json) are unchanged.
+Prefix is exactly `hsmibot/v2/robots/hsmibot/`:
 
 | Suffix | Type | `hsmibot-backend-active` | `hsmibot-robot` | `hsmibot-robot-telemetry` |
 | --- | --- | --- | --- | --- |
@@ -61,7 +61,7 @@ Prefix is exactly `hsmibot/v1/robots/hsmibot/`:
 | `command-acks` | COMMAND_ACK / RECEIVED | subscribe | publish | — |
 | `step-results` | STEP_RESULT / SUCCEEDED or FAILED | subscribe | publish | — |
 | `result-acks` | RESULT_ACK / ACCEPTED | publish | subscribe | — |
-| `cancels` | CANCEL ([extension](../../../docs/contracts/mqtt-v1/mqtt-v1-extensions.md)) | publish | subscribe | — |
+| `cancels` | CANCEL ([extension](../../../docs/contracts/mqtt-v2/robot-gateway-mqtt-v2.md)) | publish | subscribe | — |
 | `telemetry` | TELEMETRY, QoS 0 | subscribe | — | publish |
 
 The entrypoint and preflight now require exactly these **three** password records; add the telemetry
@@ -246,7 +246,7 @@ secret-file/public-CA/truststore paths and exact topic prefix. `C6_CLIENT_*` nam
 are not invented Spring Boot property bindings. The supplied Backend snapshot
 omits its actual configuration/runbook, so map these values to that Backend's
 real settings with its owner; confirm its TLS URI syntax and truststore integration.
-`MQTT_TOPIC_PREFIX=hsmibot/v1` is explicitly named by the supplied contract.
+`MQTT_TOPIC_PREFIX=hsmibot/v2` is explicitly named by the supplied contract.
 
 | Developer platform | Broker location | Client-specific requirement |
 | --- | --- | --- |

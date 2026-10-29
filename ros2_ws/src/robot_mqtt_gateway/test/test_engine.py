@@ -100,7 +100,7 @@ class EngineTests(GatewayCase):
 
     def test_conflicting_command_id_and_step_ownership_are_rejected(self):
         self.receive()
-        for changes in (dict(workflowRunId=99),dict(stepRunId=99),dict(expiresAt='2099-01-01T00:00:00Z'),
+        for changes in (dict(missionId=99),dict(missionStepId=99),dict(expiresAt='2099-01-01T00:00:00Z'),
                         dict(commandId=2)):
             with self.subTest(changes=changes),self.assertRaises(Rejected):self.receive(dict(self.cmd,**changes))
         self.assertEqual(len(self.journal.rows('RECEIVED')),1)
@@ -176,7 +176,7 @@ class EngineTests(GatewayCase):
     def test_restart_ambiguous_receipt_and_inflight_never_rerun(self):
         for dispatched in (False,True):
             with self.subTest(dispatched=dispatched):
-                self.cmd=command(self.clock,commandId=10+int(dispatched),stepRunId=10+int(dispatched))
+                self.cmd=command(self.clock,commandId=10+int(dispatched),missionStepId=10+int(dispatched))
                 self.receive()
                 if dispatched:self.engine.tick()
                 count=len(self.ros.requests)
@@ -203,7 +203,7 @@ class EngineTests(GatewayCase):
         self.engine.tick()
         self.clock.advance(1)
         self.engine.ros_result(canonical(self.success()))
-        for changes in (dict(commandId=99),dict(workflowRunId=99),dict(stepRunId=99)):
+        for changes in (dict(commandId=99),dict(missionId=99),dict(missionStepId=99)):
             with self.assertRaises(Rejected):self.receive(dict(result_ack(self.cmd),**changes),kind='RESULT_ACK')
         self.assertEqual(self.journal.get(1)['state'],'RESULT')
         self.receive(result_ack(self.cmd),kind='RESULT_ACK')

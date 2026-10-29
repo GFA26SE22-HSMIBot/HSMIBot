@@ -26,8 +26,8 @@ class Clock:
 
 
 def command(clock, **changes):
-    result = dict(schemaVersion=1, type='COMMAND', robotId='hsmibot', commandId=1,
-                  workflowRunId=2, stepRunId=3, stepType='CONDITION', action='WAIT',
+    result = dict(schemaVersion=2, type='COMMAND', robotId='hsmibot', commandId=1,
+                  missionId=2, missionStepId=3, stepType='CONDITION', action='WAIT',
                   input={'duration_seconds': 1},
                   expiresAt=datetime.fromtimestamp(clock.wall + 30, timezone.utc).isoformat().replace('+00:00', 'Z'))
     result.update(changes)
@@ -35,7 +35,7 @@ def command(clock, **changes):
 
 
 def result_ack(value):
-    return {**{key: value[key] for key in ('schemaVersion', 'robotId', 'commandId', 'workflowRunId', 'stepRunId')},
+    return {**{key: value[key] for key in ('schemaVersion', 'robotId', 'commandId', 'missionId', 'missionStepId')},
             'type': 'RESULT_ACK', 'status': 'ACCEPTED'}
 
 
@@ -88,7 +88,7 @@ class GatewayCase(unittest.TestCase):
         self.directory.chmod(0o700)
         self.config = Config(True, 'broker.staging.example', 8883, str(self.directory/'ca.pem'),
             'hsmibot-robot', str(self.directory/'password'), 'hsmibot-robot',
-            'hsmibot/v1', str(self.directory), str(self.directory/'review.json'))
+            'hsmibot/v2', str(self.directory), str(self.directory/'review.json'))
         self.clock, self.transport, self.ros = Clock(), Transport(), Ros()
         self.authority = SimpleNamespace(permits=lambda: True)
         self.journal = Journal(self.config)

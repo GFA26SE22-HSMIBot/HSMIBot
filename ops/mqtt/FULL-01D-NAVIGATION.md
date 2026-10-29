@@ -5,7 +5,7 @@ No containers, ROS nodes, drivers, Gateway, Backend or physical devices were
 started by this change. Motor power remains disconnected. A separate explicit
 approval is required before running any live commands below.
 
-The C8 WAIT entrypoint, canonical v1 schema, examples, tests and evidence remain
+The C8 WAIT entrypoint, canonical v2 schema, examples, tests and evidence remain
 in place. `python -m robot_mqtt_gateway` still accepts only WAIT. The separate
 `python -m robot_mqtt_gateway.full_runtime` requires `profile: full_navigation`
 and an explicitly enabled private configuration. The example is disabled and
@@ -88,9 +88,9 @@ watchdogs do not replace a physical emergency motor-power cutoff.**
 
 ## Required Backend integration (not implemented in this repository)
 
-The supplied canonical MQTT v1 contract is **WAIT-only** and explicitly has no
+The supplied canonical MQTT v2 contract is **WAIT-only** and explicitly has no
 NAVIGATE or cancellation shape. This Robot profile is an opt-in extension
-proposal using the same v1 common envelope, topics, IDs, auth, receipt ACK,
+proposal using the same v2 common envelope, topics, IDs, auth, receipt ACK,
 failure result and RESULT_ACK. It must not be represented as an already agreed
 or verified Backend contract. No Backend source or canonical WAIT schema was
 changed. Required integration before enabling FULL:
@@ -118,7 +118,7 @@ changed. Required integration before enabling FULL:
    expiry, in-transit duplicates can still extend stopping after Backend death
    or cancellation: allow conservatively about four seconds through broker,
    local queue, Backend lease, bridge and RRC timeouts under normal scheduling.
-   There is no immediate MQTT cancel message in existing v1. A future immediate
+   v1 had no immediate MQTT cancel message; v2 adds CANCEL. A future immediate
    remote cancel requires a separately agreed contract; do not claim it exists.
 4. Persist `STEP_RESULT SUCCEEDED` with exactly
    `output: {"action":"MOVE_TO_POINT"}, error: null`. Failures (including

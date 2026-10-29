@@ -120,7 +120,7 @@ class TelemetryState:
         navigation, _ = self._fresh(self.navigation, NAVIGATION_FRESH_SECONDS)
         if pose is not None:
             pose = dict(pose, ageMs=int(age * 1000))
-        value = dict(schemaVersion=1, type='TELEMETRY', robotId='hsmibot', bootId=boot_id,
+        value = dict(schemaVersion=2, type='TELEMETRY', robotId='hsmibot', bootId=boot_id,
                      sequence=sequence, sentAt=instant(wall), pose=pose,
                      batteryMillivolts=battery, navigation=navigation)
         canonical(value)

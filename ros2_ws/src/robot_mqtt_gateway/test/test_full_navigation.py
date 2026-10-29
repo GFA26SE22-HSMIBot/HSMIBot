@@ -74,7 +74,7 @@ class ParametersTests(unittest.TestCase):
     def test_full_envelope_keeps_strict_ids_and_ack_shapes(self):
         from helpers import Clock
         nav = command(Clock(), stepType='NAVIGATE', action='MOVE_TO_POINT', input=self.params)
-        for key in ('commandId', 'workflowRunId', 'stepRunId'):
+        for key in ('commandId', 'missionId', 'missionStepId'):
             for value in (True, '1', 1.0, 0, 2**63):
                 with self.assertRaises(Rejected):
                     full_protocol.validate(dict(nav, **{key: value}))
@@ -284,7 +284,7 @@ class FullEngineTests(GatewayCase):
     def test_second_command_rejected_while_one_execution_owns_motion(self):
         self.dispatch()
         with self.assertRaises(Rejected):
-            self.receive(dict(self.cmd, commandId=2, stepRunId=4))
+            self.receive(dict(self.cmd, commandId=2, missionStepId=4))
         self.assertIsNone(self.journal.get(2))
 
     def test_slow_durable_receipt_cannot_extend_backend_authority(self):

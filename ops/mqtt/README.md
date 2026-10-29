@@ -8,7 +8,7 @@ It reuses this implementation with a separate host/loopback staging profile.
 C8-LIVE remains NO-GO pending its explicit preflight gates and separate approval.
 The C5 bridge template and historical notes below are retained.
 
-C5 implements the Robot half of the supplied [Backend MQTT v1 contract](../../docs/contracts/mqtt-v1/robot-gateway-mqtt-v1.md).
+C5 implements the Robot half of the supplied [Backend MQTT v2 contract](../../docs/contracts/mqtt-v2/robot-gateway-mqtt-v2.md).
 The independent package is [`robot_mqtt_gateway`](../../ros2_ws/src/robot_mqtt_gateway).
 It uses **paho-mqtt 2.1.0**, MQTT 5 over verified TLS/TCP on 8883, and
 **jsonschema 4.19.2** with the unchanged Backend schema. All Python dependencies
@@ -30,22 +30,22 @@ startup on this host.
 
 All four topics use QoS **1**, retain **false**, UTF-8 JSON <=4096 bytes.
 Subscriptions preserve the retain bit and request no retained replay. No Last Will
-is configured. Default prefix is `hsmibot/v1`; prefix changes require coordinated
+is configured. Default prefix is `hsmibot/v2`; prefix changes require coordinated
 Backend, Gateway and exact ACL changes plus explicit journal namespace transition.
 
 | Exact topic | Gateway role | Exact type / extra fields |
 | --- | --- | --- |
-| `hsmibot/v1/robots/hsmibot/commands` | subscribe | `COMMAND`, `stepType:"CONDITION"`, `action:"WAIT"`, `input:{"duration_seconds":1}`, `expiresAt` UTC RFC3339 |
-| `hsmibot/v1/robots/hsmibot/command-acks` | publish | `COMMAND_ACK`, `status:"RECEIVED"` |
-| `hsmibot/v1/robots/hsmibot/step-results` | publish | `STEP_RESULT`, `status:"SUCCEEDED"`, `output:{"duration_seconds":1}`, `error:null`; or `status:"FAILED"`, `output:null`, nonblank `error` <=256 Unicode code points |
-| `hsmibot/v1/robots/hsmibot/result-acks` | subscribe | `RESULT_ACK`, `status:"ACCEPTED"` |
+| `hsmibot/v2/robots/hsmibot/commands` | subscribe | `COMMAND`, `stepType:"CONDITION"`, `action:"WAIT"`, `input:{"duration_seconds":1}`, `expiresAt` UTC RFC3339 |
+| `hsmibot/v2/robots/hsmibot/command-acks` | publish | `COMMAND_ACK`, `status:"RECEIVED"` |
+| `hsmibot/v2/robots/hsmibot/step-results` | publish | `STEP_RESULT`, `status:"SUCCEEDED"`, `output:{"duration_seconds":1}`, `error:null`; or `status:"FAILED"`, `output:null`, nonblank `error` <=256 Unicode code points |
+| `hsmibot/v2/robots/hsmibot/result-acks` | subscribe | `RESULT_ACK`, `status:"ACCEPTED"` |
 
 Every message also contains **only** `schemaVersion:1`, `type`, `robotId:"hsmibot"`,
-`commandId`, `workflowRunId`, `stepRunId`, plus its row's fields. All three IDs are
+`commandId`, `missionId`, `missionStepId`, plus its row's fields. All three IDs are
 positive JSON integers <=9223372036854775807, retained as Python/SQLite 64-bit integers.
 The schema rejects hardware/other actions. Prose validation additionally rejects
 float/bool IDs and duration, duplicate keys, trailing JSON, nonfinite constants,
-non-UTC expiry and unknown fields. The [audit notes](../../docs/contracts/mqtt-v1/robot-port-notes.md)
+non-UTC expiry and unknown fields. The [audit notes](../../docs/contracts/mqtt-v2/robot-gateway-mqtt-v2.md)
 record schema/prose differences and missing external references without modifying
 the supplied Backend files. No NACK, cancel or progress protocol was added.
 
@@ -242,12 +242,12 @@ Dependency/API references: [Paho 2.1.0 release](https://pypi.org/project/paho-mq
 All C5 files are new. Existing Agent, legacy gateway, maps, navigation,
 FULL/MINIMAL planners and their scripts are unchanged.
 
-- `docs/contracts/mqtt-v1/`: supplied `robot-gateway-mqtt-v1.md`,
-  `mqtt-v1.schema.json`, `snapshot.sha256`, and `robot-port-notes.md`.
+- `docs/contracts/mqtt-v2/`: `robot-gateway-mqtt-v2.md`,
+  `mqtt-v2.schema.json` (byte-identical to Backend) and `snapshot.sha256`.
 - `ros2_ws/src/robot_mqtt_gateway/robot_mqtt_gateway/`:
   `__init__.py`, `__main__.py`, `protocol.py`, `config.py`, `journal.py`,
   `engine.py`, `mqtt_transport.py`, `ros_bridge.py`, and exact
-  `schema/mqtt-v1.schema.json` copy.
+  `schema/mqtt-v2.schema.json` copy.
 - `ros2_ws/src/robot_mqtt_gateway/`: `setup.py`, `setup.cfg`, `package.xml`,
   `resource/robot_mqtt_gateway`, `requirements-mqtt.txt`, `requirements-test.txt`.
 - `ros2_ws/src/robot_mqtt_gateway/test/`: `helpers.py`, `test_protocol.py`,

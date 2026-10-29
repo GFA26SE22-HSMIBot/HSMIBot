@@ -75,7 +75,7 @@ def acl_grants(text):
 
 
 def expected_acl():
-    root = 'hsmibot/v1/robots/hsmibot/'
+    root = 'hsmibot/v2/robots/hsmibot/'
     command = {('write', root + 'commands'), ('write', root + 'result-acks'), ('write', root + 'cancels'),
                ('read', root + 'command-acks'), ('read', root + 'step-results')}
     return {'hsmibot-backend-active': command | {('read', root + 'telemetry')},

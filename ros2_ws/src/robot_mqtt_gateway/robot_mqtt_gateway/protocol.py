@@ -10,9 +10,9 @@ import re
 from jsonschema import Draft202012Validator
 
 MAX_BYTES = 4096
-COMMON = ('schemaVersion', 'robotId', 'commandId', 'workflowRunId', 'stepRunId')
+COMMON = ('schemaVersion', 'robotId', 'commandId', 'missionId', 'missionStepId')
 UTC_INSTANT = re.compile(r'(\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2})(\.\d+)?(?:[Zz]|\+00:00)\Z')
-SCHEMA = json.loads((Path(__file__).parent / 'schema/mqtt-v1.schema.json').read_text())
+SCHEMA = json.loads((Path(__file__).parent / 'schema/mqtt-v2.schema.json').read_text())
 Draft202012Validator.check_schema(SCHEMA)
 VALIDATOR = Draft202012Validator(SCHEMA)
 
@@ -75,11 +75,14 @@ def validate(value, expected_type=None):
     try:
         if next(VALIDATOR.iter_errors(value), None) is not None:
             raise Rejected('SCHEMA_REJECTED')
-        for key in ('schemaVersion', 'commandId', 'workflowRunId', 'stepRunId'):
+        for key in ('schemaVersion', 'commandId', 'missionId', 'missionStepId'):
             if type(value[key]) is not int:
                 raise Rejected('JSON_INTEGER_REQUIRED')
         if expected_type is not None and value['type'] != expected_type:
             raise Rejected('TOPIC_TYPE_MISMATCH')
+        # The shared v2 schema also covers navigation, CANCEL and TELEMETRY; this profile is WAIT only.
+        if value['type'] in ('CANCEL', 'TELEMETRY') or (value['type'] == 'COMMAND' and value['action'] != 'WAIT'):
+            raise Rejected('WAIT_PROFILE_ONLY')
         if value['type'] == 'COMMAND':
             if type(value['input']['duration_seconds']) is not int:
                 raise Rejected('JSON_INTEGER_REQUIRED')

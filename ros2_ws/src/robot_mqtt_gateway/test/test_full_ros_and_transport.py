@@ -27,7 +27,7 @@ class FullTransportTests(unittest.TestCase):
         self.transport.gate = threading.RLock()
         self.transport.events = queue.Queue(maxsize=128)
         self.transport.client = Mock()
-        self.transport.topics = topics('hsmibot/v1')
+        self.transport.topics = topics('hsmibot/v2')
         self.msg = SimpleNamespace(topic=self.transport.topics['COMMAND'],
             payload=b'{}', qos=1, retain=False, mid=1,
             properties=SimpleNamespace(MessageExpiryInterval=1))

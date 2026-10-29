@@ -1,6 +1,6 @@
 # Live rollout: CANCEL, TELEMETRY and attended MOVE_TO_POINT
 
-Contract: [MQTT v1 extension](../../docs/contracts/mqtt-v1/mqtt-v1-extensions.md).
+Contract: [MQTT v2 contract](../../docs/contracts/mqtt-v2/robot-gateway-mqtt-v2.md).
 Everything below is **not executed** by the offline change. Each stage needs the Pi powered and an
 operator present; Stage B additionally needs measured footprint and a physical motor-power cutoff.
 

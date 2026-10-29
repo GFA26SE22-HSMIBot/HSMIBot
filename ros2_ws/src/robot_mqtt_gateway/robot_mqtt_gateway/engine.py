@@ -100,7 +100,7 @@ class Engine:
             self.journal.acknowledge(value)  # Commit BEFORE inbound MQTT PUBACK.
             return
         expected = self.config.expected_command_ids
-        if expected is not None and [value[key] for key in ('commandId', 'workflowRunId', 'stepRunId')] != expected:
+        if expected is not None and [value[key] for key in ('commandId', 'missionId', 'missionStepId')] != expected:
             raise Rejected('COMMAND_OUTSIDE_C8_SCOPE')
         old = self.journal.get(value['commandId'])
         if not old and (self.now() >= instant(value['expiresAt']) or not self.clock_consistent()):

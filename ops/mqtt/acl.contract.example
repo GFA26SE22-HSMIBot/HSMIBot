@@ -1,20 +1,20 @@
-# Supplied contract's exact default matrix plus the v1 cancel/telemetry extension;
+# Supplied contract's exact default matrix plus the v2 cancel/telemetry messages;
 # no wildcard/client-id grants. Telemetry has its own write-only principal.
 # Install/verify through the separately managed broker; this is NOT a broker launcher.
 user hsmibot-backend-active
-topic write hsmibot/v1/robots/hsmibot/commands
-topic write hsmibot/v1/robots/hsmibot/result-acks
-topic write hsmibot/v1/robots/hsmibot/cancels
-topic read hsmibot/v1/robots/hsmibot/command-acks
-topic read hsmibot/v1/robots/hsmibot/step-results
-topic read hsmibot/v1/robots/hsmibot/telemetry
+topic write hsmibot/v2/robots/hsmibot/commands
+topic write hsmibot/v2/robots/hsmibot/result-acks
+topic write hsmibot/v2/robots/hsmibot/cancels
+topic read hsmibot/v2/robots/hsmibot/command-acks
+topic read hsmibot/v2/robots/hsmibot/step-results
+topic read hsmibot/v2/robots/hsmibot/telemetry
 
 user hsmibot-robot
-topic read hsmibot/v1/robots/hsmibot/commands
-topic read hsmibot/v1/robots/hsmibot/result-acks
-topic read hsmibot/v1/robots/hsmibot/cancels
-topic write hsmibot/v1/robots/hsmibot/command-acks
-topic write hsmibot/v1/robots/hsmibot/step-results
+topic read hsmibot/v2/robots/hsmibot/commands
+topic read hsmibot/v2/robots/hsmibot/result-acks
+topic read hsmibot/v2/robots/hsmibot/cancels
+topic write hsmibot/v2/robots/hsmibot/command-acks
+topic write hsmibot/v2/robots/hsmibot/step-results
 
 user hsmibot-robot-telemetry
-topic write hsmibot/v1/robots/hsmibot/telemetry
+topic write hsmibot/v2/robots/hsmibot/telemetry

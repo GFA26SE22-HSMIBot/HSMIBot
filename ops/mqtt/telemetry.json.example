@@ -6,7 +6,7 @@
   "username": "hsmibot-robot-telemetry",
   "password_file": "/run/mqtt/telemetry-password",
   "client_id": "hsmibot-robot-telemetry",
-  "topic_prefix": "hsmibot/v1",
+  "topic_prefix": "hsmibot/v2",
   "period_seconds": 1.0,
   "pose_topic": "/amcl_pose",
   "battery_topic": "/ros_robot_controller/battery",

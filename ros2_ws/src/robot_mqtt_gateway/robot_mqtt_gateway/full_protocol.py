@@ -1,6 +1,6 @@
-"""Opt-in Robot NAVIGATE proposal; canonical C8/WAIT v1 remains unchanged.
+"""Opt-in Robot NAVIGATE proposal; canonical C8/WAIT v2 profile is separate.
 
-Reuses the v1 envelope and ACK/failure shapes. Backend must explicitly support
+Reuses the v2 envelope and ACK/failure shapes. Backend must explicitly support
 the input/success shapes and renewable-command semantics before live use.
 """
 
@@ -26,9 +26,9 @@ def validate_cancel(value):
     # Exactly the common identity: a CANCEL can only stop, never create, an execution.
     if (not isinstance(value, dict) or set(value) != set(COMMON) | {'type'} or
             value['type'] != 'CANCEL' or value['robotId'] != 'hsmibot' or
-            type(value['schemaVersion']) is not int or value['schemaVersion'] != 1):
+            type(value['schemaVersion']) is not int or value['schemaVersion'] != 2):
         raise Rejected('INVALID_CANCEL')
-    for key in ('commandId', 'workflowRunId', 'stepRunId'):
+    for key in ('commandId', 'missionId', 'missionStepId'):
         if type(value[key]) is not int or not 0 < value[key] <= MAX_ID:
             raise Rejected('JSON_INTEGER_REQUIRED')
     canonical(value)

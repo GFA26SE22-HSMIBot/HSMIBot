@@ -25,7 +25,7 @@ from robot_mqtt_gateway.protocol import (
 )
 
 HOST = 'hsmibot.tailefcec3.ts.net'
-PREFIX = 'hsmibot/v1'
+PREFIX = 'hsmibot/v2'
 
 
 def in_git_tree(path):
@@ -63,7 +63,7 @@ class Evidence:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             self.file = os.fdopen(fd, 'w', encoding='utf-8')
             self.emit('SESSION_CLAIMED', broker=HOST, port=8883, topic_prefix=PREFIX,
-                      robotId='hsmibot', commandId=ids[0], workflowRunId=ids[1], stepRunId=ids[2])
+                      robotId='hsmibot', commandId=ids[0], missionId=ids[1], missionStepId=ids[2])
             os.fsync(self.lock)
         except FileExistsError:
             self.close()
@@ -145,7 +145,7 @@ class Session:
             if kind is None:
                 raise Rejected('UNAUTHORIZED_TOPIC')
             value = validate(decode(raw), kind)
-            if tuple(value[key] for key in ('commandId', 'workflowRunId', 'stepRunId')) != self.ids:
+            if tuple(value[key] for key in ('commandId', 'missionId', 'missionStepId')) != self.ids:
                 raise Rejected('UNEXPECTED_CANONICAL_IDS')
             if kind == 'RESULT_ACK':
                 if not self.result_sent or any(value[key] != self.command[key] for key in COMMON):
@@ -211,8 +211,8 @@ def run(session, transport, stop, sleep=time.sleep):
             with transport.gate:
                 if transport.connected and transport.ready and transport.epoch != ready_epoch:
                     session.evidence.emit('SUBSCRIPTIONS_READY', broker=HOST, port=8883,
-                        robotId='hsmibot', commandId=session.ids[0], workflowRunId=session.ids[1],
-                        stepRunId=session.ids[2], connection_epoch=transport.epoch, qos=1,
+                        robotId='hsmibot', commandId=session.ids[0], missionId=session.ids[1],
+                        missionStepId=session.ids[2], connection_epoch=transport.epoch, qos=1,
                         subscriptions=[session.topics['COMMAND'], session.topics['RESULT_ACK']])
                     ready_epoch = transport.epoch
             # Bounded work between deadline and signal checks.
@@ -231,8 +231,8 @@ def run(session, transport, stop, sleep=time.sleep):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--command-id', type=int, required=True)
-    parser.add_argument('--workflow-run-id', type=int, required=True)
-    parser.add_argument('--step-run-id', type=int, required=True)
+    parser.add_argument('--mission-id', type=int, required=True)
+    parser.add_argument('--mission-step-id', type=int, required=True)
     parser.add_argument('--ca-file', required=True)
     parser.add_argument('--password-file', required=True, help='External owner-only regular file, never a CLI password')
     parser.add_argument('--state-dir', default=str(Path.home() / '.local/state/hsmibot-c7-mock'))
@@ -248,7 +248,7 @@ def main(argv=None):
         stopped = True
 
     try:
-        ids = (args.command_id, args.workflow_run_id, args.step_run_id)
+        ids = (args.command_id, args.mission_id, args.mission_step_id)
         # Validate before touching state, secret, or network.
         if any(not 1 <= value <= 9223372036854775807 for value in ids):
             raise Rejected('INVALID_CANONICAL_IDS')

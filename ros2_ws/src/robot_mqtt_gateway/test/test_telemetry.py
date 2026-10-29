@@ -174,7 +174,7 @@ class PublisherTests(unittest.TestCase):
         self.publisher.on_connect(None, None, None, SimpleNamespace(is_failure=False), None)
         self.assertTrue(self.publisher.publish(value))
         args, kwargs = self.mqtt.client.publish.call_args
-        self.assertEqual(args[0], 'hsmibot/v1/robots/hsmibot/telemetry')
+        self.assertEqual(args[0], 'hsmibot/v2/robots/hsmibot/telemetry')
         self.assertEqual(json.loads(args[1]), value)
         self.assertEqual((kwargs['qos'], kwargs['retain']), (0, False))
         self.assertEqual(kwargs['properties'].MessageExpiryInterval, MESSAGE_EXPIRY_SECONDS)

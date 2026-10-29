@@ -68,7 +68,7 @@ class DeploymentTests(unittest.TestCase):
             if not words or words[0]=='#':continue
             if words[0]=='user':user=words[1];grants[user]=set()
             elif words[0]=='topic':grants[user].add(tuple(words[1:]))
-        root='hsmibot/v1/robots/hsmibot/'
+        root='hsmibot/v2/robots/hsmibot/'
         self.assertEqual(set(grants),{'hsmibot-robot','hsmibot-backend-active','hsmibot-robot-telemetry'})
         self.assertEqual(grants['hsmibot-robot'],{('read',root+'commands'),('read',root+'result-acks'),
             ('read',root+'cancels'),('write',root+'command-acks'),('write',root+'step-results')})

@@ -32,6 +32,14 @@ class JournalTests(GatewayCase):
             with self.assertRaisesRegex(Rejected,'JOURNAL_NAMESPACE_MISMATCH'):
                 Journal(replace(self.config,**changes))
 
+    def test_v1_journal_is_never_reused_by_v2(self):
+        self.journal.close()
+        db=sqlite3.connect(self.directory/'journal.sqlite3')
+        with db:db.execute("UPDATE metadata SET value='1' WHERE key='version'")
+        db.close()
+        with self.assertRaisesRegex(Rejected,'JOURNAL_NAMESPACE_MISMATCH'):
+            Journal(self.config)
+
     def test_result_immutability_and_tombstone_survive_ack_and_restart(self):
         row=self.complete()
         value=json.loads(row['result'])
@@ -59,7 +67,7 @@ class JournalTests(GatewayCase):
         self.journal.config=replace(self.config,max_records=1)
         self.receive()
         with self.assertRaisesRegex(Rejected,'JOURNAL_TOMBSTONE_LIMIT'):
-            self.receive(command(self.clock,commandId=2,stepRunId=4))
+            self.receive(command(self.clock,commandId=2,missionStepId=4))
         self.receive()  # Exact duplicate does not need new capacity.
         self.assertIsNotNone(self.journal.get(1))
 

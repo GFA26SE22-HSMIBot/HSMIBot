@@ -52,7 +52,7 @@ class Journal:
             self.db.execute('PRAGMA wal_autocheckpoint=32')
             with self.db:
                 self.db.execute('CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
-                expected = {'version': '1', 'namespace': config.namespace, 'robot': 'hsmibot'}
+                expected = {'version': '2', 'namespace': config.namespace, 'robot': 'hsmibot'}
                 previous = dict(self.db.execute('SELECT key,value FROM metadata'))
                 if previous and previous != expected:
                     raise Rejected('JOURNAL_NAMESPACE_MISMATCH')
@@ -107,14 +107,14 @@ class Journal:
             return old, False
         self.capacity(inserting=True)
         namespace = hashlib.sha256(self.config.namespace.encode()).hexdigest()[:16]
-        ros_workflow = 'mqtt-v1:' + namespace + ':' + str(command['workflowRunId'])
-        ros_step = 'mqtt-v1:' + str(command['commandId']) + ':' + uuid.uuid4().hex
+        ros_workflow = 'mqtt-v2:' + namespace + ':' + str(command['missionId'])
+        ros_step = 'mqtt-v2:' + str(command['commandId']) + ':' + uuid.uuid4().hex
         try:
             with self.db:
                 self.db.execute('''INSERT INTO commands
                     (id,workflow,step,command,fingerprint,deadline,ros_workflow,ros_step,state)
                     VALUES (?,?,?,?,?,?,?,?, 'RECEIVED')''',
-                    (command['commandId'], command['workflowRunId'], command['stepRunId'],
+                    (command['commandId'], command['missionId'], command['missionStepId'],
                      canonical(command), digest, str(instant(command['expiresAt'])), ros_workflow, ros_step))
         except sqlite3.IntegrityError:
             raise Rejected('RUN_STEP_OWNERSHIP_CONFLICT') from None
@@ -150,7 +150,7 @@ class Journal:
             self.db.execute('UPDATE commands SET attempts=attempts+1,next_retry=? WHERE id=?', (now + delay, ident))
 
     def cancel(self, value):
-        ident, owner = value['commandId'], (value['workflowRunId'], value['stepRunId'])
+        ident, owner = value['commandId'], (value['missionId'], value['missionStepId'])
         row = self.get(ident)
         if row and (row['workflow'], row['step']) != owner:
             raise Rejected('CANCEL_OWNERSHIP_MISMATCH')
@@ -169,7 +169,7 @@ class Journal:
 
     def acknowledge(self, ack):
         row = self.get(ack['commandId'])
-        if (not row or row['workflow'] != ack['workflowRunId'] or row['step'] != ack['stepRunId']
+        if (not row or row['workflow'] != ack['missionId'] or row['step'] != ack['missionStepId']
                 or row['result'] is None):
             raise Rejected('RESULT_ACK_OWNERSHIP_MISMATCH')
         self.mark(row['id'], 'ACKED')

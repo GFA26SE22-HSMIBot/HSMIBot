@@ -26,7 +26,7 @@ CANCELED = full_protocol.CANCELED_BY_BACKEND
 
 
 def cancel_of(value, **changes):
-    result = {key: value[key] for key in ('schemaVersion', 'robotId', 'commandId', 'workflowRunId', 'stepRunId')}
+    result = {key: value[key] for key in ('schemaVersion', 'robotId', 'commandId', 'missionId', 'missionStepId')}
     result.update(type='CANCEL', **changes)
     return result
 
@@ -40,23 +40,23 @@ class CancelProtocolTests(unittest.TestCase):
         self.assertEqual(full_protocol.validate_cancel(dict(self.cancel)), self.cancel)
 
     def test_extra_missing_and_wrong_fields_rejected(self):
-        for value in (dict(self.cancel, reason='x'), {k: v for k, v in self.cancel.items() if k != 'stepRunId'},
+        for value in (dict(self.cancel, reason='x'), {k: v for k, v in self.cancel.items() if k != 'missionStepId'},
                       dict(self.cancel, type='COMMAND'), dict(self.cancel, robotId='other'),
-                      dict(self.cancel, schemaVersion=2), dict(self.cancel, schemaVersion=True), None, []):
+                      dict(self.cancel, schemaVersion=1), dict(self.cancel, schemaVersion=True), None, []):
             with self.subTest(value=value), self.assertRaises(Rejected):
                 full_protocol.validate_cancel(value)
 
     def test_ids_must_be_positive_json_integers(self):
-        for key in ('commandId', 'workflowRunId', 'stepRunId'):
+        for key in ('commandId', 'missionId', 'missionStepId'):
             for bad in (True, '1', 1.0, 0, -1, 2 ** 63):
                 with self.subTest(key=key, bad=bad), self.assertRaises(Rejected):
                     full_protocol.validate_cancel(dict(self.cancel, **{key: bad}))
 
     def test_extension_topics_share_the_robot_namespace(self):
-        value = full_protocol.topics('hsmibot/v1')
-        self.assertEqual(value['CANCEL'], 'hsmibot/v1/robots/hsmibot/cancels')
-        self.assertEqual(value['TELEMETRY'], 'hsmibot/v1/robots/hsmibot/telemetry')
-        self.assertEqual(value['COMMAND'], 'hsmibot/v1/robots/hsmibot/commands')
+        value = full_protocol.topics('hsmibot/v2')
+        self.assertEqual(value['CANCEL'], 'hsmibot/v2/robots/hsmibot/cancels')
+        self.assertEqual(value['TELEMETRY'], 'hsmibot/v2/robots/hsmibot/telemetry')
+        self.assertEqual(value['COMMAND'], 'hsmibot/v2/robots/hsmibot/commands')
 
 
 class CancelEngineTests(GatewayCase):
@@ -133,12 +133,12 @@ class CancelEngineTests(GatewayCase):
         self.assertEqual(self.journal.get(1)['result'], result)
         self.assertEqual(len(self.ros.cancels), 1)
         with self.assertRaises(Rejected):
-            self.receive_cancel(cancel_of(self.cmd, stepRunId=99))
+            self.receive_cancel(cancel_of(self.cmd, missionStepId=99))
 
     def test_tombstone_owner_conflict_rejected_before_command(self):
         self.receive_cancel()
         with self.assertRaises(Rejected):
-            self.receive_cancel(cancel_of(self.cmd, workflowRunId=77))
+            self.receive_cancel(cancel_of(self.cmd, missionId=77))
 
     def test_retained_or_qos0_cancel_rejected_without_tombstone(self):
         for changes in (dict(retained=True), dict(qos=0)):
@@ -161,7 +161,7 @@ class CancelEngineTests(GatewayCase):
         self.dispatch()
         self.receive_cancel()
         self.ros.idle_now = False
-        second = dict(self.cmd, commandId=2, stepRunId=4)
+        second = dict(self.cmd, commandId=2, missionStepId=4)
         self.receive(second)
         self.engine.tick()
         self.assertEqual(len(self.ros.requests), 1)
@@ -246,7 +246,7 @@ class SubscriptionTests(unittest.TestCase):
 
     def test_cancel_delivery_needs_no_message_expiry_property(self):
         transport = FullMqttTransport.__new__(FullMqttTransport)
-        transport.topics = full_protocol.topics('hsmibot/v1')
+        transport.topics = full_protocol.topics('hsmibot/v2')
         msg = SimpleNamespace(topic=transport.topics['CANCEL'], properties=None)
         self.assertTrue(transport.delivery_permitted(msg))
 

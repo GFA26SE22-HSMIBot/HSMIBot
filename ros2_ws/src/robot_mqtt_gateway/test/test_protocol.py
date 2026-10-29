@@ -15,10 +15,27 @@ class ProtocolTests(unittest.TestCase):
         self.cmd = command(Clock())
 
     def test_supplied_schema_and_packaged_snapshot_are_byte_identical(self):
-        source = ROOT/'docs/contracts/mqtt-v1/mqtt-v1.schema.json'
-        packaged = ROOT/'ros2_ws/src/robot_mqtt_gateway/robot_mqtt_gateway/schema/mqtt-v1.schema.json'
+        source = ROOT/'docs/contracts/mqtt-v2/mqtt-v2.schema.json'
+        packaged = ROOT/'ros2_ws/src/robot_mqtt_gateway/robot_mqtt_gateway/schema/mqtt-v2.schema.json'
         self.assertEqual(source.read_bytes(), packaged.read_bytes())
         self.assertEqual(json.loads(source.read_text()), SCHEMA)
+
+    def test_packaged_schema_is_the_backend_contract_file(self):
+        backend = ROOT.parent/'BE-HSMIBot/docs/mqtt-v2.schema.json'
+        if not backend.exists():
+            self.skipTest('Backend checkout not beside this repository')
+        packaged = ROOT/'ros2_ws/src/robot_mqtt_gateway/robot_mqtt_gateway/schema/mqtt-v2.schema.json'
+        self.assertEqual(backend.read_bytes(), packaged.read_bytes())
+
+    def test_v1_identity_and_other_profiles_rejected_by_wait_profile(self):
+        v1 = {k: v for k, v in self.cmd.items() if k not in ('missionId', 'missionStepId')}
+        v1.update(schemaVersion=1, workflowRunId=2, stepRunId=3)
+        navigate = dict(self.cmd, stepType='NAVIGATE', action='MOVE_TO_POINT',
+                        input=dict(x=1.0, y=2.0, yaw=0.0, timeout_seconds=10))
+        cancel = {k: self.cmd[k] for k in ('schemaVersion', 'robotId', 'commandId', 'missionId', 'missionStepId')}
+        for value, kind in ((v1, 'COMMAND'), (navigate, 'COMMAND'), (dict(cancel, type='CANCEL'), None)):
+            with self.subTest(kind=kind, value=value), self.assertRaises(Rejected):
+                validate(value, kind)
 
     def test_valid_command_and_all_four_exact_outbound_shapes(self):
         self.assertEqual(validate(decode(canonical(self.cmd)), 'COMMAND'), self.cmd)
@@ -38,7 +55,7 @@ class ProtocolTests(unittest.TestCase):
                 canonical(decode(raw))
 
     def test_unknown_fields_missing_fields_wrong_version_and_robot(self):
-        for key, value in (('schemaVersion',2), ('schemaVersion', True), ('robotId','other'),
+        for key, value in (('schemaVersion',1), ('schemaVersion', True), ('robotId','other'),
                            ('type','RUNNING'), ('extra',1)):
             with self.subTest(key=key), self.assertRaises(Rejected):
                 validate(dict(self.cmd, **{key:value}))
@@ -49,7 +66,7 @@ class ProtocolTests(unittest.TestCase):
                 validate(value)
 
     def test_ids_are_lossless_positive_int64_without_coercion(self):
-        for key in ('commandId','workflowRunId','stepRunId'):
+        for key in ('commandId','missionId','missionStepId'):
             self.assertEqual(validate(dict(self.cmd, **{key:9223372036854775807}))[key], 9223372036854775807)
             for value in (0,-1,9223372036854775808,True,'1',1.0,1.2,None):
                 with self.subTest(key=key,value=value), self.assertRaises(Rejected):
@@ -71,9 +88,9 @@ class ProtocolTests(unittest.TestCase):
                 validate(dict(self.cmd, action=action))
 
     def test_exact_topics_and_no_wildcards(self):
-        self.assertEqual(topics('hsmibot/v1'), dict(COMMAND='hsmibot/v1/robots/hsmibot/commands',
-            COMMAND_ACK='hsmibot/v1/robots/hsmibot/command-acks', STEP_RESULT='hsmibot/v1/robots/hsmibot/step-results',
-            RESULT_ACK='hsmibot/v1/robots/hsmibot/result-acks'))
+        self.assertEqual(topics('hsmibot/v2'), dict(COMMAND='hsmibot/v2/robots/hsmibot/commands',
+            COMMAND_ACK='hsmibot/v2/robots/hsmibot/command-acks', STEP_RESULT='hsmibot/v2/robots/hsmibot/step-results',
+            RESULT_ACK='hsmibot/v2/robots/hsmibot/result-acks'))
         for prefix in ('#','a/+','/a','a/','a//b','a b',''):
             with self.assertRaises(Rejected):topics(prefix)
 

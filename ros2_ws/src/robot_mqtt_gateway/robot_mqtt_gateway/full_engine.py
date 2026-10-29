@@ -1,4 +1,4 @@
-"""Opt-in navigation on the durable MQTT v1 transport/journal machinery."""
+"""Opt-in navigation on the durable MQTT v2 transport/journal machinery."""
 
 import json
 

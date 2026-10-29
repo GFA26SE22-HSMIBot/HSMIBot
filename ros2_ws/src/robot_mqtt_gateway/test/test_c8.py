@@ -66,7 +66,7 @@ class C8Tests(GatewayCase):
             self.receive()
         self.assertEqual(self.transport.publications, [])
         self.assertIsNone(self.journal.get(1))
-        self.receive(command(self.clock, commandId=4, workflowRunId=5, stepRunId=6))
+        self.receive(command(self.clock, commandId=4, missionId=5, missionStepId=6))
         self.engine.tick()
         self.assertEqual(len(self.ros.requests), 1)
 
@@ -104,7 +104,7 @@ class C8Tests(GatewayCase):
             self.addCleanup(agent.close)
             agent._dispatcher._registry.get('CONDITION')._sleep = self.clock.advance
             self.cmd = command(self.clock, commandId=9223372036854775807,
-                               workflowRunId=9007199254740993, stepRunId=9007199254740995)
+                               missionId=9007199254740993, missionStepId=9007199254740995)
             def dispatch(request):
                 self.ros.requests.append(request)
                 agent._request_callback(SimpleNamespace(data=canonical(request)))
@@ -125,7 +125,7 @@ class C8Tests(GatewayCase):
             validate(result, 'STEP_RESULT')
             for kind in ('COMMAND_ACK', 'STEP_RESULT'):
                 for message in self.published(kind):
-                    for key in ('commandId', 'workflowRunId', 'stepRunId'):
+                    for key in ('commandId', 'missionId', 'missionStepId'):
                         self.assertEqual(message[key], self.cmd[key])
             self.assertEqual(result['status'], 'SUCCEEDED')
             self.receive(result_ack(self.cmd), kind='RESULT_ACK')

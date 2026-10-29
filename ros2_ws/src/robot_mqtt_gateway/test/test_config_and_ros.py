@@ -185,8 +185,8 @@ class RosContainmentTests(GatewayCase):
             self.assertEqual(len(results),1)
             self.engine.ros_result(canonical(results[0]))
             self.engine.tick()
-            self.assertEqual(self.published('STEP_RESULT')[0],dict(schemaVersion=1,type='STEP_RESULT',
-                robotId='hsmibot',commandId=1,workflowRunId=2,stepRunId=3,
+            self.assertEqual(self.published('STEP_RESULT')[0],dict(schemaVersion=2,type='STEP_RESULT',
+                robotId='hsmibot',commandId=1,missionId=2,missionStepId=3,
                 status='SUCCEEDED',output={'duration_seconds':1},error=None))
             self.receive()
             self.engine.tick()

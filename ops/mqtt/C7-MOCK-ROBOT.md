@@ -14,10 +14,10 @@ there is no second contract or command publisher.
 ## Admission, execution, and limits
 
 - Fixed broker `hsmibot.tailefcec3.ts.net:8883`, username `hsmibot-robot`, prefix
-  `hsmibot/v1`, robot `hsmibot`. MQTT 5, verified CA and hostname, TLS >=1.2,
+  `hsmibot/v2`, robot `hsmibot`. MQTT 5, verified CA and hostname, TLS >=1.2,
   QoS 1, retain false. No insecure TLS option or Last Will.
-- Subscribe only to `hsmibot/v1/robots/hsmibot/commands` and
-  `hsmibot/v1/robots/hsmibot/result-acks`. Publish only to their canonical
+- Subscribe only to `hsmibot/v2/robots/hsmibot/commands` and
+  `hsmibot/v2/robots/hsmibot/result-acks`. Publish only to their canonical
   `command-acks` and `step-results` counterparts. The reused C5 adapter requires
   both QoS 1 SUBACKs, uses manual inbound PUBACK, bounded queues, persistent session
   expiry 86400, cleanStart=false, and bounded reconnect delay 1..5 seconds.
@@ -107,7 +107,7 @@ format and checks were verified from the reused C5 implementation.
 Before using `--backend-ready`, the Backend owner must confirm the existing C4
 implementation is ready with the same canonical MQTT DB, correct numeric Robot
 mapping and topic prefix, one active authorized Backend principal, and trust for
-this broker. Obtain the actual committed outbox commandId/workflowRunId/stepRunId
+this broker. Obtain the actual committed outbox commandId/missionId/missionStepId
 and adequate unexpired expiry through Backend's own supported inspection/API.
 Coordinate Backend dispatch/retry while the harness is listening; do not invent
 IDs, edit DB rows, create a parallel command publisher or use G4 state. Clocks
@@ -125,8 +125,8 @@ umask 077
 PYTHONDONTWRITEBYTECODE=1 "$HOME/.local/share/hsmibot-c7-venv/bin/python" \
   ops/mqtt/mock_robot.py \
   --command-id "${C7_COMMAND_ID:?set actual committed Backend commandId}" \
-  --workflow-run-id "${C7_WORKFLOW_RUN_ID:?set actual Backend workflowRunId}" \
-  --step-run-id "${C7_STEP_RUN_ID:?set actual Backend stepRunId}" \
+  --mission-id "${C7_MISSION_ID:?set actual Backend missionId}" \
+  --mission-step-id "${C7_MISSION_STEP_ID:?set actual Backend missionStepId}" \
   --ca-file "${C7_CA_FILE:?set absolute existing external CA path}" \
   --password-file "${C7_PASSWORD_FILE:?set absolute existing external Robot password-file path}" \
   --state-dir "$HOME/.local/state/hsmibot-c7-mock" \
@@ -164,7 +164,7 @@ SUBSCRIBE packet; its SUBACK must contain two successful QoS 1 grants. Failed
 authentication, incomplete grants, either failed grant, or an unrelated SUBACK
 does not produce readiness.
 
-The event binds the validated CLI commandId/workflowRunId/stepRunId as JSON
+The event binds the validated CLI commandId/missionId/missionStepId as JSON
 integers. It is emitted once per observed ready connection epoch, before
 processing inbound commands, and re-emitted after reconnect only when the new
 connection passes the same checks. It contains broker, port, robotId, IDs,
@@ -195,13 +195,13 @@ The integers below illustrate the format only. Live records contain the exact
 actual canonical IDs; do not substitute these example numbers into a test.
 
 ```jsonl
-{"event":"SUBSCRIPTIONS_READY","at":"2026-10-24T12:00:00+00:00","broker":"hsmibot.tailefcec3.ts.net","port":8883,"robotId":"hsmibot","commandId":7001,"workflowRunId":7002,"stepRunId":7003,"connection_epoch":1,"qos":1,"subscriptions":["hsmibot/v1/robots/hsmibot/commands","hsmibot/v1/robots/hsmibot/result-acks"]}
-{"event":"COMMAND_ADMITTED","at":"2026-10-24T12:00:00+00:00","fingerprint":"<sha256>","payload":{"schemaVersion":1,"type":"COMMAND","robotId":"hsmibot","commandId":7001,"workflowRunId":7002,"stepRunId":7003,"stepType":"CONDITION","action":"WAIT","input":{"duration_seconds":1},"expiresAt":"2026-10-24T12:00:30Z"}}
-{"event":"PUBLISH_QUEUED","at":"2026-10-24T12:00:00+00:00","qos":1,"retain":false,"payload":{"schemaVersion":1,"type":"COMMAND_ACK","robotId":"hsmibot","commandId":7001,"workflowRunId":7002,"stepRunId":7003,"status":"RECEIVED"}}
+{"event":"SUBSCRIPTIONS_READY","at":"2026-10-24T12:00:00+00:00","broker":"hsmibot.tailefcec3.ts.net","port":8883,"robotId":"hsmibot","commandId":7001,"missionId":7002,"missionStepId":7003,"connection_epoch":1,"qos":1,"subscriptions":["hsmibot/v2/robots/hsmibot/commands","hsmibot/v2/robots/hsmibot/result-acks"]}
+{"event":"COMMAND_ADMITTED","at":"2026-10-24T12:00:00+00:00","fingerprint":"<sha256>","payload":{"schemaVersion":2,"type":"COMMAND","robotId":"hsmibot","commandId":7001,"missionId":7002,"missionStepId":7003,"stepType":"CONDITION","action":"WAIT","input":{"duration_seconds":1},"expiresAt":"2026-10-24T12:00:30Z"}}
+{"event":"PUBLISH_QUEUED","at":"2026-10-24T12:00:00+00:00","qos":1,"retain":false,"payload":{"schemaVersion":2,"type":"COMMAND_ACK","robotId":"hsmibot","commandId":7001,"missionId":7002,"missionStepId":7003,"status":"RECEIVED"}}
 {"event":"WAIT_STARTED","at":"2026-10-24T12:00:00+00:00","commandId":7001}
-{"event":"RESULT_CACHED","at":"2026-10-24T12:00:01+00:00","wait_elapsed_seconds":1.01,"payload":{"schemaVersion":1,"type":"STEP_RESULT","robotId":"hsmibot","commandId":7001,"workflowRunId":7002,"stepRunId":7003,"status":"SUCCEEDED","output":{"duration_seconds":1},"error":null}}
-{"event":"PUBLISH_QUEUED","at":"2026-10-24T12:00:01+00:00","qos":1,"retain":false,"payload":{"schemaVersion":1,"type":"STEP_RESULT","robotId":"hsmibot","commandId":7001,"workflowRunId":7002,"stepRunId":7003,"status":"SUCCEEDED","output":{"duration_seconds":1},"error":null}}
-{"event":"RESULT_ACK_MATCHED","at":"2026-10-24T12:00:01+00:00","payload":{"schemaVersion":1,"type":"RESULT_ACK","robotId":"hsmibot","commandId":7001,"workflowRunId":7002,"stepRunId":7003,"status":"ACCEPTED"}}
+{"event":"RESULT_CACHED","at":"2026-10-24T12:00:01+00:00","wait_elapsed_seconds":1.01,"payload":{"schemaVersion":2,"type":"STEP_RESULT","robotId":"hsmibot","commandId":7001,"missionId":7002,"missionStepId":7003,"status":"SUCCEEDED","output":{"duration_seconds":1},"error":null}}
+{"event":"PUBLISH_QUEUED","at":"2026-10-24T12:00:01+00:00","qos":1,"retain":false,"payload":{"schemaVersion":2,"type":"STEP_RESULT","robotId":"hsmibot","commandId":7001,"missionId":7002,"missionStepId":7003,"status":"SUCCEEDED","output":{"duration_seconds":1},"error":null}}
+{"event":"RESULT_ACK_MATCHED","at":"2026-10-24T12:00:01+00:00","payload":{"schemaVersion":2,"type":"RESULT_ACK","robotId":"hsmibot","commandId":7001,"missionId":7002,"missionStepId":7003,"status":"ACCEPTED"}}
 {"event":"SESSION_END","at":"2026-10-24T12:00:01+00:00","outcome":"GO_RESULT_ACK_ACCEPTED","wait_executions":1,"inbound_messages":2}
 ```
 

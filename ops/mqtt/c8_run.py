@@ -17,7 +17,7 @@ from robot_mqtt_gateway.protocol import Rejected, canonical, decode, fingerprint
 
 OWNER = '/tmp/hsmibot-c8-agent-owner.py'
 OBSERVE = '/usr/local/bin/c8-observe.py'
-NAMESPACE = 'hsmibot.tailefcec3.ts.net:8883/hsmibot/v1'
+NAMESPACE = 'hsmibot.tailefcec3.ts.net:8883/hsmibot/v2'
 FORMAT = ('{"id":{{json .Id}},"name":{{json .Name}},"started_at":{{json .State.StartedAt}},'
           '"finished_at":{{json .State.FinishedAt}},"status":{{json .State.Status}},'
           '"running":{{json .State.Running}},"pid":{{json .State.Pid}},'
@@ -324,7 +324,7 @@ def collect(directory, command_path, result_path, ack_path, journal_path, namesp
                 ('mqtt_connected', 'ros_wait_graph_ready', 'authority_valid', 'clock_consistent')),
             'LAUNCH_SCOPE_OR_READINESS_CONFLICT')
     for row in (command, result, ack):
-        require([row[key] for key in ('commandId', 'workflowRunId', 'stepRunId')] == ids, 'BACKEND_IDS_CONFLICT')
+        require([row[key] for key in ('commandId', 'missionId', 'missionStepId')] == ids, 'BACKEND_IDS_CONFLICT')
     require(result['status'] == 'SUCCEEDED', 'BACKEND_RESULT_FAILED')
     journal = decode(read(journal_path), limit=16384)
     require(journal['event'] == 'C8_JOURNAL_INSPECTED' and journal['expected_command_ids'] == ids

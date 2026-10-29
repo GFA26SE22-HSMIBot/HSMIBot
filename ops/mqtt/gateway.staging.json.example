@@ -6,7 +6,7 @@
   "username": "hsmibot-robot",
   "password_file": "/run/mqtt/robot-password",
   "client_id": "hsmibot-robot",
-  "topic_prefix": "hsmibot/v1",
+  "topic_prefix": "hsmibot/v2",
   "state_dir": "/var/lib/hsmibot-mqtt",
   "authority_review_file": "/run/mqtt/authority-review.json",
   "transit_margin_seconds": 1,

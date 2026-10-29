@@ -1,4 +1,4 @@
-"""FULL needs MQTT 5 delivery expiry as well as unchanged v1 JSON envelopes."""
+"""FULL needs MQTT 5 delivery expiry as well as the v2 JSON envelopes."""
 
 import time
 

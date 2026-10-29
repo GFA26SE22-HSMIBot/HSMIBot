@@ -50,7 +50,7 @@ contract snapshots, deployment files and existing WSS/G4 files remain unchanged.
   credentials can cause takeover/reconnect loops and uncontrolled issuers. Only
   two exact principal entries are accepted; exclusive credential custody and the
   Backend handover/rotation procedure remain mandatory external conditions.
-- JSON schema v1 includes no command NACK, cancellation or health topic. None is
+- JSON schema v1 included no command NACK, cancellation or health topic (v2 adds CANCEL and TELEMETRY). None is
   added. `$SYS` publication is disabled; health checks use local process/listener
   metadata and a separately approved TLS/anonymous-denial readiness probe.
 - Periodic Mosquitto persistence is not a durable application receipt. Backend's

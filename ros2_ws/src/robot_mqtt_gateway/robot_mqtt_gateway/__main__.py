@@ -104,13 +104,13 @@ def run(config, authority, observation_dir=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Explicit MQTT v1 WAIT-only staging; never FULL/MINIMAL bringup.')
+    parser = argparse.ArgumentParser(description='Explicit MQTT v2 WAIT-only staging; never FULL/MINIMAL bringup.')
     parser.add_argument('--config', required=True)
     parser.add_argument('--observation-dir', help='New private transient directory for owned C8 readiness snapshots')
     selection = parser.add_mutually_exclusive_group(required=True)
     selection.add_argument('--check-config', action='store_true', help='Offline shape check only; no credentials, journal or runtime opened')
     selection.add_argument('--run-wait-only-staging', action='store_true', help='Explicitly start the configured network/ROS bridge')
-    selection.add_argument('--run-c8-wait-only', action='store_true', help='Single Backend-owned ID tuple required; same MQTT v1 contract')
+    selection.add_argument('--run-c8-wait-only', action='store_true', help='Single Backend-owned ID tuple required; same MQTT v2 contract')
     args = parser.parse_args(argv)
     try:
         config = Config.load(args.config)

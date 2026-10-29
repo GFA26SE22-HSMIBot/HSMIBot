@@ -32,8 +32,8 @@ class SessionTests(unittest.TestCase):
         self.ids = (9223372036854775807, 9007199254740993, 9007199254740995)
         self.session = c7.Session(self.ids, self.transport, self.evidence,
                                  clock=lambda: self.wall, monotonic=lambda: self.mono)
-        self.command = dict(schemaVersion=1, type='COMMAND', robotId='hsmibot',
-            commandId=self.ids[0], workflowRunId=self.ids[1], stepRunId=self.ids[2],
+        self.command = dict(schemaVersion=2, type='COMMAND', robotId='hsmibot',
+            commandId=self.ids[0], missionId=self.ids[1], missionStepId=self.ids[2],
             stepType='CONDITION', action='WAIT', input={'duration_seconds': 1},
             expiresAt=datetime.fromtimestamp(self.wall + 30, timezone.utc).isoformat())
         self.ack = c7.message(self.command, 'RESULT_ACK', status='ACCEPTED')
@@ -95,9 +95,9 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(all(item == original for item in self.published('STEP_RESULT')))
 
     def test_invalid_commands_never_ack_execute_or_succeed(self):
-        cases = [dict(schemaVersion=2), dict(schemaVersion=True), dict(robotId='other'),
+        cases = [dict(schemaVersion=1), dict(schemaVersion=True), dict(robotId='other'),
             dict(commandId=0), dict(commandId='1'), dict(commandId=1.0), dict(commandId=True),
-            dict(commandId=9223372036854775808), dict(workflowRunId=0), dict(stepRunId=-1),
+            dict(commandId=9223372036854775808), dict(missionId=0), dict(missionStepId=-1),
             dict(stepType='ACTION'), dict(extra='unexpected'), dict(type='STEP_RESULT'),
             dict(input={'duration_seconds': 1, 'extra': 1})]
         cases += [dict(action=value) for value in ('NAVIGATE', 'MOVE', 'MOTOR', 'CAMERA', 'SENSE', 'WONDERECHO', 'wait')]
@@ -122,13 +122,13 @@ class SessionTests(unittest.TestCase):
 
     def test_qos_retain_topic_and_stale_epoch(self):
         for changes in (dict(qos=0), dict(qos=2), dict(retained=True),
-                        dict(topic='hsmibot/v1/robots/hsmibot/step-results'), dict(epoch=0)):
+                        dict(topic='hsmibot/v2/robots/hsmibot/step-results'), dict(epoch=0)):
             self.receive(**changes)
             self.session.tick()
         self.transport.publish.assert_not_called()
 
     def test_each_unexpected_id_is_rejected(self):
-        for key in ('commandId', 'workflowRunId', 'stepRunId'):
+        for key in ('commandId', 'missionId', 'missionStepId'):
             self.receive({**self.command, key: 123})
         self.assertIsNone(self.session.command)
 
@@ -175,7 +175,7 @@ class SessionTests(unittest.TestCase):
     def test_premature_mismatched_malformed_retained_ack_cannot_complete(self):
         self.receive(self.ack, 'RESULT_ACK')
         self.complete_wait()
-        for key, value in (('commandId', 2), ('workflowRunId', 3), ('stepRunId', 4),
+        for key, value in (('commandId', 2), ('missionId', 3), ('missionStepId', 4),
                            ('robotId', 'other'), ('status', 'RECEIVED')):
             self.receive({**self.ack, key: value}, 'RESULT_ACK')
         self.receive(self.ack, 'RESULT_ACK', retained=True)
@@ -341,9 +341,9 @@ class ReadinessTests(unittest.TestCase):
         record, = self.ready()
         self.assertEqual({key: value for key, value in record.items() if key != 'at'},
             dict(event='SUBSCRIPTIONS_READY', broker=c7.HOST, port=8883, robotId='hsmibot',
-                 commandId=self.ids[0], workflowRunId=self.ids[1], stepRunId=self.ids[2],
+                 commandId=self.ids[0], missionId=self.ids[1], missionStepId=self.ids[2],
                  connection_epoch=1, qos=1, subscriptions=[
-                     'hsmibot/v1/robots/hsmibot/commands', 'hsmibot/v1/robots/hsmibot/result-acks']))
+                     'hsmibot/v2/robots/hsmibot/commands', 'hsmibot/v2/robots/hsmibot/result-acks']))
         path = Path(self.temp.name) / 'state' / f'command-{self.ids[0]}.jsonl'
         durable = [json.loads(line) for line in path.read_text().splitlines()]
         self.assertIn(record, durable)
@@ -373,8 +373,8 @@ class ReadinessTests(unittest.TestCase):
 
     def test_ready_event_precedes_processing_buffered_command(self):
         self.connack()
-        value = dict(schemaVersion=1, type='COMMAND', robotId='hsmibot',
-            commandId=self.ids[0], workflowRunId=self.ids[1], stepRunId=self.ids[2],
+        value = dict(schemaVersion=2, type='COMMAND', robotId='hsmibot',
+            commandId=self.ids[0], missionId=self.ids[1], missionStepId=self.ids[2],
             stepType='CONDITION', action='WAIT', input={'duration_seconds': 1},
             expiresAt=datetime.fromtimestamp(1800000000 + self.now + 30, timezone.utc).isoformat())
         self.transport.on_message(self.client, None, SimpleNamespace(
@@ -395,7 +395,7 @@ class StateAndEntrypointTests(unittest.TestCase):
         self.directory = Path(self.temp.name) / 'state'
 
     def args(self, command_id='1'):
-        return ['--command-id', command_id, '--workflow-run-id', '2', '--step-run-id', '3',
+        return ['--command-id', command_id, '--mission-id', '2', '--mission-step-id', '3',
                 '--ca-file', str(Path(self.temp.name) / 'ca.pem'),
                 '--password-file', str(Path(self.temp.name) / 'password'),
                 '--state-dir', str(self.directory), '--backend-ready']
@@ -404,7 +404,7 @@ class StateAndEntrypointTests(unittest.TestCase):
         def factory(config):
             self.assertTrue((self.directory / 'command-1.jsonl').is_file())
             self.assertEqual((config.broker_host, config.broker_port, config.username, config.topic_prefix),
-                             (c7.HOST, 8883, 'hsmibot-robot', 'hsmibot/v1'))
+                             (c7.HOST, 8883, 'hsmibot-robot', 'hsmibot/v2'))
             return Mock()
 
         with patch.object(c7, 'MqttTransport', side_effect=factory), patch.object(c7, 'run', return_value=0) as run, patch('sys.stdout', new_callable=io.StringIO):
@@ -494,7 +494,7 @@ assert not any(name in sys.modules for name in ('robot_mqtt_gateway.engine','rob
     def test_backend_ready_is_required_before_state_or_network(self):
         with patch.object(c7, 'Evidence') as evidence, patch.object(c7, 'MqttTransport') as factory:
             with self.assertRaises(SystemExit), patch('sys.stderr'):
-                c7.main(['--command-id', '1', '--workflow-run-id', '2', '--step-run-id', '3',
+                c7.main(['--command-id', '1', '--mission-id', '2', '--mission-step-id', '3',
                          '--ca-file', '/tmp/ca', '--password-file', '/tmp/password'])
             evidence.assert_not_called()
             factory.assert_not_called()

@@ -165,13 +165,13 @@ class StaticTests(TestCase):
         self.assertEqual(pf.acl_grants((ROOT/'acl').read_text()),pf.expected_acl())
         self.assertEqual((ROOT/'acl').read_bytes(),(ROOT.parent/'acl.contract.example').read_bytes())
         original=(ROOT/'acl').read_text()
-        for extra in ('\ntopic write hsmibot/v1/robots/hsmibot/commands\n',
+        for extra in ('\ntopic write hsmibot/v2/robots/hsmibot/commands\n',
                       '\nuser developer\ntopic write #\n', '\npattern write %c/#\n',
-                      '\ntopic write hsmibot/v1/robots/hsmibot/step-results\n',
-                      '\ntopic read hsmibot/v1/robots/hsmibot/cancels\n'):
+                      '\ntopic write hsmibot/v2/robots/hsmibot/step-results\n',
+                      '\ntopic read hsmibot/v2/robots/hsmibot/cancels\n'):
             path=self.root/'acl';path.write_text(original+extra)
             with self.subTest(extra=extra),self.assertRaises(ValueError):pf.static_check(self.root)
-        grants=pf.expected_acl();root='hsmibot/v1/robots/hsmibot/'
+        grants=pf.expected_acl();root='hsmibot/v2/robots/hsmibot/'
         # Telemetry can neither read commands nor forge receipts/results.
         self.assertEqual(grants['hsmibot-robot-telemetry'],{('write',root+'telemetry')})
         self.assertNotIn(('write',root+'telemetry'),grants['hsmibot-robot'])
