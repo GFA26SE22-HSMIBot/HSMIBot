@@ -62,10 +62,13 @@ wrong version/robot/type/topic are invalid. JSON null and a missing field are di
 | STEP_RESULT failure | `status:"FAILED"`, `output:null`, `error` nonblank ≤256 code points |
 | RESULT_ACK | `status:"ACCEPTED"` |
 | CANCEL | common fields only |
-| TELEMETRY | `bootId`, `sequence`, `sentAt`, `pose`, `batteryMillivolts`, `navigation` (no mission identity) |
+| TELEMETRY | `bootId`, `sequence`, `sentAt`, `pose`, `batteryMillivolts`, `navigation`, optional `plan` (no mission identity) |
 
 TELEMETRY `pose` is the TF transform `map → base_footprint` (AMCL republishes `map → odom` on every scan, so a
 stationary robot still reports it), falling back to `/amcl_pose`; it is `null` when the newest observation is older than 5 s.
+`plan` is the latest Nav2 global plan (`/plan`, frame `map`) reduced to 2..32 points at cm precision
+(`{"frameId":"map","ageMs":…,"points":[[x,y],…]}`); it is display-only and **omitted** (not `null`) when no
+plan arrived in the last 3 s, so a Backend must accept TELEMETRY with and without it.
 
 Navigation input: `timeout_seconds` 1..120, `max_speed` ≤0.2 m/s (Backend default 0.1), absolute pose
 resolved by Backend from the House's READY map endpoint.

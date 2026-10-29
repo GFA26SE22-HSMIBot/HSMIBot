@@ -13,9 +13,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from helpers import ROOT
-from robot_mqtt_gateway.protocol import Rejected, canonical
+from robot_mqtt_gateway.protocol import SCHEMA, Rejected, canonical
 from robot_mqtt_gateway.telemetry import (
-    MESSAGE_EXPIRY_SECONDS, TelemetryConfig, TelemetryLoop, TelemetryPublisher, TelemetryState, main,
+    MESSAGE_EXPIRY_SECONDS, PLAN_FRESH_SECONDS, PLAN_MAX_POINTS, PLAN_MIN_SPACING_M, TelemetryConfig,
+    TelemetryLoop, TelemetryPublisher, TelemetryState, main, simplify,
 )
 
 EXAMPLE = ROOT / 'ops/mqtt/telemetry.json.example'
@@ -45,7 +46,7 @@ class ConfigTests(unittest.TestCase):
     def test_bounds_and_topics_validated(self):
         base = asdict(TelemetryConfig.load(EXAMPLE))
         for changes in (dict(broker_port=1883), dict(period_seconds=0.1), dict(period_seconds=True),
-                        dict(pose_topic='amcl_pose'), dict(battery_topic='/bad topic'),
+                        dict(pose_topic='amcl_pose'), dict(battery_topic='/bad topic'), dict(plan_topic='plan'),
                         dict(ca_file='relative.pem'), dict(topic_prefix='/bad'), dict(enabled='yes'),
                         dict(base_frame='/base_footprint'), dict(base_frame='map'), dict(base_frame='')):
             with self.subTest(changes=changes), self.assertRaises(Rejected):
@@ -148,7 +149,53 @@ class StateTests(unittest.TestCase):
     def test_payload_within_wire_limit(self):
         self.state.on_pose('map', -999.999, 999.999, -0.7, 0.7)
         self.state.on_battery(65535)
+        self.state.on_navigation_status(json.dumps(dict(execution='s:step', faulted=False, graph_ready=True)))
+        self.state.on_plan('map', [(-999.99 + i, 999.99 - i) for i in range(500)])
+        self.assertEqual(len(self.snapshot()['plan']['points']), PLAN_MAX_POINTS)
         self.assertLess(len(canonical(self.snapshot())), 4096)
+
+    def test_no_plan_omits_the_key(self):
+        self.assertNotIn('plan', self.snapshot())
+
+    def test_plan_is_reduced_keeps_both_ends_and_reports_age(self):
+        points = [(i * 0.01, 0.5 + i * 0.002) for i in range(401)]  # 4 m at 1 cm spacing
+        self.state.on_plan('map', points)
+        self.now += 0.4
+        plan = self.snapshot()['plan']
+        self.assertEqual((plan['frameId'], plan['ageMs']), ('map', 400))
+        self.assertEqual(len(plan['points']), PLAN_MAX_POINTS)
+        self.assertEqual(plan['points'][0], [0.0, 0.5])
+        self.assertEqual(plan['points'][-1], [4.0, 1.3])
+        steps = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(plan['points'], plan['points'][1:])]
+        self.assertGreaterEqual(min(steps), PLAN_MIN_SPACING_M)
+
+    def test_short_paths_are_deduplicated_not_padded(self):
+        self.assertEqual(simplify([(0, 0), (0.01, 0), (0.02, 0), (1.0, 0)]), [[0, 0], [1.0, 0]])
+        self.state.on_plan('map', [(1, 1), (1.001, 1.001)])
+        self.assertEqual(self.snapshot()['plan']['points'], [[1.0, 1.0], [1.0, 1.0]])
+
+    def test_stale_plan_disappears(self):
+        self.state.on_plan('map', [(0, 0), (1, 1)])
+        self.now += PLAN_FRESH_SECONDS + 0.01
+        self.assertNotIn('plan', self.snapshot())
+
+    def test_invalid_plan_clears_the_previous_one(self):
+        for frame, points in (('odom', [(0, 0), (1, 1)]), ('map', [(0, 0)]), ('map', []),
+                              ('map', [(0, 0), (math.nan, 1)]), ('map', [(0, 0), (2000, 0)])):
+            with self.subTest(frame=frame, points=points):
+                self.state.on_plan('map', [(0, 0), (1, 1)])
+                self.state.on_plan(frame, points)
+                self.assertNotIn('plan', self.snapshot())
+
+    def test_plan_matches_the_optional_schema_property(self):
+        branch = next(b for b in SCHEMA['oneOf'] if b['properties']['type'].get('const') == 'TELEMETRY')
+        self.assertNotIn('plan', branch['required'])
+        schema = branch['properties']['plan']
+        self.assertEqual(schema['properties']['points']['maxItems'], PLAN_MAX_POINTS)
+        self.state.on_plan('/map', [(0, 0), (0.5, 0.5), (1, 1)])
+        plan = self.snapshot()['plan']
+        self.assertEqual(set(plan), set(schema['required']))
+        self.assertTrue(all(len(point) == 2 and all(abs(v) <= 1000 for v in point) for point in plan['points']))
 
 
 class FakeMqtt:
