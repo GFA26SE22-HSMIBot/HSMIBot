@@ -150,3 +150,15 @@ Generated ROS package lint tests likewise require the ROS/ament environment and 
 by the offline workflow. The workflow uploads JUnit reports and dependency versions for each
 Python version. The PR's check results and validation description record the completed expanded
 run; passing offline CI still cannot establish physical localization or FULL Bringup acceptance.
+
+The first Linux run also found two fixture portability issues: Python 3.10 dotted-name mocking
+requires explicit parent/submodule links in the fake ROS package, and a rename does not guarantee
+a distinct ctime on every filesystem. The fixture now supplies those links without importing ROS;
+the descriptor test still performs a real rename and verifies original bytes, with an explicit
+ctime-change observation for deterministic change detection.
+
+A real pre-existing legacy HTTPS upload bug was reproduced by a new deterministic unit test:
+the last `HTTPResponse.read1` can close its socket after a successful `Connection: close` response.
+The client then tried setting another timeout on the closed socket and incorrectly returned
+`network_error`/RETRY_WAIT. It now stops reading once the response is closed, preserving all
+existing TLS, receipt validation and timeout bounds. No MQTT v2 upload contract is changed.

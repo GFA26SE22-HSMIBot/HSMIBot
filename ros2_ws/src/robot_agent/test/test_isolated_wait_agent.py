@@ -119,6 +119,13 @@ def fake_ros_agent(standard=False):
                 'tf2_ros': module('tf2_ros', Buffer=mock.Mock(), TransformListener=mock.Mock(), TransformException=RuntimeError),
                 'robot_agent.world_model': module('robot_agent.world_model', load_world_model=mock.Mock(), ZoneManager=mock.Mock()),
             })
+        # Match Python's package/submodule relationship, including Python 3.10's
+        # mock.patch dotted-name lookup. No real ROS module is imported.
+        for name, child in list(sys.modules.items()):
+            parent, separator, attribute = name.rpartition('.')
+            if separator and parent in sys.modules and (
+                    name.startswith(('rclpy.', 'std_msgs.', 'ament_index_python.'))):
+                setattr(sys.modules[parent], attribute, child)
         original_import = builtins.__import__
 
         def guarded_import(name, *args, **kwargs):
