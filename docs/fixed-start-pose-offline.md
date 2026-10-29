@@ -119,3 +119,34 @@ failures without weakening production journal validation.
   admission/watchdogs. Check physical footprint/clearance separately; a FREE point is insufficient.
 - The full ten-step operational procedure is in `ops/bringup/README.md`. No FULL Bringup or physical
   localization READY conclusion is justified until those live steps pass.
+
+## PR validation against main
+
+After the request to test everything and open a PR into `main`, `origin/main` at `74c71a9` was
+merged into this branch without conflicts. Capture media and telemetry changes already on main
+are included in the test target. The initial verification counts above describe `e57f157` before
+that integration, not the complete repository suite.
+
+The expanded run includes every Ops/MQTT test, broker/mock/vision suites, Robot Agent tests and
+the legacy Gateway suite. On macOS the existing Linux `procfs`/`pidfd` cases cannot run successfully;
+local HTTP/WSS fixtures also require permission to bind loopback sockets. Tests were additionally
+run from the Agent package directory to use its existing relative config fixtures.
+
+The expanded audit caught the new read-only pose subscription missing from the containment-test
+allowlist. Only `localization.py` importing `PoseWithCovarianceStamped` is allowed, matching the
+existing telemetry exception; velocity/hardware imports remain prohibited. A pre-existing Agent
+test depended on a manually created `/tmp/test_zones.yaml`; it now creates its own synthetic
+temporary fixture and does not overwrite any shared/private file or project map.
+
+`.github/workflows/robot-offline-tests.yml` runs the full Ops/MQTT suites (including Linux-only
+checks), broker/mock/vision tests, offline Agent steps/capture and legacy Gateway tests on
+Ubuntu 22.04 with Python 3.10 and 3.13. It installs no ROS runtime, connects no broker, starts no
+Docker container and uses no robot, project database or credentials. HTTP/WSS fixtures bind
+loopback only; all data is synthetic. Official GitHub Actions are pinned to commit SHAs.
+
+Ten Agent files requiring real ROS message/runtime/linter packages are explicitly excluded from
+that workflow rather than being represented as passing; existing opt-in ROS tests remain skipped.
+Generated ROS package lint tests likewise require the ROS/ament environment and are not covered
+by the offline workflow. The workflow uploads JUnit reports and dependency versions for each
+Python version. The PR's check results and validation description record the completed expanded
+run; passing offline CI still cannot establish physical localization or FULL Bringup acceptance.

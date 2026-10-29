@@ -157,7 +157,7 @@ class RosContainmentTests(GatewayCase):
             for node in ast.walk(ast.parse(path.read_text())):
                 names=([item.name for item in node.names] if isinstance(node,ast.Import)
                        else [node.module or ''] if isinstance(node,ast.ImportFrom) else [])
-                if (path.name=='telemetry.py' and isinstance(node,ast.ImportFrom) and node.module=='geometry_msgs.msg'
+                if (path.name in ('telemetry.py', 'localization.py') and isinstance(node,ast.ImportFrom) and node.module=='geometry_msgs.msg'
                         and [item.name for item in node.names]==['PoseWithCovarianceStamped']):
                     continue  # read-only localization pose; never a velocity/motion message
                 self.assertFalse(any(name.startswith(('robot_gateway','robot_agent.adapters','nav2_msgs',

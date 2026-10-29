@@ -1,0 +1,89 @@
+name: Robot offline regression
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: robot-offline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    name: Offline tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.13']
+    env:
+      TMPDIR: /tmp
+      PYTHONDONTWRITEBYTECODE: '1'
+      ROBOT_GATEWAY_ISOLATED_TEST: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install offline test dependencies
+        run: |
+          python -m pip install -r ros2_ws/src/robot_mqtt_gateway/requirements-test.txt \
+            pytest==9.0.2 setuptools==80.9.0 cryptography==43.0.0 websockets==16.1.1 \
+            'numpy>=2,<2.3' 'opencv-python-headless>=4.10,<5'
+          mkdir -p test-results
+          python -m pip freeze > test-results/dependencies.txt
+      - name: Ops and MQTT v2 (including Linux procfs and pidfd coverage)
+        env:
+          PYTHONPATH: ops:ros2_ws/src/robot_agent:ros2_ws/src/robot_mqtt_gateway
+        run: |
+          python -m pytest -q ops/tests ros2_ws/src/robot_mqtt_gateway/test \
+            --junitxml=test-results/ops-mqtt.xml
+      - name: Broker, mock transport and synthetic vision
+        if: ${{ !cancelled() }}
+        env:
+          PYTHONPATH: ops:ros2_ws/src/robot_mqtt_gateway
+        run: |
+          python -m pytest -q ops/mqtt/broker/tests ops/mqtt/tests ros2_ws/vision/tests \
+            --junitxml=test-results/broker-vision.xml
+      - name: Robot Agent offline steps and loopback capture
+        if: ${{ !cancelled() }}
+        working-directory: ros2_ws/src/robot_agent
+        env:
+          PYTHONPATH: ${{ github.workspace }}/ros2_ws/src/robot_agent
+        # These ten files require real ROS/message/linter packages. They aren't
+        # replaced with fake passes; ROS runtime remains outside this workflow.
+        run: |
+          python -m pytest -q test \
+            --ignore=test/test_agent_node.py \
+            --ignore=test/test_agent_zone_tracking.py \
+            --ignore=test/test_analyze_vision.py \
+            --ignore=test/test_communicate.py \
+            --ignore=test/test_communicate_cancel.py \
+            --ignore=test/test_copyright.py \
+            --ignore=test/test_face_detection.py \
+            --ignore=test/test_flake8.py \
+            --ignore=test/test_nav2_navigation.py \
+            --ignore=test/test_pep257.py \
+            --junitxml=${{ github.workspace }}/test-results/agent.xml
+      - name: Legacy Gateway unit tests and loopback HTTP/WSS fixtures
+        if: ${{ !cancelled() }}
+        env:
+          PYTHONPATH: ros2_ws/src/robot_gateway:ros2_ws/src/robot_gateway/test
+        run: |
+          python -m pytest -q ros2_ws/src/robot_gateway/test \
+            --junitxml=test-results/legacy-gateway.xml
+      - name: Upload reports (synthetic tests only)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: offline-results-python-${{ matrix.python }}
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 14
