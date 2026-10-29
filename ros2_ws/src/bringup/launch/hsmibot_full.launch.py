@@ -4,7 +4,8 @@ Sensors/odometry (+ camera and Vision Worker), the pinned registered map with AM
 measured start pose, Nav2 (autostart) on the private /full graph, RRC with its watchdog, the motor
 bridge and the non-motion effects agent. The FULL Gateway and telemetry run in their own containers.
 
-Nothing here moves the robot: motion still needs a Backend Mission, the reviewed navigation authority
+Nothing here moves the robot: motion still needs verified localization in this Gateway session,
+a Backend Mission, the reviewed navigation authority
 window, the 50 ms Backend lease to the Gateway, and connected motor power. If RRC or the bridge exits,
 the whole launch shuts down so the supervisor restarts a consistent stack instead of a partial one.
 """

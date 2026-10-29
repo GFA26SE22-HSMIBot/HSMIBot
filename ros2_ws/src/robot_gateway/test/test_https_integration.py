@@ -12,6 +12,7 @@ import ssl
 import subprocess
 import threading
 import time
+from unittest.mock import Mock
 
 import pytest
 
@@ -176,6 +177,40 @@ def test_success_with_connection_close(backend, event, store, action):
     store.ingest(event)
     Worker(cfg, store, HttpsUploader(cfg)).tick()
     assert store.get(event['idempotency_key'])['status'] == 'UPLOADED'
+
+
+def test_final_response_read_closes_socket_before_next_timeout(config, event, tmp_path, monkeypatch):
+    """HTTPResponse can close its last socket reference on the final read1."""
+    token = tmp_path / 'token'
+    token.write_text('test-only-token')
+    token.chmod(0o600)
+    cfg = replace(config, upload_enabled=True, upload_url='https://backend.invalid/media', token_file=str(token))
+    data = b'synthetic-upload'
+    checksum = hashlib.sha256(data).hexdigest()
+    event['capture']['size_bytes'] = len(data)
+    receipt = dict(backend_media_id='test-asset', source_media_id=event['media_id'],
+                   sha256=checksum, processing_status='STORED')
+    closed = False
+    sock = Mock()
+
+    def settimeout(_timeout):
+        if closed:
+            raise OSError('socket closed by completed HTTPResponse')
+
+    def final_read(_size):
+        nonlocal closed
+        closed = True
+        return json.dumps(receipt).encode()
+
+    sock.settimeout.side_effect = settimeout
+    response = Mock(status=201)
+    response.read1.side_effect = final_read
+    response.isclosed.side_effect = lambda: closed
+    connection = Mock(sock=sock)
+    connection.getresponse.return_value = response
+    monkeypatch.setattr('robot_gateway.upload_client.http.client.HTTPSConnection', lambda *args, **kwargs: connection)
+    assert HttpsUploader(cfg).upload(event, io.BytesIO(data), checksum) == receipt
+    response.read1.assert_called_once()
 
 
 @pytest.mark.parametrize('action,code', [

@@ -24,7 +24,7 @@ def owner(node, topic, name, subscriptions=False):
 
 
 class FullRos:
-    def __init__(self, node, string_type, adapter):
+    def __init__(self, node, string_type, adapter, localization=None):
         self.node, self.string_type = node, string_type
         self.execution = NavigationExecution(adapter)
         self.active = None
@@ -37,6 +37,10 @@ class FullRos:
         self.local = self.local_started = self.effect_result = None
         self.effects = node.create_publisher(string_type, EFFECT_REQUEST, 1)
         self.effect_subscription = node.create_subscription(string_type, EFFECT_RESULT, self._effect, 1)
+        if localization is None:
+            from robot_mqtt_gateway.localization import LocalizationGuard
+            localization = LocalizationGuard(node, string_type)
+        self.localization = localization
 
     @property
     def faulted(self):
@@ -67,7 +71,7 @@ class FullRos:
             self.effect_result = value
 
     def ready(self):
-        return not self.faulted and self.graph_ready()
+        return not self.faulted and self.graph_ready() and self.localization.ready() is True
 
     def effects_ready(self):
         """robot_agent_effects is the only reader of requests and the only writer of results, and writes nothing else."""
@@ -222,4 +226,7 @@ class FullRos:
 
     def close(self):
         self.stop(fault=True)
-        self.execution.close()
+        try:
+            self.localization.close()
+        finally:
+            self.execution.close()

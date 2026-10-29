@@ -2,6 +2,7 @@ from copy import deepcopy
 from dataclasses import replace
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -76,15 +77,29 @@ def test_pinned_descriptor_and_change_detection(config, event):
             stream.read()
 
 
-def test_replacement_keeps_old_descriptor(config, event, tmp_path):
+def test_replacement_keeps_old_descriptor(config, event, tmp_path, monkeypatch):
     path = Path(config.media_root) / 'sample.jpg'
     original = path.read_bytes()
-    # A rename changes ctime and is conservatively rejected after upload.
+    # Keep the real rename/pinned-descriptor check, but model a ctime change
+    # explicitly: rename needn't produce a distinct timestamp on every filesystem.
     with pytest.raises(MediaError, match='file_changed'):
-        with MediaFiles(config).open(event) as (stream, _, _):
-            path.rename(tmp_path / 'old')
-            path.write_bytes(b'replacement')
-            assert stream.read() == original
+        with monkeypatch.context() as patcher:
+            with MediaFiles(config).open(event) as (stream, _, _):
+                fd, real_fstat = stream.fileno(), os.fstat
+                before = real_fstat(fd)
+                path.rename(tmp_path / 'old')
+                path.write_bytes(b'replacement')
+                assert stream.read() == original
+
+                def changed_ctime(candidate):
+                    info = real_fstat(candidate)
+                    if candidate != fd:
+                        return info
+                    return SimpleNamespace(st_dev=info.st_dev, st_ino=info.st_ino,
+                        st_size=info.st_size, st_mtime_ns=info.st_mtime_ns,
+                        st_ctime_ns=before.st_ctime_ns + 1)
+
+                patcher.setattr('robot_gateway.media_paths.os.fstat', changed_ctime)
 
 
 @pytest.mark.parametrize('change', ['writable', 'fifo', 'mode'])

@@ -16,10 +16,17 @@ for name in "$ROS_CONTAINER" "$GATEWAY" "$TELEMETRY"; do
 done
 
 pose_file="$REPO/ros2_ws/src/navigation/config/start-pose.json"
-if [ -r "$pose_file" ]; then
-    row start_pose OK "$(tr -d '\n ' < "$pose_file")"
+if [ -e "$pose_file" ] || [ -L "$pose_file" ]; then
+    pose_state=$(docker exec -e PYTHONPATH=/home/ubuntu/ros2_ws/src/robot_agent "$ROS_CONTAINER" python3 -B -c '
+from robot_agent.start_pose import configured_start
+try:
+    print(configured_start()[0])
+except Exception:
+    print("START_POSE_INVALID")
+' 2>/dev/null) || pose_state=START_POSE_INVALID
+    row start_pose "$([ "$pose_state" = START_POSE_CONFIGURED ] && echo OK || echo FAIL)" "$pose_state (configuration only)"
 else
-    row start_pose FAIL "unconfigured: AMCL waits for /initialpose"
+    row start_pose FAIL "START_POSE_UNCONFIGURED: AMCL waits for /initialpose"
 fi
 
 if [ "$(docker inspect -f '{{.State.Running}}' "$ROS_CONTAINER" 2>/dev/null)" = true ]; then
@@ -31,10 +38,15 @@ if [ "$(docker inspect -f '{{.State.Running}}' "$ROS_CONTAINER" 2>/dev/null)" = 
         done
         for node in map_server amcl planner_server controller_server bt_navigator velocity_smoother; do
             s=$(timeout 5 ros2 lifecycle get /$node 2>/dev/null | head -1)
-            case "$s" in active*) echo "lifecycle:$node OK $s";; *) echo "lifecycle:$node FAIL ${s:-unreachable}";; esac
+            case "$s" in active*) echo "lifecycle:$node OK $s $([ "$node" = amcl ] && echo AMCL_ACTIVE)";; *) echo "lifecycle:$node FAIL ${s:-unreachable}";; esac
         done
         tf=$(timeout 6 ros2 run tf2_ros tf2_echo map base_footprint 2>/dev/null | grep -m1 "Translation")
-        [ -n "$tf" ] && echo "tf:map->base_footprint OK $tf" || echo "tf:map->base_footprint FAIL not localized"
+        [ -n "$tf" ] && echo "tf:map->base_footprint OK $tf (TF only)" || echo "tf:map->base_footprint FAIL missing TF"
+        localization=$(timeout 6 ros2 topic echo /full/localization_status std_msgs/msg/String --once --field data 2>/dev/null)
+        case "$localization" in
+            *LOCALIZATION_READY*) echo "localization OK $localization" ;;
+            *) echo "localization FAIL ${localization:-LOCALIZATION_UNVERIFIED: no fresh Gateway observation}" ;;
+        esac
         motor=$(timeout 5 ros2 topic echo /full/motor_status --once 2>/dev/null | head -1)
         [ -n "$motor" ] && echo "topic:/full/motor_status OK $motor" || echo "topic:/full/motor_status FAIL silent"
     ')
@@ -44,7 +56,11 @@ fi
 
 for name in "$GATEWAY" "$TELEMETRY"; do
     line=$(docker logs --tail 40 "$name" 2>&1 | grep -E 'FULL_NAVIGATION|TELEMETRY|BLOCKED|Error' | tail -1)
-    row "log:$name" "$(echo "$line" | grep -qE 'BLOCKED|Error|graph_ready=False|mqtt_ready=False|faulted=True' && echo FAIL || echo OK)" "${line:-no status line yet}"
+    if [ -z "$line" ] || echo "$line" | grep -qE 'BLOCKED|Error|graph_ready=False|mqtt_ready=False|faulted=True'; then
+        row "log:$name" FAIL "${line:-no status line yet}"
+    else
+        row "log:$name" OK "$line"
+    fi
 done
 
 exit "$FAILED"

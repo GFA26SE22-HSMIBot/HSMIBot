@@ -4,4 +4,5 @@ set -euo pipefail
 DIR="$(dirname "$(readlink -f "$0")")"
 sudo systemctl start hsmibot-robot.service
 "$DIR/hsmibot-containers.sh" start
-echo "robot-up: started; run robot-status in ~45 s (Nav2 starts at +14 s, RRC/bridge at +20 s)"
+echo "robot-up: started; localization remains UNVERIFIED until physical alignment is confirmed"
+echo "run robot-status in ~45 s (Nav2 starts at +14 s, RRC/bridge at +20 s)"

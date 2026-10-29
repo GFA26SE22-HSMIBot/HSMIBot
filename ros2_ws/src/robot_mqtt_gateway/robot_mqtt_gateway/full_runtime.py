@@ -54,8 +54,9 @@ def run(config, authority):
         engine = FullEngine(config, journal, transport, ros, authority)
         node.create_timer(0.05, engine.tick)
         def report():
-            print('FULL_NAVIGATION graph_ready=%s mqtt_ready=%s active=%s faulted=%s' %
-                  (ros.ready(), transport.ready, ros.active is not None, ros.faulted), flush=True)
+            print('FULL_NAVIGATION graph_ready=%s mqtt_ready=%s active=%s faulted=%s localization_ready=%s' %
+                  (ros.graph_ready(), transport.ready, ros.active is not None, ros.faulted,
+                   ros.localization.ready()), flush=True)
         node.create_timer(2.0, report)
         transport.start()
         while rclpy.ok():

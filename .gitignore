@@ -84,3 +84,6 @@ share/*
 
 # Private biometric enrollment data
 /ros2_ws/vision/private/
+
+# Site-measured START pose (never replace with example/test coordinates).
+/ros2_ws/src/navigation/config/start-pose.json
