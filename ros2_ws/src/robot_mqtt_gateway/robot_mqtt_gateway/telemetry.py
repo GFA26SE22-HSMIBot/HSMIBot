@@ -25,6 +25,10 @@ from robot_mqtt_gateway.protocol import Rejected, canonical, decode
 POSE_FRESH_SECONDS = 5.0
 BATTERY_FRESH_SECONDS = 30.0
 NAVIGATION_FRESH_SECONDS = 1.0
+# Nav2 replans about once per second while a goal is active; an older plan is a finished or abandoned goal.
+PLAN_FRESH_SECONDS = 3.0
+PLAN_MAX_POINTS = 32
+PLAN_MIN_SPACING_M = 0.05
 MESSAGE_EXPIRY_SECONDS = 5
 COMMAND_PRINCIPALS = ('hsmibot-robot', 'hsmibot-backend-active')
 ROS_TOPIC = re.compile(r'(/[A-Za-z][A-Za-z0-9_]*)+')
@@ -45,6 +49,7 @@ class TelemetryConfig:
     pose_topic: str = '/amcl_pose'
     battery_topic: str = '/ros_robot_controller/battery'
     navigation_status_topic: str = '/full/motor_status'
+    plan_topic: str = '/plan'
     # AMCL only publishes pose_topic after an update, so a stationary robot reads map -> base_frame from TF instead.
     base_frame: str = 'base_footprint'
 
@@ -64,7 +69,7 @@ class TelemetryConfig:
                 raise Rejected('ABSOLUTE_PATH_REQUIRED')
         if type(self.period_seconds) not in (int, float) or not 0.5 <= self.period_seconds <= 10:
             raise Rejected('INVALID_TELEMETRY_PERIOD')
-        for value in (self.pose_topic, self.battery_topic, self.navigation_status_topic):
+        for value in (self.pose_topic, self.battery_topic, self.navigation_status_topic, self.plan_topic):
             if not isinstance(value, str) or not ROS_TOPIC.fullmatch(value):
                 raise Rejected('INVALID_ROS_TOPIC')
         if not isinstance(self.base_frame, str) or not TF_FRAME.fullmatch(self.base_frame) or self.base_frame == 'map':
@@ -83,12 +88,36 @@ def instant(wall):
     return datetime.fromtimestamp(wall, timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
 
+def simplify(points, max_points=PLAN_MAX_POINTS, min_spacing=PLAN_MIN_SPACING_M):
+    """At most max_points of the path at cm precision, keeping both ends; display only."""
+    kept = []
+    for x, y in points:
+        if not kept or math.hypot(x - kept[-1][0], y - kept[-1][1]) >= min_spacing:
+            kept.append((x, y))
+    if len(points) > 1 and kept[-1] != points[-1]:
+        kept.append(points[-1])
+    if len(kept) > max_points:
+        step = (len(kept) - 1) / (max_points - 1)
+        kept = [kept[round(i * step)] for i in range(max_points)]
+    return [[round(x, 2), round(y, 2)] for x, y in kept]
+
+
 class TelemetryState:
     """Latest observations only; stale values are reported as null, never guessed."""
 
     def __init__(self, monotonic=time.monotonic):
         self.monotonic = monotonic
-        self.pose = self.battery = self.navigation = None
+        self.pose = self.battery = self.navigation = self.plan = None
+
+    def on_plan(self, frame_id, points):
+        """Nav2 global plan in the map frame; an empty or invalid plan clears the previous one."""
+        points = list(points)
+        if (frame_id.lstrip('/') != 'map' or len(points) < 2 or
+                not all(math.isfinite(v) and abs(v) <= 1000 for point in points for v in point)):
+            self.plan = None
+            return
+        path = simplify(points)
+        self.plan = (path, self.monotonic()) if len(path) >= 2 else None
 
     def on_pose(self, frame_id, x, y, qz, qw, age_seconds=0.0):
         """age_seconds is how old the observation already is (TF stamp); AMCL message callbacks pass 0."""
@@ -133,6 +162,10 @@ class TelemetryState:
         value = dict(schemaVersion=2, type='TELEMETRY', robotId='hsmibot', bootId=boot_id,
                      sequence=sequence, sentAt=instant(wall), pose=pose,
                      batteryMillivolts=battery, navigation=navigation)
+        plan, plan_age = self._fresh(self.plan, PLAN_FRESH_SECONDS)
+        if plan is not None:
+            # Optional key: omitted (not null) so Backends that predate it keep accepting idle telemetry.
+            value['plan'] = dict(frameId='map', ageMs=int(plan_age * 1000), points=plan)
         canonical(value)
         return value
 
@@ -217,6 +250,7 @@ def run(config):
     from rclpy.node import Node
     from rclpy.time import Time
     from geometry_msgs.msg import PoseWithCovarianceStamped
+    from nav_msgs.msg import Path as NavPath
     from std_msgs.msg import String, UInt16
     from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -239,6 +273,8 @@ def run(config):
         node.create_subscription(UInt16, config.battery_topic, lambda msg: state.on_battery(msg.data), 1)
         node.create_subscription(String, config.navigation_status_topic,
                                  lambda msg: state.on_navigation_status(msg.data), 1)
+        node.create_subscription(NavPath, config.plan_topic, lambda msg: state.on_plan(
+            msg.header.frame_id, ((p.pose.position.x, p.pose.position.y) for p in msg.poses)), 1)
         # Read-only TF listener on the node's own executor; it publishes nothing.
         transforms = Buffer()
         TransformListener(transforms, node, spin_thread=False)
