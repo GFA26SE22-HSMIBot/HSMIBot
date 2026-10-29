@@ -107,6 +107,27 @@ def audio_parameters(value):
     return dict(value)
 
 
+MEDIA_MAX_BYTES = 26214400
+MEDIA_VIDEO_MAX_SECONDS = 15
+MEDIA_MIME = {'SNAPSHOT': ('image/jpeg',), 'VIDEO': ('video/mp4', 'video/webm')}
+
+
+def media_parameters(value):
+    if not isinstance(value, dict) or not isinstance(value.get('mode'), str) or value['mode'] not in MEDIA_MIME:
+        raise Rejected('INVALID_MEDIA_PARAMETERS')
+    video = value['mode'] == 'VIDEO'
+    _fields(value, ('mode', 'media_id') + (('duration_seconds',) if video else ()), (), 'INVALID_MEDIA_PARAMETERS')
+    if not _integer(value['media_id'], 1, MAX_ID) or (
+            video and not _integer(value['duration_seconds'], 1, MEDIA_VIDEO_MAX_SECONDS)):
+        raise Rejected('INVALID_MEDIA_PARAMETERS')
+    return dict(value)
+
+
+def media_seconds(params):
+    # Capture plus a bounded upload with retries; the Backend uses the same budget.
+    return params['duration_seconds'] + 75 if params['mode'] == 'VIDEO' else 45
+
+
 def environment_output(out):
     _fields(out, ('action', 'sensors', 'sample_count', 'smoke', 'temperature', 'humidity', 'air_quality_raw'),
             code='INVALID_ENVIRONMENT_SUCCESS')
@@ -138,6 +159,17 @@ def audio_output(out):
         raise Rejected('INVALID_AUDIO_SUCCESS')
 
 
+def media_output(out):
+    _fields(out, ('action', 'mode', 'media_id', 'mime_type', 'size_bytes', 'duration_seconds', 'upload_status'),
+            code='INVALID_MEDIA_SUCCESS')
+    mode = out['mode']
+    if not (out['action'] == 'CAPTURE_MEDIA' and isinstance(mode, str) and mode in MEDIA_MIME and out['mime_type'] in MEDIA_MIME[mode]
+            and _integer(out['media_id'], 1, MAX_ID) and _integer(out['size_bytes'], 1, MEDIA_MAX_BYTES)
+            and (_number(out['duration_seconds'], 0, 60) if mode == 'VIDEO' else out['duration_seconds'] is None)
+            and out['upload_status'] == 'AVAILABLE'):
+        raise Rejected('INVALID_MEDIA_SUCCESS')
+
+
 def navigation_output(out):
     if out != {'action': 'MOVE_TO_POINT'}:
         raise Rejected('INVALID_NAVIGATION_SUCCESS')
@@ -154,6 +186,7 @@ ACTIONS = {
     ('SENSE_AND_DETECT', 'ANALYZE_VISION'): Action('effect', vision_parameters,
                                                    lambda p: p['timeout_seconds'] + 2, vision_output),
     ('EXECUTE_ACTION', 'PLAY_AUDIO'): Action('effect', audio_parameters, lambda p: 20, audio_output),
+    ('EXECUTE_ACTION', 'CAPTURE_MEDIA'): Action('effect', media_parameters, media_seconds, media_output),
 }
 OUTPUTS = {name[1]: spec.output for name, spec in ACTIONS.items() if spec.output is not None}
 
@@ -197,6 +230,17 @@ def compact(command, raw):
                 out.update(detected=raw.get('motion_detected'))
         elif name == 'PLAY_AUDIO':
             out = dict(action=name, mode='TTS', backend=raw['backend'])
+        elif name == 'CAPTURE_MEDIA':
+            params = command['input']
+            if (raw.get('mode') != params['mode'] or type(raw.get('media_id')) is not int
+                    or raw['media_id'] != params['media_id']):
+                raise Rejected('INVALID_ROS_SUCCESS')
+            seconds = raw.get('duration_seconds')
+            if params['mode'] == 'VIDEO' and not _number(seconds, 0, 60):
+                raise Rejected('INVALID_ROS_SUCCESS')
+            out = dict(action=name, mode=params['mode'], media_id=params['media_id'], mime_type=raw['mime_type'],
+                       size_bytes=raw['size_bytes'], upload_status=raw['upload_status'],
+                       duration_seconds=_rounded(float(seconds)) if params['mode'] == 'VIDEO' else None)
         else:
             raise Rejected('INVALID_ROS_SUCCESS')
         OUTPUTS[name](out)
