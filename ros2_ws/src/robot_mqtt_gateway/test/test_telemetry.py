@@ -46,7 +46,8 @@ class ConfigTests(unittest.TestCase):
         base = asdict(TelemetryConfig.load(EXAMPLE))
         for changes in (dict(broker_port=1883), dict(period_seconds=0.1), dict(period_seconds=True),
                         dict(pose_topic='amcl_pose'), dict(battery_topic='/bad topic'),
-                        dict(ca_file='relative.pem'), dict(topic_prefix='/bad'), dict(enabled='yes')):
+                        dict(ca_file='relative.pem'), dict(topic_prefix='/bad'), dict(enabled='yes'),
+                        dict(base_frame='/base_footprint'), dict(base_frame='map'), dict(base_frame='')):
             with self.subTest(changes=changes), self.assertRaises(Rejected):
                 TelemetryConfig(**dict(base, **changes))
         with self.assertRaises(Rejected):
@@ -105,6 +106,31 @@ class StateTests(unittest.TestCase):
         self.assertEqual(value['batteryMillivolts'], 7900)
         self.now += 25
         self.assertIsNone(self.snapshot()['batteryMillivolts'])
+
+    def test_stationary_robot_keeps_reporting_pose_from_fresh_tf(self):
+        # AMCL published once, then stopped; TF map->base_footprint keeps arriving each tick.
+        self.state.on_pose('map', 1, 2, 0, 1)
+        for _ in range(20):
+            self.now += 1.0
+            self.state.on_pose('map', 1, 2, 0, 1, age_seconds=0.2)
+        pose = self.snapshot()['pose']
+        self.assertEqual((pose['x'], pose['y']), (1.0, 2.0))
+        self.assertEqual(pose['ageMs'], 200)
+
+    def test_stale_tf_never_revives_a_pose(self):
+        self.state.on_pose('map', 1, 2, 0, 1, age_seconds=6.0)
+        self.assertIsNone(self.snapshot()['pose'])
+
+    def test_older_observation_never_replaces_a_newer_one(self):
+        self.state.on_pose('map', 3, 4, 0, 1)
+        self.state.on_pose('map', 9, 9, 0, 1, age_seconds=1.5)
+        self.assertEqual(self.snapshot()['pose']['x'], 3.0)
+
+    def test_future_dated_tf_reports_zero_age(self):
+        self.state.on_pose('map', 1, 2, 0, 1, age_seconds=-0.8)
+        self.assertEqual(self.snapshot()['pose']['ageMs'], 0)
+        self.state.on_pose('map', 5, 5, 0, 1, age_seconds=math.nan)
+        self.assertEqual(self.snapshot()['pose']['x'], 1.0)
 
     def test_invalid_battery_and_status_ignored(self):
         for value in (0, -1, 70000, True, 7.9):
