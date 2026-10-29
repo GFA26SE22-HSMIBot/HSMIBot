@@ -24,7 +24,7 @@ from robot_mqtt_gateway.protocol import (
     COMMON, Rejected, canonical, decode, fingerprint, instant, message, topics, validate,
 )
 
-HOST = 'hsmibot.tailefcec3.ts.net'
+HOST = 'hsmibot-vps.tailefcec3.ts.net'
 PREFIX = 'hsmibot/v2'
 
 

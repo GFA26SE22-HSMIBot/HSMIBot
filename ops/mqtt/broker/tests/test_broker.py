@@ -127,15 +127,15 @@ class StaticTests(TestCase):
         self.assertFalse(report['network_tested'])
         self.assertFalse(report['live_ready'])
 
-    def test_official_arm64_digest_chain_and_version(self):
+    def test_official_amd64_digest_chain_and_version(self):
         value=pin.verify()
         self.assertEqual(value['version'],'2.1.2')
-        self.assertEqual(value['platform'],'linux/arm64/v8')
-        self.assertIn('@sha256:fd55f410557f2d2f6f0a543b8d4a8df097e04d717b279fb8c10ed81bb23c2cd2',value['image'])
+        self.assertEqual(value['platform'],'linux/amd64')
+        self.assertIn('@sha256:888af343ab81912c1f4a88cda46c687a2ce607ed3732754c36d8b8879d17a8b4',value['image'])
         self.assertEqual(value['image_layer_count_not_downloaded'],3)
 
     def test_changed_registry_evidence_rejected(self):
-        for name in ('registry-index.json','registry-arm64-manifest.json','registry-arm64-config.json'):
+        for name in ('registry-index.json','registry-amd64-manifest.json','registry-amd64-config.json'):
             path=self.root/'evidence'/name
             before=path.read_bytes()
             path.write_bytes(before+b' ')

@@ -17,7 +17,7 @@ from robot_mqtt_gateway.protocol import Rejected, canonical, decode, fingerprint
 
 OWNER = '/tmp/hsmibot-c8-agent-owner.py'
 OBSERVE = '/usr/local/bin/c8-observe.py'
-NAMESPACE = 'hsmibot.tailefcec3.ts.net:8883/hsmibot/v2'
+NAMESPACE = 'hsmibot-vps.tailefcec3.ts.net:8883/hsmibot/v2'
 FORMAT = ('{"id":{{json .Id}},"name":{{json .Name}},"started_at":{{json .State.StartedAt}},'
           '"finished_at":{{json .State.FinishedAt}},"status":{{json .State.Status}},'
           '"running":{{json .State.Running}},"pid":{{json .State.Pid}},'

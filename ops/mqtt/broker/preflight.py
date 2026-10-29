@@ -16,8 +16,8 @@ import yaml
 from verify_image_pin import ROOT, verify
 
 USERS = {'hsmibot-backend-active', 'hsmibot-robot', 'hsmibot-robot-telemetry'}
-BROKER_IP = '100.101.138.78'
-TLS_NAME = 'hsmibot.tailefcec3.ts.net'
+BROKER_IP = '100.118.254.28'
+TLS_NAME = 'hsmibot-vps.tailefcec3.ts.net'
 KEYS = {'C6_BROKER_' + suffix for suffix in (
     'ENABLED', 'BIND_IP', 'LAN_APPROVED', 'TLS_NAME', 'DATA_DIR',
     'PASSWORD_FILE', 'CA_FILE', 'CERT_FILE', 'KEY_FILE')}
@@ -101,7 +101,7 @@ def static_check(root=ROOT):
     service = compose['services']['broker']
     for key in ('privileged', 'devices', 'network_mode', 'build', 'depends_on', 'pid', 'ipc', 'volumes_from', 'extends', 'command'):
         require(key not in service, 'UNSAFE_COMPOSE_OPTION')
-    for key, value in dict(image=lock['image'], platform='linux/arm64', pull_policy='never',
+    for key, value in dict(image=lock['image'], platform='linux/amd64', pull_policy='never',
         user='1883:1883', restart='no', read_only=True, cap_drop=['ALL'],
         security_opt=['no-new-privileges:true'], profiles=['broker-staging'],
         pids_limit=32, mem_limit='256m', mem_reservation='64m', cpus=0.5).items():

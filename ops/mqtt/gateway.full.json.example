@@ -1,7 +1,7 @@
 {
   "profile": "full_navigation",
   "enabled": false,
-  "broker_host": "hsmibot.tailefcec3.ts.net",
+  "broker_host": "hsmibot-vps.tailefcec3.ts.net",
   "broker_port": 8883,
   "ca_file": "/run/mqtt/broker-ca.pem",
   "username": "hsmibot-robot",

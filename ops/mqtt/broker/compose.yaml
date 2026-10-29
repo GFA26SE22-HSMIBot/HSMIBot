@@ -2,8 +2,8 @@ name: hsmibot-c6-broker
 services:
   broker:
     profiles: [broker-staging]
-    image: eclipse-mosquitto:2.1.2-alpine@sha256:fd55f410557f2d2f6f0a543b8d4a8df097e04d717b279fb8c10ed81bb23c2cd2
-    platform: linux/arm64
+    image: eclipse-mosquitto:2.1.2-alpine@sha256:888af343ab81912c1f4a88cda46c687a2ce607ed3732754c36d8b8879d17a8b4
+    platform: linux/amd64
     pull_policy: never
     user: "1883:1883"
     restart: "no"
@@ -18,14 +18,14 @@ services:
     entrypoint: [/bin/sh, /etc/mosquitto/c6-entrypoint.sh]
     environment:
       C6_BROKER_ENABLED: ${C6_BROKER_ENABLED:-false}
-      C6_BROKER_BIND_IP: "100.101.138.78"
+      C6_BROKER_BIND_IP: "100.118.254.28"
       C6_BROKER_LAN_APPROVED: "false"
-      C6_BROKER_TLS_NAME: hsmibot.tailefcec3.ts.net
+      C6_BROKER_TLS_NAME: hsmibot-vps.tailefcec3.ts.net
       TZ: UTC
     ports:
       - target: 8883
         published: "8883"
-        host_ip: "100.101.138.78"
+        host_ip: "100.118.254.28"
         protocol: tcp
     networks: [mqtt]
     tmpfs:

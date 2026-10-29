@@ -32,8 +32,9 @@ Exact ACL (Robot `ops/mqtt/broker/acl`, Backend `deploy/mqtt/acl.example`); all 
 | `hsmibot-robot` | command-acks, step-results | commands, result-acks, cancels |
 | `hsmibot-robot-telemetry` | telemetry | — |
 
-The broker entrypoint/preflight require exactly these three password records. Changing the prefix
-requires the same change in Backend `MQTT_TOPIC_PREFIX`, Gateway `topic_prefix` and the ACL.
+The broker entrypoint/preflight require exactly these three password records. Backend
+`MQTT_TOPIC_PREFIX=hsmibot/v2/robots/hsmibot` and Gateway `topic_prefix: "hsmibot/v2"` (the Gateway
+appends `/robots/hsmibot`) yield the same topics; any change must be made on both sides and in the ACL.
 
 ## Common fields
 

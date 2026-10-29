@@ -3,31 +3,31 @@
   "mediaType": "application/vnd.oci.image.manifest.v1+json",
   "config": {
     "mediaType": "application/vnd.oci.image.config.v1+json",
-    "digest": "sha256:8ee2ff5a675f6206f2fb41d0403649d142cb26937eb5730d8d8d05d0499b3399",
-    "size": 7674
+    "digest": "sha256:a46a9080d48c49e81eb31e6d2abed5d2cdb1a6188ed2380c92edde48f2689c78",
+    "size": 7658
   },
   "layers": [
     {
       "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
-      "digest": "sha256:197a036d7c646d3e744af55598877c355ab789d97466837b69296bed05ca0d5f",
-      "size": 4189494
+      "digest": "sha256:5e9b4a97f6395abf54a5c584be133078deb2295e280dd0b9e77638874d07b637",
+      "size": 3852227
     },
     {
       "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
-      "digest": "sha256:612794b43919944812c006d7e952e486f2da45a7c499d9f277dfd0c3d0485504",
-      "size": 8996587
+      "digest": "sha256:ba3a670d8ca07db21eeb69550d648145b7d8d1b3bf4f2957aa4d60afae3d2fee",
+      "size": 9115565
     },
     {
       "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
-      "digest": "sha256:2f7cc0b66b613aaabd2076f3cf7dff055d5a3259d5569ffbcf82ceccda9df3bf",
-      "size": 276
+      "digest": "sha256:edb433ea0830ebd321ff32d1850cd1f578364140bc1d8fdea589f1e1e9670ace",
+      "size": 278
     }
   ],
   "annotations": {
-    "com.docker.official-images.bashbrew.arch": "arm64v8",
-    "org.opencontainers.image.base.digest": "sha256:8793abc479381bafd16c9d538b01c5a8dd7eef6aa10a737f2ad828ac73cb80e9",
+    "com.docker.official-images.bashbrew.arch": "amd64",
+    "org.opencontainers.image.base.digest": "sha256:3d67941fed5ae436b2bb9791cb3f50a252441c7706bbc5b4e738936df8ff8306",
     "org.opencontainers.image.base.name": "alpine:3.23",
-    "org.opencontainers.image.created": "2026-10-23T08:50:58Z",
+    "org.opencontainers.image.created": "2026-10-23T06:46:11Z",
     "org.opencontainers.image.revision": "5b74cce8a4fe2a73b57df6c703bfde2cfd535d60",
     "org.opencontainers.image.source": "https://github.com/eclipse-mosquitto/mosquitto.git#5b74cce8a4fe2a73b57df6c703bfde2cfd535d60:docker/2.1-alpine",
     "org.opencontainers.image.url": "https://hub.docker.com/_/eclipse-mosquitto",

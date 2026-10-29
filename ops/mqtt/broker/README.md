@@ -1,4 +1,36 @@
-# C6-PREP: Raspberry Pi 5 Mosquitto Broker
+# Mosquitto Broker — VPS target (current), Raspberry Pi 5 (historical)
+
+## Current target: VPS `hsmibot-vps`
+
+The Broker now runs on the VPS beside the Backend, reachable only over Tailscale:
+bind `100.118.254.28:8883`, TLS name `hsmibot-vps.tailefcec3.ts.net`, image
+`linux/amd64` digest `sha256:888af343…a8b4` from the same pinned 2.1.2-alpine index
+(`image-lock.json`, `evidence/registry-amd64-*.json`, `verify_image_pin.py`).
+Topics are `hsmibot/v2/...`; the three principals and ACL are unchanged in shape.
+Sections below that mention the Pi address, ARM64 or `/srv/hsmibot/c6-broker` on the
+Pi describe the earlier Pi deployment and its evidence.
+
+Operator steps on the VPS (root, artifacts outside Git, e.g. `/srv/hsmibot/broker`):
+
+1. Tailscale admin: enable MagicDNS and HTTPS certificates. The name appears in public
+   Certificate Transparency logs.
+2. `tailscale cert --cert-file tls/server-chain.pem --key-file tls/server.key hsmibot-vps.tailefcec3.ts.net`,
+   then `chown 1883:1883 tls/server.key && chmod 0600 tls/server.key`. Use the system bundle
+   `/etc/ssl/certs/ca-certificates.crt` copied to `tls/ca.pem` (0644) as `C6_BROKER_CA_FILE`;
+   Robot `ca_file` uses the same public bundle. Renew before the 90-day expiry and restart the Broker.
+3. Create three fresh PBKDF2 users (`hsmibot-backend-active`, `hsmibot-robot`,
+   `hsmibot-robot-telemetry`) as in the credentials section; do not copy Pi passwords.
+4. `docker pull --platform linux/amd64 eclipse-mosquitto:2.1.2-alpine@sha256:888af343ab81912c1f4a88cda46c687a2ce607ed3732754c36d8b8879d17a8b4`,
+   copy `.env.example` to a private 0600 file with the artifact paths, run `preflight.py`,
+   then start with the Compose command in the startup section.
+5. Backend `.env`: `MQTT_URI=ssl://hsmibot-vps.tailefcec3.ts.net:8883`,
+   `MQTT_TOPIC_PREFIX=hsmibot/v2/robots/hsmibot` (Backend includes the robot path; the
+   Robot appends `/robots/hsmibot` itself). Robot configs (`gateway.full.json`, `telemetry.json`):
+   `broker_host` `hsmibot-vps.tailefcec3.ts.net`, `topic_prefix` `hsmibot/v2`, and a **new**
+   journal state directory (the namespace changed; never erase the old journal).
+6. Stop the Pi Broker only after the VPS Broker passes preflight and readiness.
+
+# C6-PREP: Raspberry Pi 5 Mosquitto Broker (historical)
 
 Preparation and offline verification only. **No Broker, Gateway, ROS, Nav2 or
 hardware was started, no ports opened, no image layers pulled, and Docker runtime

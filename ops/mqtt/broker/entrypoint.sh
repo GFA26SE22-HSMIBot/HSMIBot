@@ -4,11 +4,11 @@ set -eu
 umask 077
 [ "${C6_BROKER_ENABLED:-false}" = true ] || { echo 'C6_BROKER_DISABLED' >&2; exit 2; }
 [ "$(id -u):$(id -g)" = '1883:1883' ] || { echo 'C6_BROKER_UID_REFUSED' >&2; exit 2; }
-[ "${C6_BROKER_TLS_NAME:-}" = hsmibot.tailefcec3.ts.net ] || {
+[ "${C6_BROKER_TLS_NAME:-}" = hsmibot-vps.tailefcec3.ts.net ] || {
   echo 'C6_BROKER_TLS_NAME_REQUIRED' >&2; exit 2;
 }
-# This Broker-only deployment is approved for this Pi Tailscale address only.
-[ "${C6_BROKER_BIND_IP:-}" = 100.101.138.78 ] &&
+# This Broker-only deployment is approved for the VPS Tailscale address only.
+[ "${C6_BROKER_BIND_IP:-}" = 100.118.254.28 ] &&
 [ "${C6_BROKER_LAN_APPROVED:-false}" = false ] || {
   echo 'C6_BROKER_BIND_IP_REFUSED' >&2; exit 2;
 }
