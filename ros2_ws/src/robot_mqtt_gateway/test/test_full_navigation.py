@@ -58,16 +58,16 @@ class ParametersTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(Rejected):
                 full_protocol.parameters(dict(self.params, max_speed=value))
 
-    def test_profiles_reject_each_others_commands(self):
+    def test_full_profile_accepts_wait_but_the_wait_profile_never_accepts_navigation(self):
         from helpers import Clock
         wait = command(Clock())
         nav = dict(wait, stepType='NAVIGATE', action='MOVE_TO_POINT', input=self.params)
         self.assertEqual(full_protocol.validate(nav), nav)
+        self.assertEqual(full_protocol.validate(wait), wait)
         with self.assertRaises(Rejected):
             wait_validate(nav)
-        with self.assertRaises(Rejected):
-            full_protocol.validate(wait)
-        for kind, action in (('NAVIGATE', 'PATROL'), ('EXECUTE_ACTION', 'MOVE_TO_POINT')):
+        for kind, action in (('NAVIGATE', 'PATROL'), ('EXECUTE_ACTION', 'MOVE_TO_POINT'),
+                             ('EXECUTE_ACTION', 'CAPTURE_MEDIA'), ('SENSE_AND_DETECT', 'PLAY_AUDIO')):
             with self.assertRaises(Rejected):
                 full_protocol.validate(dict(nav, stepType=kind, action=action))
 
@@ -368,9 +368,9 @@ class FullEngineTests(GatewayCase):
         self.assertEqual(len(self.ros.requests), 1)
         self.assertEqual(self.journal.get(1)['state'], 'RESULT')
 
-    def test_invalid_or_wait_commands_never_ack_or_dispatch(self):
-        for value in (command(self.clock), dict(self.cmd, input=dict(self.cmd['input'], max_speed=1)),
-                      dict(self.cmd, action='PATROL')):
+    def test_invalid_commands_never_ack_or_dispatch(self):
+        for value in (dict(self.cmd, input=dict(self.cmd['input'], max_speed=1)), dict(self.cmd, action='PATROL'),
+                      dict(self.cmd, stepType='EXECUTE_ACTION', action='CAPTURE_MEDIA', input={'mode': 'SNAPSHOT'})):
             with self.assertRaises(Rejected):
                 self.receive(value)
         self.assertFalse(self.transport.publications)

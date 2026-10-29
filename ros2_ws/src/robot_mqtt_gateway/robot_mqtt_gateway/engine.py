@@ -25,10 +25,10 @@ class Engine:
         return dict(workflow_id=row['ros_workflow'], step_id=row['ros_step'],
                     type='CONDITION', action='WAIT', params={'duration_seconds': 1})
 
-    def dispatchable(self):
+    def dispatchable(self, row=None):
         return self.ros.ready()
 
-    def isolation_lost(self):
+    def isolation_lost(self, row=None):
         return not self.ros.ready()
 
     def success_output(self, row, value):
@@ -151,7 +151,7 @@ class Engine:
                 self.failure(row, self.insufficient_deadline_code)
                 continue
             if (inflight or not self.transport.ready or not self.authority.permits() or
-                    not self.clock_consistent() or not self.dispatchable()):
+                    not self.clock_consistent() or not self.dispatchable(row)):
                 continue
             # Recheck the deadline after ROS graph observation, immediately before
             # the irreversible durable intent. Never retry this ROS publication.
@@ -187,7 +187,7 @@ class Engine:
                 code = 'MQTT_DELIVERY_UNCERTAIN'
             elif not self.authority.permits() or not self.clock_consistent():
                 code = 'EXECUTION_AUTHORITY_OR_CLOCK_LOST'
-            elif row['state'] == 'IN_FLIGHT' and self.isolation_lost():
+            elif row['state'] == 'IN_FLIGHT' and self.isolation_lost(row):
                 code = 'ROS_GRAPH_ISOLATION_LOST'
             if code:
                 self.failure(row, code)
@@ -211,7 +211,7 @@ class Engine:
                         row['ros_workflow'] == value['workflow_id']), None)
             if row is None:
                 raise Rejected('UNOWNED_OR_DUPLICATE_ROS_RESULT')
-            if self.isolation_lost():
+            if self.isolation_lost(row):
                 raise Rejected('ROS_GRAPH_ISOLATION_LOST')
             if self.now() >= Decimal(row['deadline']):
                 self.journal.mark(row['id'], 'REVIEW')

@@ -54,8 +54,11 @@ wrong version/robot/type/topic are invalid. JSON null and a missing field are di
 | --- | --- |
 | COMMAND (WAIT) | `stepType:"CONDITION"`, `action:"WAIT"`, `input:{"duration_seconds":1}`, `expiresAt` RFC3339 UTC |
 | COMMAND (navigation) | `stepType:"NAVIGATE"`, `action:"MOVE_TO_POINT"`, `input:{x,y,yaw,timeout_seconds,frame_id:"map",max_speed}`, `expiresAt` |
+| COMMAND (READ_ENVIRONMENT) | `stepType:"SENSE_AND_DETECT"`, `input:{sensors[1..4 unique of SMOKE,TEMPERATURE,HUMIDITY,AIR_QUALITY], duration_seconds?1..60, sample_interval_ms 100..10000}` |
+| COMMAND (ANALYZE_VISION) | `stepType:"SENSE_AND_DETECT"`, `input:{mode PERSON_DETECTION\|FACE_DETECTION\|FACE_RECOGNITION\|MOTION, timeout_seconds 1..30, min_confidence? (detection modes), max_age_seconds? 1..10}` |
+| COMMAND (PLAY_AUDIO) | `stepType:"EXECUTE_ACTION"`, `input:{mode:"TTS", content 1..200}` (no verified SIREN sound) |
 | COMMAND_ACK | `status:"RECEIVED"` |
-| STEP_RESULT success | `status:"SUCCEEDED"`, `output` (WAIT `{"duration_seconds":1}`; navigation per schema), `error:null` |
+| STEP_RESULT success | `status:"SUCCEEDED"`, `output` exactly one of the shapes below, `error:null` |
 | STEP_RESULT failure | `status:"FAILED"`, `output:null`, `error` nonblank ≤256 code points |
 | RESULT_ACK | `status:"ACCEPTED"` |
 | CANCEL | common fields only |
@@ -67,6 +70,16 @@ stationary robot still reports it), falling back to `/amcl_pose`; it is `null` w
 Navigation input: `timeout_seconds` 1..120, `max_speed` ≤0.2 m/s (Backend default 0.1), absolute pose
 resolved by Backend from the House's READY map endpoint.
 
+Success outputs (fixed keys, `null` when not measured):
+
+| Action | `output` |
+| --- | --- |
+| WAIT | `{"duration_seconds":1}` |
+| MOVE_TO_POINT | `{"action":"MOVE_TO_POINT"}` |
+| READ_ENVIRONMENT | `{action, sensors, sample_count, smoke, temperature, humidity, air_quality_raw}`: raw MQ2/MQ135 ADC and DHT22 maxima, not calibrated units |
+| ANALYZE_VISION | `{action, mode, detected, count, max_confidence, recognition_status, person_id, unknown_person}`; FACE_RECOGNITION is experimental, never liveness-verified |
+| PLAY_AUDIO | `{action, mode:"TTS", backend: WONDERECHO_PRESET\|ESPEAK_NG_ALSA}` |
+
 ## Robot behavior (unchanged from v1 apart from identity)
 
 - Durable journal record keyed by `(broker/topic namespace, robotId, commandId)` with the exact
@@ -75,13 +88,22 @@ resolved by Backend from the House's READY map endpoint.
 - The journal metadata version is `2` and its namespace includes the topic prefix: a v1 journal is
   refused (`JOURNAL_NAMESPACE_MISMATCH`). Use a new state directory; never erase v1 evidence.
 - WAIT profile (C8 Gateway) accepts only WAIT commands and does not subscribe to `cancels`.
-- FULL navigation profile: execution stops 2 s after the last renewal. CANCEL is validated strictly,
-  tombstoned durably before PUBACK, zeroes the motor lease, cancels Nav2 and yields
-  `FAILED / CANCELED_BY_BACKEND`. CANCEL before COMMAND makes that later COMMAND fail without dispatch.
+- FULL profile (the single robot principal): one execution at a time of WAIT, MOVE_TO_POINT or an effect.
+  MOVE_TO_POINT stops 2 s after the last renewal; WAIT runs in the Gateway; READ_ENVIRONMENT, ANALYZE_VISION
+  and PLAY_AUDIO run in `robot_agent_effects` over `/full/effect_request` → `/full/effect_result`, admitted only
+  when that node is the sole reader/writer and publishes nothing else. Effects need no renewal, fail with
+  `EXECUTION_TIMEOUT` after their bound (READ_ENVIRONMENT duration + 5 s, ANALYZE_VISION timeout + 2 s,
+  PLAY_AUDIO 20 s) and never latch the navigation fault. The Gateway compacts the Agent's detailed output
+  into the fixed shape above before the 4096-byte envelope. CANCEL is validated strictly, tombstoned
+  durably before PUBACK, zeroes the motor lease, cancels Nav2 (an effect cannot be interrupted; its late
+  result is ignored) and yields `FAILED / CANCELED_BY_BACKEND`. CANCEL before COMMAND makes that later
+  COMMAND fail without dispatch.
+- Start the effects node beside the FULL Gateway: `ros2 run robot_agent robot_agent_effects` (needs the
+  Arduino serial device, the Vision Worker topics and the WonderEcho I2C bus or eSpeak).
 
 ## Backend behavior
 
-- `POST /api/missions/{id}/start` dispatches the single step; navigation needs
+- `POST /api/missions/{id}/start` runs the enabled steps in order (one robot command at a time); navigation needs
   `MQTT_NAVIGATION_ENABLED=true` plus `MQTT_NAVIGATION_AUTHORITY_UNTIL` ≤24 h ahead.
 - `POST /api/missions/{id}/cancel` on dispatched navigation stops the lease, commits CANCEL_REQUESTED,
   then publishes CANCEL every 500 ms for at most 10 s. `FAILED / CANCELED_BY_BACKEND` while
