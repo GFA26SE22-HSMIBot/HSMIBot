@@ -194,7 +194,7 @@ class FullRosEffectsTests(unittest.TestCase):
         self.node.get_subscriptions_info_by_topic.side_effect = lambda topic: self.subs.get(topic, [])
         self.effect_topics = [(EFFECT_RESULT, ['std_msgs/msg/String'])]
         self.node.get_publisher_names_and_types_by_node.side_effect = lambda name, ns: self.effect_topics
-        self.ros = FullRos(self.node, SimpleNamespace, Mock())
+        self.ros = FullRos(self.node, SimpleNamespace, Mock(), localization=Mock())
         self.request = dict(workflow_id='mission-2', step_id='step-3', type='SENSE_AND_DETECT',
                             action='READ_ENVIRONMENT', params=ENVIRONMENT)
 

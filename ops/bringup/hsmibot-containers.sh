@@ -36,6 +36,8 @@ create() {
         -v "$FULL_DIR/robot-password:/run/mqtt/robot-password:ro" \
         -v "$REPO/ros2_ws/src/robot_agent:/opt/full-src/robot_agent:ro" \
         -v "$REPO/ros2_ws/src/robot_mqtt_gateway:/opt/full-src/robot_mqtt_gateway:ro" \
+        -v "$REPO/ros2_ws/src/navigation/config:/home/ubuntu/ros2_ws/src/navigation/config:ro" \
+        -v "$REPO/ros2_ws/src/slam/maps:/home/ubuntu/ros2_ws/src/slam/maps:ro" \
         -v "$JOURNAL_DIR:/var/lib/hsmibot-mqtt" \
         "$GATEWAY_IMAGE" -lc "source /opt/ros/humble/setup.bash && exec python3 -B -m robot_mqtt_gateway.full_runtime --config /run/mqtt/gateway.full.json --run-full-navigation" >/dev/null
 

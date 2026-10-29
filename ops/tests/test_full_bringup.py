@@ -46,7 +46,7 @@ class StartPoseTests(unittest.TestCase):
     def pose(self, path):
         return self.launch['start_pose'](path, self.map, self.params)
 
-    def test_example_is_valid_for_the_active_map(self):
+    def test_example_is_free_test_data_not_a_measured_site_pose(self):
         pose = self.pose(EXAMPLE)
         self.assertEqual(pose, dict(x=1.705, y=0.505, yaw=0.0, endpoint_key='START'))
 
@@ -66,12 +66,12 @@ class StartPoseTests(unittest.TestCase):
                 self.pose(path)
 
     def test_map_bounds_follow_origin_resolution_and_image(self):
-        width, height = self.launch['_pgm_size'](self.map.parent / self.params['image'])
+        width, height, _, _ = self.launch['_validation'].pgm(self.map.parent / self.params['image'])
         ox, oy = self.params['origin'][:2]
         top = (ox + width * self.params['resolution'], oy + height * self.params['resolution'])
-        self.assertEqual(self.pose(self.record(x=top[0], y=top[1]))['x'], top[0])
-        with self.assertRaises(ValueError):
-            self.pose(self.record(x=top[0] + 0.01))
+        for x, y in ((top[0], oy), (ox, top[1]), top, (top[0] + 0.01, oy)):
+            with self.subTest(x=x, y=y), self.assertRaisesRegex(ValueError, 'outside the map'):
+                self.pose(self.record(x=x, y=y))
 
     def test_seeded_params_only_change_amcl_initial_pose(self):
         source = NAV / 'config/nav2_params.yaml'
@@ -118,8 +118,18 @@ class RegisteredMapFlagTests(unittest.TestCase):
 
     def test_auto_without_a_measured_pose_never_guesses(self):
         arguments, amcl = self.invoke(NAV / 'config/missing-start-pose.json', autostart='true', start_pose='auto')
-        self.assertEqual(arguments['params_file'], str(NAV / 'config/nav2_params.yaml'))
+        self.assertNotEqual(arguments['params_file'], str(NAV / 'config/nav2_params.yaml'))
         self.assertIs(amcl['set_initial_pose'], False)
+        self.assertNotIn('initial_pose', amcl)
+
+    def test_auto_invalid_keeps_manual_localization_and_sensor_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            invalid = Path(directory) / 'start-pose.json'
+            invalid.write_text('{"schema_version":"bad"}')
+            arguments, amcl = self.invoke(invalid, autostart='true', start_pose='auto')
+        self.assertEqual(arguments['autostart'], 'true')
+        self.assertIs(amcl['set_initial_pose'], False)
+        self.assertNotIn('initial_pose', amcl)
 
     def test_required_pose_missing_or_invalid_flags_abort(self):
         with self.assertRaisesRegex(RuntimeError, 'START_POSE_VERIFICATION_FAILED'):

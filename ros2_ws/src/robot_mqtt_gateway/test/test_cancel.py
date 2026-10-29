@@ -228,7 +228,7 @@ class FullRosCancelTests(unittest.TestCase):
         order = []
         node = Mock()
         node.create_publisher.return_value.publish.side_effect = lambda msg: order.append(('lease', msg.data))
-        ros = FullRos(node, SimpleNamespace, Mock())
+        ros = FullRos(node, SimpleNamespace, Mock(), localization=Mock())
         ros.execution = Mock()
         ros.execution.stop_cleanly.side_effect = lambda: order.append(('nav2', None))
         ros.active = dict(step_id='owned')

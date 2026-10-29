@@ -8,6 +8,7 @@ requested (`autostart:=true`); this file alone never authorizes goals or declare
 """
 
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -23,54 +24,31 @@ MAP_CONFIG = NAVIGATION_ROOT / 'config/active-map.json'
 START_POSE_CONFIG = NAVIGATION_ROOT / 'config/start-pose.json'
 PARAMS_FILE = NAVIGATION_ROOT / 'config/nav2_params.yaml'
 MAP_NAME = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,63}\.yaml\Z')
-ENDPOINT_KEY = re.compile(r'[A-Za-z0-9_-]{1,64}\Z')
 SHA = re.compile(r'[0-9a-f]{64}\Z')
 
-
-def _pgm_size(path):
-    """Width and height from a binary/ASCII PGM header (comments allowed)."""
-    tokens, data = [], path.read_bytes()[:4096]
-    for line in data.split(b'\n'):
-        line = line.split(b'#', 1)[0]
-        tokens.extend(line.split())
-        if len(tokens) >= 3:
-            break
-    if len(tokens) < 3 or tokens[0] not in (b'P2', b'P5'):
-        raise ValueError('unsupported map image')
-    return int(tokens[1]), int(tokens[2])
-
-
-def start_pose(config_path, map_path, map_params):
-    """The measured start pose for this exact map, or ValueError. Bounds come from the map image."""
-    import math
-    value = json.loads(config_path.read_text())
-    if (set(value) != {'schema_version', 'map_name', 'endpoint_key', 'x', 'y', 'yaw'} or
-            value['schema_version'] != '1.0' or value['map_name'] != map_path.name or
-            not isinstance(value['endpoint_key'], str) or not ENDPOINT_KEY.fullmatch(value['endpoint_key'])):
-        raise ValueError('invalid start pose record')
-    x, y, yaw = value['x'], value['y'], value['yaw']
-    if not all(type(v) in (int, float) and math.isfinite(v) for v in (x, y, yaw)) or abs(yaw) > math.pi:
-        raise ValueError('invalid start pose value')
-    width, height = _pgm_size(map_path.parent / map_params['image'])
-    resolution = float(map_params['resolution'])
-    ox, oy = float(map_params['origin'][0]), float(map_params['origin'][1])
-    if not (ox <= x <= ox + width * resolution and oy <= y <= oy + height * resolution):
-        raise ValueError('start pose outside the map')
-    return dict(x=float(x), y=float(y), yaw=float(yaw), endpoint_key=value['endpoint_key'])
+# One validator for both seeding and Gateway admission, loaded without importing ROS.
+_source = Path(__file__).resolve().parents[2] / 'robot_agent/robot_agent/start_pose.py'
+_spec = importlib.util.spec_from_file_location('_hsmibot_start_pose', _source)
+_validation = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_validation)
+start_pose = _validation.start_pose
 
 
 def seeded_params(params_path, pose, output_dir='/tmp'):
-    """Copy of the Nav2 params with AMCL seeded at the start pose; the source file is never edited."""
-    import hashlib as _hashlib
+    """Private params copy; None means manual /initialpose, never a fabricated seed."""
+    import tempfile
     import yaml
     params = yaml.safe_load(params_path.read_text())
     amcl = params['amcl']['ros__parameters']
-    amcl['set_initial_pose'] = True
-    amcl['initial_pose'] = dict(x=pose['x'], y=pose['y'], z=0.0, yaw=pose['yaw'])
+    amcl['set_initial_pose'] = pose is not None
+    if pose is None:
+        amcl.pop('initial_pose', None)
+    else:
+        amcl['initial_pose'] = dict(x=pose['x'], y=pose['y'], z=0.0, yaw=pose['yaw'])
     raw = yaml.safe_dump(params, sort_keys=False).encode()
-    target = Path(output_dir) / ('hsmibot-nav2-start-' + _hashlib.sha256(raw).hexdigest()[:16] + '.yaml')
-    target.write_bytes(raw)
-    return target
+    with tempfile.NamedTemporaryFile(prefix='hsmibot-nav2-start-', suffix='.yaml', dir=output_dir, delete=False) as target:
+        target.write(raw)
+        return Path(target.name)
 
 
 def _sha256(path):
@@ -107,6 +85,9 @@ def _verify_map(context):
         except Exception:
             raise RuntimeError('HSMIBOT_ACTIVE_MAP_VERIFICATION_FAILED') from None
     path = Path(yaml_arg)
+    if (LaunchConfiguration('full_navigation', default='false').perform(context) == 'true' and
+            path.name != _validation.OFFICIAL_MAP):
+        raise RuntimeError('HSMIBOT_ACTIVE_MAP_VERIFICATION_FAILED: FULL requires the official map')
     if not (MAP_NAME.fullmatch(path.name) and path.parent == MAP_ROOT and
             SHA.fullmatch(y_hash) and SHA.fullmatch(i_hash) and
             path.is_file() and not path.is_symlink() and _sha256(path) == y_hash):
@@ -129,16 +110,21 @@ def _verify_map(context):
     if autostart not in ('true', 'false') or mode not in ('false', 'auto', 'true'):
         raise RuntimeError('HSMIBOT_INVALID_BRINGUP_FLAG')
     params_file = PARAMS_FILE
-    if mode == 'true' or (mode == 'auto' and START_POSE_CONFIG.is_file()):
+    if mode == 'true' or (mode == 'auto' and (START_POSE_CONFIG.exists() or START_POSE_CONFIG.is_symlink())):
         try:
             pose = start_pose(START_POSE_CONFIG, path, params)
             params_file = seeded_params(PARAMS_FILE, pose)
         except Exception:
-            raise RuntimeError('HSMIBOT_START_POSE_VERIFICATION_FAILED') from None
-        print('HSMIBOT_START_POSE %s x=%.3f y=%.3f yaw=%.3f' % (pose['endpoint_key'], pose['x'], pose['y'], pose['yaw']), flush=True)
+            if mode == 'true':
+                raise RuntimeError('HSMIBOT_START_POSE_VERIFICATION_FAILED') from None
+            params_file = seeded_params(PARAMS_FILE, None)
+            print('START_POSE_INVALID LOCALIZATION_UNVERIFIED: AMCL waits for /initialpose; navigation blocked', flush=True)
+        else:
+            print('START_POSE_CONFIGURED LOCALIZATION_UNVERIFIED %s x=%.3f y=%.3f yaw=%.3f' % (pose['endpoint_key'], pose['x'], pose['y'], pose['yaw']), flush=True)
     elif mode == 'auto':
         # Without a measured start point AMCL waits for an operator-set initial pose; nothing is guessed.
-        print('HSMIBOT_START_POSE_UNCONFIGURED: AMCL waits for /initialpose', flush=True)
+        params_file = seeded_params(PARAMS_FILE, None)
+        print('START_POSE_UNCONFIGURED LOCALIZATION_UNVERIFIED: AMCL waits for /initialpose; navigation blocked', flush=True)
 
     return [IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(NAVIGATION_ROOT / 'launch/include/bringup.launch.py')),
