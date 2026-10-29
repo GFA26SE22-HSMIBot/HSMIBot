@@ -1,9 +1,10 @@
-"""Opt-in Robot NAVIGATE proposal; canonical C8/WAIT v2 profile is separate.
+"""FULL Gateway profile: WAIT, MOVE_TO_POINT and the non-motion effects over the v2 envelope.
 
-Reuses the v2 envelope and ACK/failure shapes. Backend must explicitly support
-the input/success shapes and renewable-command semantics before live use.
+Every command keeps the strict v2 envelope (validated through the WAIT profile on a proxy copy);
+only the action-specific input and success output are checked here, mirroring docs/mqtt-v2.schema.json.
 """
 
+from collections import namedtuple
 import math
 
 from robot_mqtt_gateway.protocol import (
@@ -13,6 +14,11 @@ from robot_mqtt_gateway.protocol import (
 # Only a Backend CANCEL produces this FAILED error; Backend maps it to CANCELED.
 CANCELED_BY_BACKEND = 'CANCELED_BY_BACKEND'
 MAX_ID = 9223372036854775807
+SENSORS = ('SMOKE', 'TEMPERATURE', 'HUMIDITY', 'AIR_QUALITY')
+VISION_MODES = ('PERSON_DETECTION', 'FACE_DETECTION', 'FACE_RECOGNITION', 'MOTION')
+CONFIDENCE_MODES = ('PERSON_DETECTION', 'FACE_DETECTION')
+RECOGNITION = ('KNOWN', 'UNKNOWN', 'UNVERIFIED')
+AUDIO_BACKENDS = ('WONDERECHO_PRESET', 'ESPEAK_NG_ALSA')
 
 
 def topics(prefix):
@@ -35,7 +41,26 @@ def validate_cancel(value):
     return value
 
 
+def _integer(value, low, high):
+    return type(value) is int and low <= value <= high
+
+
+def _number(value, low, high):
+    return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
+
+
+def _fields(value, required, optional=(), code='INVALID_ACTION_PARAMETERS'):
+    if not isinstance(value, dict) or not set(required) <= set(value) or set(value) - set(required) - set(optional):
+        raise Rejected(code)
+
+
+def _sensors(value):
+    return (isinstance(value, list) and 1 <= len(value) <= 4 and all(v in SENSORS for v in value)
+            and len(set(value)) == len(value))
+
+
 def parameters(value):
+    """MOVE_TO_POINT input."""
     required = {'x', 'y', 'yaw', 'timeout_seconds'}
     if (not isinstance(value, dict) or not required <= set(value) or
             set(value) - required - {'frame_id', 'max_speed'}):
@@ -56,20 +81,148 @@ def parameters(value):
     return dict(value, frame_id='map', max_speed=float(speed))
 
 
+def environment_parameters(value):
+    _fields(value, ('sensors', 'sample_interval_ms'), ('duration_seconds',), 'INVALID_ENVIRONMENT_PARAMETERS')
+    if (not _sensors(value['sensors']) or not _integer(value['sample_interval_ms'], 100, 10000) or
+            ('duration_seconds' in value and not _integer(value['duration_seconds'], 1, 60))):
+        raise Rejected('INVALID_ENVIRONMENT_PARAMETERS')
+    return dict(value)
+
+
+def vision_parameters(value):
+    _fields(value, ('mode', 'timeout_seconds'), ('min_confidence', 'max_age_seconds'), 'INVALID_VISION_PARAMETERS')
+    if (value['mode'] not in VISION_MODES or not _integer(value['timeout_seconds'], 1, 30) or
+            ('max_age_seconds' in value and not _integer(value['max_age_seconds'], 1, 10)) or
+            ('min_confidence' in value and (value['mode'] not in CONFIDENCE_MODES or
+                                            not _number(value['min_confidence'], 0, 1)))):
+        raise Rejected('INVALID_VISION_PARAMETERS')
+    return dict(value)
+
+
+def audio_parameters(value):
+    _fields(value, ('mode', 'content'), (), 'INVALID_AUDIO_PARAMETERS')
+    content = value['content']
+    if value['mode'] != 'TTS' or not isinstance(content, str) or not content.strip() or len(content) > 200:
+        raise Rejected('INVALID_AUDIO_PARAMETERS')
+    return dict(value)
+
+
+def environment_output(out):
+    _fields(out, ('action', 'sensors', 'sample_count', 'smoke', 'temperature', 'humidity', 'air_quality_raw'),
+            code='INVALID_ENVIRONMENT_SUCCESS')
+    if not (out['action'] == 'READ_ENVIRONMENT' and _sensors(out['sensors']) and _integer(out['sample_count'], 1, 601)
+            and (out['smoke'] is None or _integer(out['smoke'], 0, 65535))
+            and (out['temperature'] is None or _number(out['temperature'], -50, 150))
+            and (out['humidity'] is None or _number(out['humidity'], 0, 100))
+            and (out['air_quality_raw'] is None or _integer(out['air_quality_raw'], 0, 65535))):
+        raise Rejected('INVALID_ENVIRONMENT_SUCCESS')
+
+
+def vision_output(out):
+    _fields(out, ('action', 'mode', 'detected', 'count', 'max_confidence', 'recognition_status', 'person_id',
+                  'unknown_person'), code='INVALID_VISION_SUCCESS')
+    person = out['person_id']
+    if not (out['action'] == 'ANALYZE_VISION' and out['mode'] in VISION_MODES
+            and out['detected'] in (None, True, False) and type(out['detected']) in (type(None), bool)
+            and (out['count'] is None or _integer(out['count'], 0, 1000))
+            and (out['max_confidence'] is None or _number(out['max_confidence'], 0, 1))
+            and (out['recognition_status'] is None or out['recognition_status'] in RECOGNITION)
+            and (person is None or (isinstance(person, str) and 1 <= len(person) <= 64))
+            and type(out['unknown_person']) in (type(None), bool)):
+        raise Rejected('INVALID_VISION_SUCCESS')
+
+
+def audio_output(out):
+    _fields(out, ('action', 'mode', 'backend'), code='INVALID_AUDIO_SUCCESS')
+    if out['action'] != 'PLAY_AUDIO' or out['mode'] != 'TTS' or out['backend'] not in AUDIO_BACKENDS:
+        raise Rejected('INVALID_AUDIO_SUCCESS')
+
+
+def navigation_output(out):
+    if out != {'action': 'MOVE_TO_POINT'}:
+        raise Rejected('INVALID_NAVIGATION_SUCCESS')
+
+
+# kind: 'navigation' needs the Backend lease; 'wait' runs in the Gateway; 'effect' runs in robot_agent_effects.
+Action = namedtuple('Action', 'kind parameters seconds output')
+ACTIONS = {
+    ('NAVIGATE', 'MOVE_TO_POINT'): Action('navigation', parameters, lambda p: p['timeout_seconds'], navigation_output),
+    # The 1 s WAIT gets 2 s grace so its execution timeout never races its own completion.
+    ('CONDITION', 'WAIT'): Action('wait', None, lambda p: 3, None),
+    ('SENSE_AND_DETECT', 'READ_ENVIRONMENT'): Action('effect', environment_parameters,
+                                                     lambda p: p.get('duration_seconds', 0) + 5, environment_output),
+    ('SENSE_AND_DETECT', 'ANALYZE_VISION'): Action('effect', vision_parameters,
+                                                   lambda p: p['timeout_seconds'] + 2, vision_output),
+    ('EXECUTE_ACTION', 'PLAY_AUDIO'): Action('effect', audio_parameters, lambda p: 20, audio_output),
+}
+OUTPUTS = {name[1]: spec.output for name, spec in ACTIONS.items() if spec.output is not None}
+
+
+def action(command):
+    spec = ACTIONS.get((command.get('stepType'), command.get('action')))
+    if spec is None:
+        raise Rejected('FULL_ACTION_UNSUPPORTED')
+    return spec
+
+
+def _rounded(value):
+    return round(value, 2) if type(value) is float else value
+
+
+def compact(command, raw):
+    """Map the Agent's detailed effect output to the bounded wire output for this command."""
+    try:
+        name = command['action']
+        if name == 'READ_ENVIRONMENT':
+            out = dict(action=name, sensors=raw['sensors'], sample_count=raw['sample_count'],
+                       smoke=raw.get('smoke'), temperature=_rounded(raw.get('temperature')),
+                       humidity=_rounded(raw.get('humidity')), air_quality_raw=raw.get('air_quality_raw'))
+        elif name == 'ANALYZE_VISION':
+            mode = command['input']['mode']
+            out = dict(action=name, mode=mode, detected=None, count=None, max_confidence=None,
+                       recognition_status=None, person_id=None, unknown_person=None)
+            if raw.get('mode') != mode:
+                raise Rejected('INVALID_ROS_SUCCESS')
+            if mode in CONFIDENCE_MODES:
+                count = raw['person_count' if mode == 'PERSON_DETECTION' else 'face_count']
+                confidences = [d['confidence'] for d in raw['detections']]
+                out.update(count=count, detected=count > 0,
+                           max_confidence=_rounded(max(confidences)) if confidences else None)
+            elif mode == 'FACE_RECOGNITION':
+                count = raw.get('face_count')
+                out.update(count=count, detected=count > 0 if type(count) is int else None,
+                           recognition_status=raw.get('recognition_status'), person_id=raw.get('person_id'),
+                           unknown_person=raw.get('unknown_person_detected'))
+            else:
+                out.update(detected=raw.get('motion_detected'))
+        elif name == 'PLAY_AUDIO':
+            out = dict(action=name, mode='TTS', backend=raw['backend'])
+        else:
+            raise Rejected('INVALID_ROS_SUCCESS')
+        OUTPUTS[name](out)
+        return out
+    except (KeyError, TypeError, ValueError):
+        raise Rejected('INVALID_ROS_SUCCESS') from None
+
+
 def validate(value, expected_type=None):
     # Validate the entire unchanged envelope (including strict integer IDs),
     # changing only the profile-specific command and success body in a copy.
     proxy = dict(value)
     kind = value.get('type')
     if kind == 'COMMAND':
-        if value.get('stepType') != 'NAVIGATE' or value.get('action') != 'MOVE_TO_POINT':
-            raise Rejected('FULL_NAVIGATION_ONLY')
-        parameters(value.get('input'))
-        proxy.update(stepType='CONDITION', action='WAIT', input={'duration_seconds': 1})
+        spec = action(value)
+        if spec.kind != 'wait':
+            spec.parameters(value.get('input'))
+            proxy.update(stepType='CONDITION', action='WAIT', input={'duration_seconds': 1})
     elif kind == 'STEP_RESULT' and value.get('status') == 'SUCCEEDED':
-        if value.get('output') != {'action': 'MOVE_TO_POINT'}:
-            raise Rejected('INVALID_NAVIGATION_SUCCESS')
-        proxy['output'] = {'duration_seconds': 1}
+        out = value.get('output')
+        if out != {'duration_seconds': 1}:
+            check = OUTPUTS.get(out.get('action')) if isinstance(out, dict) else None
+            if check is None:
+                raise Rejected('INVALID_FULL_SUCCESS')
+            check(out)
+            proxy['output'] = {'duration_seconds': 1}
     wait_validate(proxy, expected_type)
     canonical(value)
     return value

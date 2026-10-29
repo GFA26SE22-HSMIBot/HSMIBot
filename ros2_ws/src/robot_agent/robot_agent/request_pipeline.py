@@ -17,6 +17,12 @@ from robot_agent.models import StepRequest, StepResult, WorkflowContext
 class AgentRequestPipeline(Node):
     """Single-step serialization, correlation, deduplication and cancellation."""
 
+    REQUEST_TOPIC = "/robot_agent/step_request"
+    RESULT_TOPIC = "/robot_agent/step_result"
+    # None disables the cancel request/result pair for a subclass without cancellable steps.
+    CANCEL_REQUEST_TOPIC = "/robot_agent/cancel_request"
+    CANCEL_RESULT_TOPIC = "/robot_agent/cancel_result"
+
     def _initialize_request_pipeline(self, registry) -> None:
         self._dispatcher = WorkflowDispatcher(registry)
 
@@ -38,29 +44,31 @@ class AgentRequestPipeline(Node):
 
         self._result_publisher = self.create_publisher(
             String,
-            "/robot_agent/step_result",
+            self.RESULT_TOPIC,
             10,
         )
 
         self._request_subscription = self.create_subscription(
             String,
-            "/robot_agent/step_request",
+            self.REQUEST_TOPIC,
             self._request_callback,
             10,
         )
 
-        self._cancel_result_publisher = self.create_publisher(
-            String,
-            "/robot_agent/cancel_result",
-            10,
-        )
+        if self.CANCEL_RESULT_TOPIC is not None:
+            self._cancel_result_publisher = self.create_publisher(
+                String,
+                self.CANCEL_RESULT_TOPIC,
+                10,
+            )
 
-        self._cancel_subscription = self.create_subscription(
-            String,
-            "/robot_agent/cancel_request",
-            self._cancel_callback,
-            10,
-        )
+        if self.CANCEL_REQUEST_TOPIC is not None:
+            self._cancel_subscription = self.create_subscription(
+                String,
+                self.CANCEL_REQUEST_TOPIC,
+                self._cancel_callback,
+                10,
+            )
 
     def _decode_request(self, raw):
         return json.loads(raw)

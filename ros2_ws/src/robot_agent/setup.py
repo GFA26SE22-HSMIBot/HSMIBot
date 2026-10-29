@@ -35,6 +35,7 @@ setup(
         'console_scripts': [
             'robot_agent_node = robot_agent.agent_node:main',
             'robot_agent_wait_only_test_node = robot_agent.wait_only_test_node:main',
+            'robot_agent_effects = robot_agent.effects_agent:main',
         ],
     },
 )

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:hsmibot:mqtt:v2",
-  "title": "HSMIBot single robot MQTT v2: WAIT and MOVE_TO_POINT commands, CANCEL, TELEMETRY",
+  "title": "HSMIBot single robot MQTT v2: WAIT, MOVE_TO_POINT, READ_ENVIRONMENT, ANALYZE_VISION and PLAY_AUDIO commands, CANCEL, TELEMETRY",
   "oneOf": [
     {
       "type": "object",
@@ -172,6 +172,250 @@
         "commandId",
         "missionId",
         "missionStepId",
+        "stepType",
+        "action",
+        "input",
+        "expiresAt"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "COMMAND"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "commandId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionStepId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "stepType": {
+          "const": "SENSE_AND_DETECT"
+        },
+        "action": {
+          "const": "READ_ENVIRONMENT"
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sensors",
+            "sample_interval_ms"
+          ],
+          "properties": {
+            "sensors": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "SMOKE",
+                  "TEMPERATURE",
+                  "HUMIDITY",
+                  "AIR_QUALITY"
+                ]
+              }
+            },
+            "duration_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60
+            },
+            "sample_interval_ms": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 10000
+            }
+          }
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "commandId",
+        "missionId",
+        "missionStepId",
+        "stepType",
+        "action",
+        "input",
+        "expiresAt"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "COMMAND"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "commandId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionStepId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "stepType": {
+          "const": "SENSE_AND_DETECT"
+        },
+        "action": {
+          "const": "ANALYZE_VISION"
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "timeout_seconds"
+          ],
+          "properties": {
+            "mode": {
+              "enum": [
+                "PERSON_DETECTION",
+                "FACE_DETECTION",
+                "FACE_RECOGNITION",
+                "MOTION"
+              ]
+            },
+            "timeout_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 30
+            },
+            "min_confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "max_age_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            }
+          }
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "commandId",
+        "missionId",
+        "missionStepId",
+        "stepType",
+        "action",
+        "input",
+        "expiresAt"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "COMMAND"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "commandId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionStepId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "stepType": {
+          "const": "EXECUTE_ACTION"
+        },
+        "action": {
+          "const": "PLAY_AUDIO"
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "content"
+          ],
+          "properties": {
+            "mode": {
+              "const": "TTS"
+            },
+            "content": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "commandId",
+        "missionId",
+        "missionStepId",
         "status"
       ],
       "properties": {
@@ -318,6 +562,313 @@
           "properties": {
             "action": {
               "const": "MOVE_TO_POINT"
+            }
+          }
+        },
+        "error": {
+          "type": "null"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "commandId",
+        "missionId",
+        "missionStepId",
+        "status",
+        "output",
+        "error"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "STEP_RESULT"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "commandId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionStepId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "status": {
+          "const": "SUCCEEDED"
+        },
+        "output": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "sensors",
+            "sample_count",
+            "smoke",
+            "temperature",
+            "humidity",
+            "air_quality_raw"
+          ],
+          "properties": {
+            "action": {
+              "const": "READ_ENVIRONMENT"
+            },
+            "sensors": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "SMOKE",
+                  "TEMPERATURE",
+                  "HUMIDITY",
+                  "AIR_QUALITY"
+                ]
+              }
+            },
+            "sample_count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 601
+            },
+            "smoke": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "temperature": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": -50,
+              "maximum": 150
+            },
+            "humidity": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 100
+            },
+            "air_quality_raw": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 65535
+            }
+          }
+        },
+        "error": {
+          "type": "null"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "commandId",
+        "missionId",
+        "missionStepId",
+        "status",
+        "output",
+        "error"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "STEP_RESULT"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "commandId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionStepId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "status": {
+          "const": "SUCCEEDED"
+        },
+        "output": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "mode",
+            "detected",
+            "count",
+            "max_confidence",
+            "recognition_status",
+            "person_id",
+            "unknown_person"
+          ],
+          "properties": {
+            "action": {
+              "const": "ANALYZE_VISION"
+            },
+            "mode": {
+              "enum": [
+                "PERSON_DETECTION",
+                "FACE_DETECTION",
+                "FACE_RECOGNITION",
+                "MOTION"
+              ]
+            },
+            "detected": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "count": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "max_confidence": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1
+            },
+            "recognition_status": {
+              "enum": [
+                "KNOWN",
+                "UNKNOWN",
+                "UNVERIFIED",
+                null
+              ]
+            },
+            "person_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "unknown_person": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "error": {
+          "type": "null"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "commandId",
+        "missionId",
+        "missionStepId",
+        "status",
+        "output",
+        "error"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "STEP_RESULT"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "commandId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "missionStepId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "status": {
+          "const": "SUCCEEDED"
+        },
+        "output": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "mode",
+            "backend"
+          ],
+          "properties": {
+            "action": {
+              "const": "PLAY_AUDIO"
+            },
+            "mode": {
+              "const": "TTS"
+            },
+            "backend": {
+              "enum": [
+                "WONDERECHO_PRESET",
+                "ESPEAK_NG_ALSA"
+              ]
             }
           }
         },

@@ -10,6 +10,12 @@ import uuid
 
 from robot_agent.full_navigation import NavigationExecution
 
+EFFECT_REQUEST = '/full/effect_request'
+EFFECT_RESULT = '/full/effect_result'
+EFFECTS_NODE = 'robot_agent_effects'
+EFFECTS_PUBLISHES = {EFFECT_RESULT, '/rosout', '/parameter_events'}
+WAIT_SECONDS = 1.0
+
 
 def owner(node, topic, name, subscriptions=False):
     method = node.get_subscriptions_info_by_topic if subscriptions else node.get_publishers_info_by_topic
@@ -27,6 +33,10 @@ class FullRos:
         self.status = {}
         self.lease = node.create_publisher(string_type, '/full/execution_lease', 1)
         self.subscription = node.create_subscription(string_type, '/full/motor_status', self._status, 1)
+        # WAIT and the non-motion effects never touch the motor lease or the Nav2 execution.
+        self.local = self.local_started = self.effect_result = None
+        self.effects = node.create_publisher(string_type, EFFECT_REQUEST, 1)
+        self.effect_subscription = node.create_subscription(string_type, EFFECT_RESULT, self._effect, 1)
 
     @property
     def faulted(self):
@@ -44,8 +54,41 @@ class FullRos:
         except (ValueError, TypeError):
             self.status = {}
 
+    def _effect(self, msg):
+        try:
+            value = json.loads(msg.data)
+        except (ValueError, TypeError):
+            return
+        local = self.local
+        # Only the first result for the step in flight counts; anything else is ignored.
+        if (isinstance(value, dict) and local is not None and local['type'] != 'CONDITION' and
+                self.effect_result is None and value.get('step_id') == local['step_id'] and
+                value.get('workflow_id') == local['workflow_id']):
+            self.effect_result = value
+
     def ready(self):
         return not self.faulted and self.graph_ready()
+
+    def effects_ready(self):
+        """robot_agent_effects is the only reader of requests and the only writer of results, and writes nothing else."""
+        try:
+            nodes = self.node.get_node_names_and_namespaces()
+            if nodes.count((EFFECTS_NODE, '/')) != 1:
+                return False
+            if not (owner(self.node, EFFECT_REQUEST, 'robot_mqtt_gateway_full') and
+                    owner(self.node, EFFECT_REQUEST, EFFECTS_NODE, True) and
+                    owner(self.node, EFFECT_RESULT, EFFECTS_NODE) and
+                    owner(self.node, EFFECT_RESULT, 'robot_mqtt_gateway_full', True)):
+                return False
+            published = {topic for topic, _types in self.node.get_publisher_names_and_types_by_node(EFFECTS_NODE, '/')}
+            return published <= EFFECTS_PUBLISHES
+        except Exception:
+            return False
+
+    def local_ready(self, kind):
+        if self.faulted or self.active is not None or self.local is not None or not self.execution.idle():
+            return False
+        return kind == 'wait' or self.effects_ready()
 
     def graph_ready(self):
         try:
@@ -99,7 +142,15 @@ class FullRos:
             return False
 
     def dispatch(self, value):
-        if not self.ready() or self.active is not None:
+        if value['type'] != 'NAVIGATE':
+            kind = 'wait' if value['type'] == 'CONDITION' else 'effect'
+            if not self.local_ready(kind):
+                raise RuntimeError('FULL_ADMISSION_FAILED')
+            self.local, self.local_started, self.effect_result = value, time.monotonic(), None
+            if kind == 'effect':
+                self.effects.publish(self.string_type(data=json.dumps(value, allow_nan=False, separators=(',', ':'))))
+            return
+        if not self.ready() or self.active is not None or self.local is not None:
             raise RuntimeError('FULL_ADMISSION_FAILED')
         self.active = value
         self.execution.start(value['params'])
@@ -117,6 +168,10 @@ class FullRos:
         self.lease.publish(self.string_type(data=json.dumps(value, allow_nan=False)))
 
     def stop(self, step=None, fault=False):
+        if self.local is not None and (step is None or self.local['step_id'] == step):
+            self.local = self.effect_result = None
+            if step is not None:
+                return  # a WAIT/effect failure never latches the navigation execution
         if step is not None and (self.active is None or self.active['step_id'] != step):
             return
         self.lease.publish(self.string_type(data='{}'))
@@ -126,6 +181,10 @@ class FullRos:
 
     def cancel(self, step):
         """Backend CANCEL: zero the motor lease now, then request Nav2 cancellation."""
+        if self.local is not None and self.local['step_id'] == step:
+            # A sensor read or phrase cannot be interrupted; its late result is ignored as unowned.
+            self.local = self.effect_result = None
+            return
         if self.active is None or self.active['step_id'] != step:
             return
         self.lease.publish(self.string_type(data='{}'))
@@ -133,9 +192,22 @@ class FullRos:
         self.active = None
 
     def idle(self):
-        return self.execution.idle()
+        return self.execution.idle() and self.local is None
 
     def poll(self):
+        local = self.local
+        if local is not None:
+            if local['type'] == 'CONDITION':
+                if time.monotonic() - self.local_started < WAIT_SECONDS:
+                    return None
+                self.local = None
+                return dict(workflow_id=local['workflow_id'], step_id=local['step_id'], status='SUCCEEDED',
+                            output=dict(action='WAIT', duration_seconds=1, reason='DELAY'), error=None)
+            result = self.effect_result
+            if result is None:
+                return None
+            self.local = self.effect_result = None
+            return result
         done, result = self.execution.poll()
         if not done or self.active is None:
             return None

@@ -170,7 +170,7 @@ class FullRosTests(unittest.TestCase):
             cancelled.set()
         self.adapter.move_to_point.side_effect = move
         self.adapter.cancel_current_goal.side_effect = cancel
-        self.ros.dispatch(dict(workflow_id='owned', step_id='step', params={}))
+        self.ros.dispatch(dict(workflow_id='owned', step_id='step', type='NAVIGATE', action='MOVE_TO_POINT', params={}))
         self.assertTrue(entered.wait(1))
         self.ros.renew('step', 2)
         gate.velocity(0.2, 0.0, 0.5)
