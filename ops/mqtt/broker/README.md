@@ -64,7 +64,8 @@ vulnerabilities, run the binary or prove a live image's behavior.
 
 Compose describes **only** Broker, in project `hsmibot-c6-broker`. It has:
 
-- Profile `broker-staging`, `C6_BROKER_ENABLED=false` by default, restart `no`,
+- Profile `broker-staging`, `C6_BROKER_ENABLED=false` by default, restart `unless-stopped`
+  (the VPS Broker returns after a reboot; `docker compose stop` keeps it stopped),
   and pull policy `never`. No systemd/boot automation, build, dependent services,
   host networking, hardware devices, Docker socket or fleet manager.
 - UID/GID **1883:1883**, read-only root, all capabilities dropped,
@@ -368,7 +369,7 @@ Backend application or DDS change is needed to start Broker alone:
    only**, not verified TLS/ACL/Backend acceptance. Logs rotate at 5 MiB ×3; no
    payload debug logging. Check CPU/memory/PID pressure, queue drops, disk/inodes,
    ownership, clock synchronization and certificate expiry. OOM/drop/disk-full or
-   unexplained reconnect churn blocks staging; restart is never automatic.
+   unexplained reconnect churn blocks staging; Docker only restarts a container that already passed these gates.
 5. Only after network-probe authorization, verify the real SAN endpoint/CA and
    anonymous rejection using the distinct, topic-free probe:
 
