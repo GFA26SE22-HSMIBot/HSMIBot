@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import math
+import os
 
 from robot_agent.models import StepResult
 from robot_agent.steps.base import BaseStep
+from robot_agent.adapters.media_upload import capture_parameters, MAX_BYTES
 
 
 class ExecuteActionStep(BaseStep):
     """Execute verified hardware actions; reject unsupported modes safely."""
 
-    def __init__(self, camera, audio_adapter=None):
-        """Accept an injectable camera adapter for isolation in tests."""
+    def __init__(self, camera, audio_adapter=None, uploader=None):
+        """Accept injectable camera, audio and media upload adapters for isolation in tests."""
         self._camera = camera
         self._audio = audio_adapter
+        self._uploader = uploader
 
     @property
     def step_type(self):
@@ -28,6 +31,8 @@ class ExecuteActionStep(BaseStep):
             params = request.params
             if not isinstance(params, dict):
                 raise ValueError("params must be an object")
+            if action == "CAPTURE_MEDIA" and "media_id" in params:
+                return self._capture_upload(request.step_id, params, context.workflow_id)
             if action == "CAPTURE_MEDIA":
                 return self._capture(request.step_id, params, context.workflow_id)
             if action == "PLAY_AUDIO":
@@ -85,6 +90,45 @@ class ExecuteActionStep(BaseStep):
             step_id=step_id,
         )
         return StepResult.success(step_id, {"action": "CAPTURE_MEDIA", "mode": mode, **result})
+
+    def _capture_upload(self, step_id, params, workflow_id):
+        """Backend Mission media: capture, upload to the reserved media_id, then delete the local copy."""
+        capture_parameters(params)
+        mode, media_id = params["mode"], params["media_id"]
+        if self._uploader is None:
+            raise RuntimeError("MEDIA_UPLOAD_NOT_CONFIGURED")
+        if mode == "VIDEO":
+            duration = params["duration_seconds"]
+            result = self._camera.record_video(workflow_id=workflow_id, step_id=step_id,
+                                               duration_seconds=duration)
+            mime_type = result.get("mime_type")
+        else:
+            result = self._camera.snapshot(workflow_id=workflow_id, step_id=step_id)
+            mime_type = "image/jpeg"
+        path = result["file_path"]
+        try:
+            size = os.path.getsize(path)
+            if not 1 <= size <= MAX_BYTES or result.get("size_bytes") != size:
+                raise RuntimeError("MEDIA_FILE_SIZE_INVALID")
+            if mode == "VIDEO":
+                seconds = result.get("duration_seconds")
+                if (mime_type not in ("video/mp4", "video/webm") or type(seconds) not in (int, float)
+                        or not math.isfinite(seconds) or not 0 < seconds <= 60):
+                    raise RuntimeError("MEDIA_VIDEO_METADATA_INVALID")
+            uploaded = self._uploader.upload(media_id, path, mime_type)
+            if uploaded.get("upload_status") != "AVAILABLE":
+                raise RuntimeError("MEDIA_UPLOAD_NOT_AVAILABLE")
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        return StepResult.success(step_id, {
+            "action": "CAPTURE_MEDIA", "mode": mode, "media_id": media_id, "mime_type": mime_type,
+            "size_bytes": result["size_bytes"],
+            "duration_seconds": result.get("duration_seconds") if mode == "VIDEO" else None,
+            "upload_status": uploaded["upload_status"],
+        })
 
     def _play_audio(self, step_id, params):
         """Request supported preset playback without claiming completion."""
