@@ -29,6 +29,10 @@ Operator steps on the VPS (root, artifacts outside Git, e.g. `/srv/hsmibot/broke
    `broker_host` `hsmibot-vps.tailefcec3.ts.net`, `topic_prefix` `hsmibot/v2`, and a **new**
    journal state directory (the namespace changed; never erase the old journal).
 6. Stop the Pi Broker only after the VPS Broker passes preflight and readiness.
+7. Reboot survival: Compose uses `restart: unless-stopped`, but Docker can only bind the Tailscale address once
+   `tailscale0` has it. Add `/etc/systemd/system/docker.service.d/10-wait-tailscale.conf` with
+   `After=tailscaled.service`, `Wants=tailscaled.service` and an `ExecStartPre` that waits up to 90 s for
+   `100.118.254.28` on `tailscale0` (then starts Docker anyway), followed by `systemctl daemon-reload`.
 
 # C6-PREP: Raspberry Pi 5 Mosquitto Broker (historical)
 
