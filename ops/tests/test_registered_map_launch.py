@@ -13,7 +13,8 @@ class NavigationMapLaunchTests(unittest.TestCase):
     def test_no_motors_and_no_map_fallback(self):
         path = ROOT / 'ros2_ws/src/navigation/launch/hsmibot_registered_map.launch.py'
         text = path.read_text()
-        self.assertIn("'autostart': 'false'", text)
+        self.assertIn("DeclareLaunchArgument('autostart', default_value='false')", text)
+        self.assertIn("DeclareLaunchArgument('start_pose', default_value='false')", text)
         self.assertIn("HSMIBOT_ACTIVE_MAP_VERIFICATION_FAILED", text)
         self.assertNotIn('odom_publisher.launch.py', text)
         self.assertNotIn('ros_robot_controller.launch.py', text)

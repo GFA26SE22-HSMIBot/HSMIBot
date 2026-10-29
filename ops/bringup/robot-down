@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Stop the whole robot. Gateway first: it revokes authority and cancels Nav2 while the graph still exists.
+set -euo pipefail
+DIR="$(dirname "$(readlink -f "$0")")"
+"$DIR/hsmibot-containers.sh" stop
+sudo systemctl stop hsmibot-robot.service
+echo "robot-down: stopped (stays down until robot-up or the next boot)"

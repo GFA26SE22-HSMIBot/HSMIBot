@@ -1,0 +1,239 @@
+"""Boot-time FULL bring-up: start pose seeding, the single launch and host scripts. No ROS, Docker or devices."""
+
+import ast
+import contextlib
+import json
+import math
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+import yaml
+
+from test_full_map_default import Action, Configuration, evaluate, fake_ros, NAV, NEW_MAP, ROOT
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from robot_ops import active_map
+
+MAPS = ROOT / active_map.MAPS_REL
+BRINGUP = ROOT / 'ops/bringup'
+FULL_LAUNCH = ROOT / 'ros2_ws/src/bringup/launch/hsmibot_full.launch.py'
+EXAMPLE = NAV / 'config/start-pose.json.example'
+
+
+class StartPoseTests(unittest.TestCase):
+    def setUp(self):
+        with fake_ros():
+            self.launch = runpy.run_path(str(NAV / 'launch/hsmibot_registered_map.launch.py'))
+        self.map = MAPS / NEW_MAP
+        self.params = yaml.safe_load(self.map.read_bytes())
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.tmp = Path(self.directory.name)
+
+    def record(self, **changes):
+        value = json.loads(EXAMPLE.read_text())
+        value.update(changes)
+        path = self.tmp / 'start-pose.json'
+        path.write_text(json.dumps(value))
+        return path
+
+    def pose(self, path):
+        return self.launch['start_pose'](path, self.map, self.params)
+
+    def test_example_is_valid_for_the_active_map(self):
+        pose = self.pose(EXAMPLE)
+        self.assertEqual(pose, dict(x=1.705, y=0.505, yaw=0.0, endpoint_key='START'))
+
+    def test_rejects_wrong_map_shape_and_values(self):
+        cases = dict(
+            wrong_map=dict(map_name='map_other.yaml'), bad_version=dict(schema_version='2.0'),
+            bad_key=dict(endpoint_key='START POINT'), string_x=dict(x='1.0'), bool_y=dict(y=True),
+            yaw_range=dict(yaw=math.pi + 0.01), outside_x=dict(x=40.0), outside_y=dict(y=-30.0))
+        for name, change in cases.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                self.pose(self.record(**change))
+        value = json.loads(EXAMPLE.read_text())
+        for name, text in (('extra_key', json.dumps(dict(value, z=0.0))), ('nan', EXAMPLE.read_text().replace('1.705', 'NaN'))):
+            path = self.tmp / (name + '.json')
+            path.write_text(text)
+            with self.subTest(name), self.assertRaises(ValueError):
+                self.pose(path)
+
+    def test_map_bounds_follow_origin_resolution_and_image(self):
+        width, height = self.launch['_pgm_size'](self.map.parent / self.params['image'])
+        ox, oy = self.params['origin'][:2]
+        top = (ox + width * self.params['resolution'], oy + height * self.params['resolution'])
+        self.assertEqual(self.pose(self.record(x=top[0], y=top[1]))['x'], top[0])
+        with self.assertRaises(ValueError):
+            self.pose(self.record(x=top[0] + 0.01))
+
+    def test_seeded_params_only_change_amcl_initial_pose(self):
+        source = NAV / 'config/nav2_params.yaml'
+        before = source.read_bytes()
+        target = self.launch['seeded_params'](source, dict(x=1.0, y=-0.5, yaw=1.57), self.tmp)
+        self.assertEqual(source.read_bytes(), before)
+        original, seeded = yaml.safe_load(before), yaml.safe_load(target.read_bytes())
+        amcl = seeded['amcl']['ros__parameters']
+        self.assertIs(amcl['set_initial_pose'], True)
+        self.assertEqual(amcl['initial_pose'], dict(x=1.0, y=-0.5, z=0.0, yaw=1.57))
+        for key in ('set_initial_pose', 'initial_pose'):
+            original['amcl']['ros__parameters'].pop(key)
+            amcl.pop(key)
+        self.assertEqual(seeded, original)
+
+
+class RegisteredMapFlagTests(unittest.TestCase):
+    def invoke(self, pose_config, **flags):
+        with fake_ros():
+            launch = runpy.run_path(str(NAV / 'launch/hsmibot_registered_map.launch.py'))
+        function = launch['_verify_map']
+        context = dict(map_yaml='', map_yaml_sha256='', map_image_sha256='', **flags)
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(function.__globals__, {
+                'MAP_ROOT': MAPS, 'NAVIGATION_ROOT': NAV, 'MAP_CONFIG': ROOT / active_map.CONFIG_REL,
+                'START_POSE_CONFIG': pose_config, 'PARAMS_FILE': NAV / 'config/nav2_params.yaml'}), \
+                mock.patch.object(launch['seeded_params'], '__defaults__', (directory,)):
+            include = function(context)[0]
+            arguments = {key: evaluate(value, {}) for key, value in dict(include.kwargs['launch_arguments']).items()}
+            params = yaml.safe_load(Path(arguments['params_file']).read_bytes())
+        return arguments, params['amcl']['ros__parameters']
+
+    def test_defaults_keep_autostart_off_and_amcl_unseeded(self):
+        arguments, amcl = self.invoke(EXAMPLE)
+        self.assertEqual(arguments['autostart'], 'false')
+        self.assertEqual(arguments['params_file'], str(NAV / 'config/nav2_params.yaml'))
+        self.assertIs(amcl['set_initial_pose'], False)
+
+    def test_full_bringup_flags_seed_amcl_from_the_measured_pose(self):
+        arguments, amcl = self.invoke(EXAMPLE, autostart='true', start_pose='auto')
+        self.assertEqual(arguments['autostart'], 'true')
+        self.assertNotEqual(arguments['params_file'], str(NAV / 'config/nav2_params.yaml'))
+        self.assertIs(amcl['set_initial_pose'], True)
+        self.assertEqual(amcl['initial_pose'], dict(x=1.705, y=0.505, z=0.0, yaw=0.0))
+
+    def test_auto_without_a_measured_pose_never_guesses(self):
+        arguments, amcl = self.invoke(NAV / 'config/missing-start-pose.json', autostart='true', start_pose='auto')
+        self.assertEqual(arguments['params_file'], str(NAV / 'config/nav2_params.yaml'))
+        self.assertIs(amcl['set_initial_pose'], False)
+
+    def test_required_pose_missing_or_invalid_flags_abort(self):
+        with self.assertRaisesRegex(RuntimeError, 'START_POSE_VERIFICATION_FAILED'):
+            self.invoke(NAV / 'config/missing-start-pose.json', start_pose='true')
+        for flags in (dict(autostart='yes'), dict(start_pose='on')):
+            with self.subTest(flags), self.assertRaisesRegex(RuntimeError, 'INVALID_BRINGUP_FLAG'):
+                self.invoke(EXAMPLE, **flags)
+
+
+class Process(Action):
+    @property
+    def name(self):
+        return self.kwargs['name']
+
+
+@contextlib.contextmanager
+def fake_full_launch():
+    with fake_ros():
+        extra = {
+            'launch.actions': {name: Action for name in (
+                'DeclareLaunchArgument', 'EmitEvent', 'IncludeLaunchDescription', 'RegisterEventHandler',
+                'TimerAction')} | {'ExecuteProcess': Process},
+            'launch.event_handlers': {'OnProcessExit': Action},
+        }
+        for name, attributes in extra.items():
+            module = types.ModuleType(name)
+            module.__dict__.update(attributes)
+            sys.modules[name] = module
+        yield
+
+
+class FullLaunchTests(unittest.TestCase):
+    def setUp(self):
+        with fake_full_launch(), mock.patch.dict(os.environ, {'PYTHONPATH': '/opt/ros/humble/lib/python3.10/site-packages'}):
+            self.actions = runpy.run_path(str(FULL_LAUNCH))['generate_launch_description']().args[0]
+        self.includes = [a for a in self.actions if a.args and type(a.args[0]).__name__ == 'Action' and 'launch_arguments' in a.kwargs]
+        self.timers = {a.kwargs['period']: a.kwargs['actions'] for a in self.actions if 'period' in a.kwargs}
+
+    def test_parses_on_the_pi_python(self):
+        ast.parse(FULL_LAUNCH.read_text(), feature_version=(3, 10))
+
+    def test_sensors_camera_and_vision_start_first(self):
+        include, = self.includes
+        self.assertTrue(include.args[0].args[0].endswith('bringup/launch/hsmibot_stationary.launch.py'))
+        arguments = dict(include.kwargs['launch_arguments'])
+        self.assertEqual(arguments['lidar'], 'true')
+        self.assertEqual({arguments['camera'].name, arguments['vision'].name}, {'camera', 'vision'})
+        defaults = {a.args[0]: a.kwargs['default_value'] for a in self.actions if 'default_value' in a.kwargs}
+        self.assertEqual(defaults, dict(camera='true', vision='true'))
+
+    def test_nav2_waits_for_odometry_then_autostarts_on_the_full_graph(self):
+        (nav2,) = self.timers[14.0]
+        self.assertTrue(nav2.args[0].args[0].endswith('navigation/launch/hsmibot_registered_map.launch.py'))
+        self.assertEqual(dict(nav2.kwargs['launch_arguments']),
+                         dict(full_navigation='true', autostart='true', start_pose='auto'))
+
+    def test_actuation_chain_is_singleton_and_fatal_on_exit(self):
+        actions = self.timers[20.0]
+        processes = {a.name: a for a in actions if isinstance(a, Process)}
+        self.assertEqual(set(processes), {'hsmibot_rrc', 'hsmibot_motor_bridge', 'hsmibot_effects'})
+        rrc = processes['hsmibot_rrc'].kwargs['cmd']
+        self.assertEqual(rrc[:4], ['flock', '-n', '-F', '/tmp/hsmibot-full-rrc.lock'])
+        self.assertIn('full_navigation_only:=true', rrc)
+        self.assertIn('/ros_robot_controller/set_motor:=/full/set_motor', rrc)
+        self.assertIn('controller.minimal_motor_bridge', processes['hsmibot_motor_bridge'].kwargs['cmd'])
+        self.assertFalse(processes['hsmibot_rrc'].kwargs['respawn'])
+        self.assertFalse(processes['hsmibot_motor_bridge'].kwargs['respawn'])
+        self.assertTrue(processes['hsmibot_effects'].kwargs['respawn'])
+        watched = [a.args[0].kwargs['target_action'].name for a in actions if not isinstance(a, Process)]
+        self.assertEqual(sorted(watched), ['hsmibot_motor_bridge', 'hsmibot_rrc'])
+
+    def test_sources_are_prepended_without_dropping_the_ros_path(self):
+        path = self.timers[20.0][0].kwargs['additional_env']['PYTHONPATH'].split(':')
+        self.assertEqual(path[0], '/home/ubuntu/ros2_ws/src/robot_mqtt_gateway')
+        self.assertEqual(path[-1], '/opt/ros/humble/lib/python3.10/site-packages')
+
+    def test_launch_never_starts_the_gateway_or_legacy_motion(self):
+        text = FULL_LAUNCH.read_text()
+        for forbidden in ('full_runtime', 'odom_publisher', 'ros_robot_controller.launch.py', 'cmd_vel'):
+            self.assertNotIn(forbidden, text)
+
+
+class HostScriptTests(unittest.TestCase):
+    SCRIPTS = sorted(BRINGUP.glob('*.sh')) + [BRINGUP / name for name in ('robot-up', 'robot-down', 'robot-status')]
+
+    def test_scripts_parse_and_are_executable(self):
+        for script in self.SCRIPTS:
+            with self.subTest(script.name):
+                subprocess.run(['bash', '-n', str(script)], check=True)
+                if script.name != 'common.sh':
+                    self.assertTrue(os.access(script, os.X_OK))
+
+    def test_status_never_subscribes_to_the_motor_command_topic(self):
+        code = [l for l in (BRINGUP / 'hsmibot-status.sh').read_text().splitlines() if not l.lstrip().startswith('#')]
+        self.assertNotIn('/full/set_motor', '\n'.join(code))
+
+    def test_unit_is_templated_and_restarts_the_whole_stack(self):
+        unit = (BRINGUP / 'systemd/hsmibot-robot.service').read_text()
+        for line in ('ExecStart=@REPO@/ops/bringup/hsmibot-launch.sh', 'ExecStop=@REPO@/ops/bringup/hsmibot-stop-launch.sh',
+                     'User=@USER@', 'Restart=always', 'Requires=docker.service', 'WantedBy=multi-user.target'):
+            self.assertIn(line, unit)
+
+    def test_containers_restart_unless_stopped_with_a_new_v2_journal(self):
+        text = (BRINGUP / 'hsmibot-containers.sh').read_text()
+        self.assertIn('--restart unless-stopped', text)
+        self.assertIn('--cap-drop ALL', text)
+        self.assertIn('/var/lib/hsmibot-v2/journal', (BRINGUP / 'common.sh').read_text())
+        self.assertNotIn('hsmibot-c8', (BRINGUP / 'common.sh').read_text() + (BRINGUP / 'bringup.env.example').read_text())
+
+    def test_robot_down_stops_the_gateway_before_the_ros_graph(self):
+        lines = (BRINGUP / 'robot-down').read_text().splitlines()
+        self.assertLess(next(i for i, l in enumerate(lines) if 'hsmibot-containers.sh" stop' in l),
+                        next(i for i, l in enumerate(lines) if 'systemctl stop' in l))
+
+
+if __name__ == '__main__':
+    unittest.main()
