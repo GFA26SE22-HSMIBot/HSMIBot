@@ -1,0 +1,109 @@
+"""Camera unit tests with injected ROS/OpenCV boundaries; no device or ROS runtime."""
+
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import pytest
+
+
+@pytest.fixture
+def camera_module():
+    cv2 = SimpleNamespace(VideoWriter=Mock(), VideoWriter_fourcc=lambda *codec: ''.join(codec),
+                          error=RuntimeError, CAP_PROP_FRAME_COUNT=7, CAP_PROP_FPS=5)
+    dependencies = {'cv2': cv2, 'cv_bridge': SimpleNamespace(CvBridge=Mock()),
+                    'sensor_msgs': SimpleNamespace(), 'sensor_msgs.msg': SimpleNamespace(Image=Mock()),
+                    'robot_agent.adapters.mjpeg_stream': SimpleNamespace(MjpegStreamServer=Mock())}
+    path = Path(__file__).resolve().parents[1] / 'robot_agent/adapters/ros_camera.py'
+    spec = importlib.util.spec_from_file_location('_capture_camera_unit', path)
+    module = importlib.util.module_from_spec(spec)
+    with patch.dict('sys.modules', dependencies):
+        spec.loader.exec_module(module)
+    return module
+
+
+def test_writer_falls_back_to_webm_and_removes_rejected_encoder_files(camera_module, tmp_path):
+    module = camera_module
+    failed, working = Mock(), Mock()
+    failed.isOpened.return_value = False
+    working.isOpened.return_value = True
+    module.cv2.VideoWriter.side_effect = [failed, working]
+    camera = object.__new__(module.RosCameraAdapter)
+    camera._storage_dir = tmp_path
+    writer, path, codec, mime = camera._open_writer('capture_', 15, 64, 48)
+    assert (writer, codec, mime) == (working, 'VP80', 'video/webm')
+    assert path.endswith('.webm') and list(tmp_path.iterdir()) == [Path(path)]
+    failed.release.assert_called_once()
+
+
+def test_no_playable_codec_fails_and_cleans_all_attempts(camera_module, tmp_path):
+    module = camera_module
+    module.cv2.VideoWriter.side_effect = RuntimeError('encoder unavailable')
+    camera = object.__new__(module.RosCameraAdapter)
+    camera._storage_dir = tmp_path
+    with pytest.raises(RuntimeError, match='browser-playable'):
+        camera._open_writer('capture_', 15, 64, 48)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_video_throttles_30hz_camera_frames_to_15fps_playback(camera_module, tmp_path):
+    module = camera_module
+    camera = object.__new__(module.RosCameraAdapter)
+    camera._sequence, camera._closed = 0, False
+    camera._storage_dir, camera._topic = tmp_path, '/camera'
+    camera._latest_message = object()
+    frame = SimpleNamespace(shape=(48, 64, 3), size=48*64*3)
+    camera._bridge = SimpleNamespace(imgmsg_to_cv2=lambda *a, **kw: frame)
+    clock = SimpleNamespace(now=0.0)
+
+    class Frames:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def wait(self, timeout):
+            clock.now += 1/30
+            camera._sequence += 1
+
+    camera._condition = Frames()
+    writer = Mock()
+    writer.isOpened.return_value = True
+    module.cv2.VideoWriter.return_value = writer
+    writer.release.side_effect = lambda: next(tmp_path.iterdir()).write_bytes(b'encoded-video')
+    capture = Mock()
+    capture.isOpened.return_value = True
+    capture.read.return_value = (True, frame)
+    capture.get.side_effect = lambda prop: writer.write.call_count if prop == module.cv2.CAP_PROP_FRAME_COUNT else 15
+    module.cv2.VideoCapture = Mock(return_value=capture)
+    module.time = SimpleNamespace(monotonic=lambda: clock.now)
+    result = camera.record_video('mission', 'step', 2)
+    assert 29 <= writer.write.call_count <= 31  # two seconds at 15 FPS, not 60 frames
+    assert result['duration_seconds'] == pytest.approx(2, abs=0.1)
+    assert result['mime_type'] == 'video/mp4'
+    capture.release.assert_called_once()
+
+
+def test_real_encoder_produces_a_decodable_short_video(camera_module, tmp_path):
+    import cv2
+    import numpy as np
+
+    camera_module.cv2 = cv2
+    camera = object.__new__(camera_module.RosCameraAdapter)
+    camera._storage_dir = tmp_path
+    writer, path, codec, mime = camera._open_writer('real_', 15, 64, 48)
+    try:
+        for _ in range(30):
+            writer.write(np.zeros((48, 64, 3), dtype=np.uint8))
+    finally:
+        writer.release()
+    capture = cv2.VideoCapture(path)
+    try:
+        ok, frame = capture.read()
+        assert ok and frame.shape == (48, 64, 3)
+        assert capture.get(cv2.CAP_PROP_FRAME_COUNT) / capture.get(cv2.CAP_PROP_FPS) == pytest.approx(2, abs=0.1)
+        assert (codec, mime) in (('avc1', 'video/mp4'), ('VP80', 'video/webm'))
+    finally:
+        capture.release()

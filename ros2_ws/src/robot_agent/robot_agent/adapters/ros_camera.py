@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import math
 import os
 import re
 import tempfile
@@ -104,7 +105,7 @@ class RosCameraAdapter:
 
     def record_video(self, workflow_id, step_id, duration_seconds,
                      timeout_seconds=3.0, fps=15.0):
-        """Write fresh camera frames to a verified MP4, cleaning failures."""
+        """Write fresh camera frames to browser-playable MP4/WebM, cleaning failures."""
         if isinstance(duration_seconds, bool) or not isinstance(
             duration_seconds, (int, float)
         ) or not 0 < duration_seconds <= 60:
@@ -117,10 +118,8 @@ class RosCameraAdapter:
 
         self._storage_dir.mkdir(parents=True, exist_ok=True)
         prefix = f"{safe_part(workflow_id)}_{safe_part(step_id)}_"
-        descriptor, file_path = tempfile.mkstemp(
-            prefix=prefix, suffix=".mp4", dir=str(self._storage_dir)
-        )
-        os.close(descriptor)
+        file_path = None
+        codec = mime_type = None
         writer = None
         frames = 0
         width = height = None
@@ -144,6 +143,7 @@ class RosCameraAdapter:
                     message = self._latest_message
 
                 now = time.monotonic()
+                deadline = now + timeout_seconds
                 frame = self._bridge.imgmsg_to_cv2(
                     message, desired_encoding="bgr8"
                 )
@@ -152,29 +152,31 @@ class RosCameraAdapter:
 
                 if writer is None:
                     height, width = map(int, frame.shape[:2])
-                    writer = cv2.VideoWriter(
-                        file_path, cv2.VideoWriter_fourcc(*"mp4v"),
-                        fps, (width, height)
+                    writer, file_path, codec, mime_type = self._open_writer(
+                        prefix, fps, width, height
                     )
-                    if not writer.isOpened():
-                        raise RuntimeError("MP4 video writer could not be opened")
                     started = now
                 elif frame.shape[0] != height or frame.shape[1] != width:
                     raise RuntimeError("Camera resolution changed during VIDEO")
 
                 if now - started >= duration_seconds:
                     break
+                # Camera publishers can run faster than the encoder's declared FPS.
+                # Dropping those extra frames preserves the requested playback duration.
+                if now - started < frames / fps:
+                    continue
 
                 writer.write(frame)
                 frames += 1
-                deadline = now + timeout_seconds
+                if os.path.getsize(file_path) > 26214400:
+                    raise RuntimeError("VIDEO exceeds the 25 MiB upload limit")
 
             writer.release()
             writer = None
             if frames < 2:
                 raise RuntimeError("VIDEO capture produced too few frames")
-            if not os.path.isfile(file_path) or os.path.getsize(file_path) == 0:
-                raise RuntimeError("VIDEO file is missing or empty")
+            if not os.path.isfile(file_path) or not 0 < os.path.getsize(file_path) <= 26214400:
+                raise RuntimeError("VIDEO file is missing, empty or exceeds 25 MiB")
 
             capture = cv2.VideoCapture(file_path)
             try:
@@ -183,8 +185,15 @@ class RosCameraAdapter:
                 ok, decoded_frame = capture.read()
                 count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
                 encoded_fps = float(capture.get(cv2.CAP_PROP_FPS))
+                if ok and (count < 2 or count > frames + 1):
+                    # WebM often reports no frame count; count decodable frames instead.
+                    count = 1
+                    while count <= frames + 10 and capture.read()[0]:
+                        count += 1
                 if not ok or decoded_frame is None or count < 2:
                     raise RuntimeError("Recorded VIDEO is not decodable")
+                if not math.isfinite(encoded_fps) or encoded_fps <= 0 or encoded_fps > 1000:
+                    encoded_fps = fps
             finally:
                 capture.release()
 
@@ -202,8 +211,9 @@ class RosCameraAdapter:
                 "width": width,
                 "height": height,
                 "size_bytes": os.path.getsize(file_path),
-                "encoding": "mp4v",
-                "container": "mp4",
+                "encoding": codec,
+                "container": "webm" if mime_type == "video/webm" else "mp4",
+                "mime_type": mime_type,
                 "topic": self._topic,
                 "frames": count,
                 "fps": encoded_fps,
@@ -213,11 +223,39 @@ class RosCameraAdapter:
         except Exception:
             if writer is not None:
                 writer.release()
+            if file_path is not None:
+                try:
+                    os.unlink(file_path)
+                except OSError:
+                    pass
+            raise
+
+    # MPEG-4 Part 2 (mp4v) is deliberately excluded: browsers cannot play it.
+    VIDEO_CODECS = (("avc1", ".mp4", "video/mp4"), ("VP80", ".webm", "video/webm"))
+
+    def _open_writer(self, prefix, fps, width, height):
+        """Open the first VideoWriter this OpenCV build supports; returns writer, path, codec, MIME."""
+        for codec, suffix, mime_type in self.VIDEO_CODECS:
+            descriptor, file_path = tempfile.mkstemp(
+                prefix=prefix, suffix=suffix, dir=str(self._storage_dir)
+            )
+            os.close(descriptor)
+            writer = None
+            try:
+                writer = cv2.VideoWriter(
+                    file_path, cv2.VideoWriter_fourcc(*codec), fps, (width, height)
+                )
+                if writer.isOpened():
+                    return writer, file_path, codec, mime_type
+            except cv2.error:
+                pass
+            if writer is not None:
+                writer.release()
             try:
                 os.unlink(file_path)
             except OSError:
                 pass
-            raise
+        raise RuntimeError("No browser-playable video encoder available (avc1, VP80)")
 
     def start_stream(self, timeout_seconds=5.0):
         """Start a tailnet-only MJPEG server after receiving a fresh frame."""

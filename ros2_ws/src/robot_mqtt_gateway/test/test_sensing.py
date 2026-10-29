@@ -91,6 +91,37 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(Rejected):
                 full_protocol.compact(cmd, value)
 
+    def test_capture_media_command_and_success_match_the_shared_schema(self):
+        snapshot = self.cmd('EXECUTE_ACTION', 'CAPTURE_MEDIA', dict(mode='SNAPSHOT', media_id=41))
+        video = self.cmd('EXECUTE_ACTION', 'CAPTURE_MEDIA', dict(mode='VIDEO', media_id=42, duration_seconds=15))
+        for value in (snapshot, video):
+            self.assertEqual(full_protocol.validate(value, 'COMMAND'), value)
+            self.assertIsNone(next(VALIDATOR.iter_errors(value), None))
+        self.assertEqual(full_protocol.action(snapshot).seconds(snapshot['input']), 45)
+        self.assertEqual(full_protocol.action(video).seconds(video['input']), 90)
+        for bad in (dict(mode='STREAM', media_id=1), dict(mode='SNAPSHOT', media_id=0), dict(mode='SNAPSHOT', media_id=True),
+                    dict(mode='SNAPSHOT', media_id=1, duration_seconds=3), dict(mode='VIDEO', media_id=1),
+                    dict(mode='VIDEO', media_id=1, duration_seconds=16), dict(mode='VIDEO', media_id=1, duration_seconds=2.5),
+                    dict(mode='SNAPSHOT', media_id=1, storage_required=True)):
+            with self.subTest(bad=bad), self.assertRaises(Rejected):
+                full_protocol.validate(self.cmd('EXECUTE_ACTION', 'CAPTURE_MEDIA', bad), 'COMMAND')
+        raw = dict(action='CAPTURE_MEDIA', mode='VIDEO', media_id=42, mime_type='video/webm', size_bytes=2_400_000,
+                   duration_seconds=14.9333, upload_status='AVAILABLE')
+        out = full_protocol.compact(video, raw)
+        self.assertEqual(out, dict(raw, duration_seconds=14.93))
+        message = full_protocol.message(video, 'STEP_RESULT', status='SUCCEEDED', output=out, error=None)
+        self.assertIsNone(next(VALIDATOR.iter_errors(message), None))
+        still = full_protocol.compact(snapshot, dict(action='CAPTURE_MEDIA', mode='SNAPSHOT', media_id=41, mime_type='image/jpeg',
+                                                     size_bytes=48211, duration_seconds=None, upload_status='AVAILABLE',
+                                                     file_path='/home/ubuntu/ros2_ws/media/x.jpg'))
+        self.assertNotIn('file_path', still)
+        self.assertIsNone(next(VALIDATOR.iter_errors(full_protocol.message(
+            snapshot, 'STEP_RESULT', status='SUCCEEDED', output=still, error=None)), None))
+        for wrong in (dict(raw, media_id=43), dict(raw, mode='SNAPSHOT'), dict(raw, mime_type='image/jpeg'),
+                      dict(raw, upload_status='FAILED'), dict(raw, size_bytes=26214401)):
+            with self.subTest(wrong=wrong), self.assertRaises(Rejected):
+                full_protocol.compact(video, wrong)
+
     def test_success_messages_validate_against_the_schema(self):
         env = self.cmd('SENSE_AND_DETECT', 'READ_ENVIRONMENT', ENVIRONMENT)
         message = full_protocol.message(env, 'STEP_RESULT', status='SUCCEEDED',
@@ -154,6 +185,33 @@ class EngineTests(GatewayCase):
         self.engine.tick()
         self.assertEqual(self.stored()['error'], 'EXECUTION_TIMEOUT')
         self.assertEqual(self.ros.stops[-1][0], self.ros.requests[-1]['step_id'])
+
+    def test_capture_media_effect_passes_media_id_and_stores_only_the_compact_result(self):
+        params = dict(mode='SNAPSHOT', media_id=41)
+        self.cmd = command(self.clock, stepType='EXECUTE_ACTION', action='CAPTURE_MEDIA', input=params,
+                           expiresAt=self.expires(60))
+        request = self.dispatch()
+        self.assertEqual((request['type'], request['action'], request['params']), ('EXECUTE_ACTION', 'CAPTURE_MEDIA', params))
+        self.ros.result = self.result(dict(action='CAPTURE_MEDIA', mode='SNAPSHOT', media_id=41, mime_type='image/jpeg',
+                                           size_bytes=48211, duration_seconds=None, upload_status='AVAILABLE',
+                                           file_path='/tmp/x.jpg', width=640, height=480))
+        self.engine.tick()
+        stored = self.stored()
+        self.assertEqual(stored['output'], dict(action='CAPTURE_MEDIA', mode='SNAPSHOT', media_id=41, mime_type='image/jpeg',
+                                                size_bytes=48211, duration_seconds=None, upload_status='AVAILABLE'))
+        self.assertIsNone(next(VALIDATOR.iter_errors(stored), None))
+
+    def test_capture_media_needs_a_deadline_covering_capture_and_upload(self):
+        self.cmd = command(self.clock, stepType='EXECUTE_ACTION', action='CAPTURE_MEDIA',
+                           input=dict(mode='VIDEO', media_id=42, duration_seconds=15))  # default 30 s expiry < 90 s
+        self.receive()
+        self.engine.tick()
+        self.assertEqual(self.stored()['error'], 'INSUFFICIENT_EXECUTION_DEADLINE')
+        self.assertFalse(self.ros.requests)
+
+    def expires(self, seconds):
+        from datetime import datetime, timezone
+        return datetime.fromtimestamp(self.clock.wall + seconds, timezone.utc).isoformat().replace('+00:00', 'Z')
 
     def test_unusable_effect_output_becomes_a_failure_not_a_crash(self):
         self.cmd = command(self.clock, stepType='EXECUTE_ACTION', action='PLAY_AUDIO', input=dict(mode='TTS', content='Hello'))
@@ -273,6 +331,14 @@ class EffectsAgentAdmissionTests(unittest.TestCase):
                                   ('CONDITION', 'WAIT'), ('COMMUNICATE', 'RECEIVE_COMMAND')):
             self.assertEqual(admission_error(*self.request(step_type, action)), 'EFFECT_ACTION_REJECTED')
         self.assertEqual(admission_error(*self.request('EXECUTE_ACTION', 'PLAY_AUDIO', extra=1)), 'EFFECT_PAYLOAD_FIELDS_REJECTED')
+
+    def test_capture_media_is_admitted_only_in_its_backend_reserved_upload_form(self):
+        def request(params):
+            payload = dict(workflow_id='mission-2', step_id='step-3', type='EXECUTE_ACTION', action='CAPTURE_MEDIA', params=params)
+            return payload, StepRequest.from_dict(payload)
+        self.assertIsNone(admission_error(*request(dict(mode='SNAPSHOT', media_id=41))))
+        for params in ({}, dict(mode='STREAM'), dict(mode='SNAPSHOT')):
+            self.assertEqual(admission_error(*request(params)), 'EFFECT_ACTION_REJECTED')
 
 
 if __name__ == '__main__':

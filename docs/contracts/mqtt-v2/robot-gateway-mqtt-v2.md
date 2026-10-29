@@ -3,8 +3,8 @@
 Canonical machine schema: [mqtt-v2.schema.json](mqtt-v2.schema.json), byte-identical to Backend
 `docs/mqtt-v2.schema.json` (`snapshot.sha256`). v2 replaces v1 entirely: the Backend Mission-only runtime
 no longer has WorkflowRun/StepRun, so v1 messages are invalid on both sides. Scope: one robot, one
-canonical Backend database, Missions with exactly one enabled step: CONDITION/WAIT (1 s) or
-NAVIGATE/MOVE_TO_POINT.
+canonical Backend database, sequential multi-step Missions using CONDITION/WAIT (1 s),
+NAVIGATE/MOVE_TO_POINT, READ_ENVIRONMENT, ANALYZE_VISION, PLAY_AUDIO and CAPTURE_MEDIA.
 
 ## Connection and authority
 
@@ -57,6 +57,7 @@ wrong version/robot/type/topic are invalid. JSON null and a missing field are di
 | COMMAND (READ_ENVIRONMENT) | `stepType:"SENSE_AND_DETECT"`, `input:{sensors[1..4 unique of SMOKE,TEMPERATURE,HUMIDITY,AIR_QUALITY], duration_seconds?1..60, sample_interval_ms 100..10000}` |
 | COMMAND (ANALYZE_VISION) | `stepType:"SENSE_AND_DETECT"`, `input:{mode PERSON_DETECTION\|FACE_DETECTION\|FACE_RECOGNITION\|MOTION, timeout_seconds 1..30, min_confidence? (detection modes), max_age_seconds? 1..10}` |
 | COMMAND (PLAY_AUDIO) | `stepType:"EXECUTE_ACTION"`, `input:{mode:"TTS", content 1..200}` (no verified SIREN sound) |
+| COMMAND (CAPTURE_MEDIA) | `stepType:"EXECUTE_ACTION"`, `input:{mode:"SNAPSHOT",media_id}` or `{mode:"VIDEO",media_id,duration_seconds:1..15}`; Backend reserves the numeric media ID |
 | COMMAND_ACK | `status:"RECEIVED"` |
 | STEP_RESULT success | `status:"SUCCEEDED"`, `output` exactly one of the shapes below, `error:null` |
 | STEP_RESULT failure | `status:"FAILED"`, `output:null`, `error` nonblank ≤256 code points |
@@ -82,6 +83,7 @@ Success outputs (fixed keys, `null` when not measured):
 | READ_ENVIRONMENT | `{action, sensors, sample_count, smoke, temperature, humidity, air_quality_raw}`: raw MQ2/MQ135 ADC and DHT22 maxima, not calibrated units |
 | ANALYZE_VISION | `{action, mode, detected, count, max_confidence, recognition_status, person_id, unknown_person}`; FACE_RECOGNITION is experimental, never liveness-verified |
 | PLAY_AUDIO | `{action, mode:"TTS", backend: WONDERECHO_PRESET\|ESPEAK_NG_ALSA}` |
+| CAPTURE_MEDIA | `{action, mode, media_id, mime_type, size_bytes, duration_seconds, upload_status:"AVAILABLE"}`; JPEG snapshot has null duration, VIDEO is MP4/H.264 or WebM/VP8 |
 
 ## Robot behavior (unchanged from v1 apart from identity)
 
@@ -93,16 +95,17 @@ Success outputs (fixed keys, `null` when not measured):
 - WAIT profile (C8 Gateway) accepts only WAIT commands and does not subscribe to `cancels`.
 - FULL profile (the single robot principal): one execution at a time of WAIT, MOVE_TO_POINT or an effect.
   MOVE_TO_POINT stops 2 s after the last renewal; WAIT runs in the Gateway; READ_ENVIRONMENT, ANALYZE_VISION
-  and PLAY_AUDIO run in `robot_agent_effects` over `/full/effect_request` → `/full/effect_result`, admitted only
+  PLAY_AUDIO and CAPTURE_MEDIA run in `robot_agent_effects` over `/full/effect_request` → `/full/effect_result`, admitted only
   when that node is the sole reader/writer and publishes nothing else. Effects need no renewal, fail with
   `EXECUTION_TIMEOUT` after their bound (READ_ENVIRONMENT duration + 5 s, ANALYZE_VISION timeout + 2 s,
-  PLAY_AUDIO 20 s) and never latch the navigation fault. The Gateway compacts the Agent's detailed output
+  PLAY_AUDIO 20 s, CAPTURE_MEDIA snapshot 45 s or video duration + 75 s) and never latch the navigation fault. The Gateway compacts the Agent's detailed output
   into the fixed shape above before the 4096-byte envelope. CANCEL is validated strictly, tombstoned
   durably before PUBACK, zeroes the motor lease, cancels Nav2 (an effect cannot be interrupted; its late
   result is ignored) and yields `FAILED / CANCELED_BY_BACKEND`. CANCEL before COMMAND makes that later
   COMMAND fail without dispatch.
 - Start the effects node beside the FULL Gateway: `ros2 run robot_agent robot_agent_effects` (needs the
-  Arduino serial device, the Vision Worker topics and the WonderEcho I2C bus or eSpeak).
+  Arduino serial device, Vision Worker topics, WonderEcho I2C bus or eSpeak, and the existing RGB topic
+  `/aurora/rgb/image_raw` for capture). See [capture setup](../../../ops/mqtt/CAPTURE-MEDIA.md).
 
 ## Backend behavior
 
