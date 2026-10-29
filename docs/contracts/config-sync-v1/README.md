@@ -1,0 +1,1 @@
+Canonical config-sync schemaVersion 1 fixtures. Byte-identical in the three repositories. IDs and coordinates are synthetic test data; coordinates derive from a free cell in the pinned official raster and are never a physical START pose. Snapshot SHA-256 binds the exact UTF-8 bytes, without a trailing newline. `configurationHash` binds data without request/time/version.

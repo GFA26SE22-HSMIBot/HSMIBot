@@ -24,10 +24,11 @@ def owner(node, topic, name, subscriptions=False):
 
 
 class FullRos:
-    def __init__(self, node, string_type, adapter, localization=None):
+    def __init__(self, node, string_type, adapter, localization=None, configuration=None):
         self.node, self.string_type = node, string_type
         self.execution = NavigationExecution(adapter)
         self.active = None
+        self.admitted_model = None
         self.sequence = 0
         self.session = uuid.uuid4().hex
         self.status = {}
@@ -41,6 +42,10 @@ class FullRos:
             from robot_mqtt_gateway.localization import LocalizationGuard
             localization = LocalizationGuard(node, string_type)
         self.localization = localization
+        if configuration is None:
+            from robot_mqtt_gateway.config_sync import UnconfiguredRuntime
+            configuration = UnconfiguredRuntime()
+        self.configuration = configuration
 
     @property
     def faulted(self):
@@ -71,7 +76,8 @@ class FullRos:
             self.effect_result = value
 
     def ready(self):
-        return not self.faulted and self.graph_ready() and self.localization.ready() is True
+        return (not self.faulted and not self.configuration.syncing and self.configuration.world_model is not None
+                and self.graph_ready() and self.localization.ready() is True)
 
     def effects_ready(self):
         """robot_agent_effects is the only reader of requests and the only writer of results, and writes nothing else."""
@@ -90,7 +96,7 @@ class FullRos:
             return False
 
     def local_ready(self, kind):
-        if self.faulted or self.active is not None or self.local is not None or not self.execution.idle():
+        if self.faulted or self.configuration.syncing or self.active is not None or self.local is not None or not self.execution.idle():
             return False
         return kind == 'wait' or self.effects_ready()
 
@@ -146,6 +152,10 @@ class FullRos:
             return False
 
     def dispatch(self, value):
+        with self.configuration.gate:
+            self._dispatch(value)
+
+    def _dispatch(self, value):
         if value['type'] != 'NAVIGATE':
             kind = 'wait' if value['type'] == 'CONDITION' else 'effect'
             if not self.local_ready(kind):
@@ -154,13 +164,17 @@ class FullRos:
             if kind == 'effect':
                 self.effects.publish(self.string_type(data=json.dumps(value, allow_nan=False, separators=(',', ':'))))
             return
-        if not self.ready() or self.active is not None or self.local is not None:
+        if not self.ready() or self.active is not None or self.local is not None or not self.configuration.navigation_permitted(value['params']):
             raise RuntimeError('FULL_ADMISSION_FAILED')
         self.active = value
+        self.admitted_model = self.configuration.world_model
         self.execution.start(value['params'])
 
     def renew(self, step, backend_left):
-        if self.active is None or self.active['step_id'] != step or not self.ready():
+        # Admission validated the read-only map and frozen target. Idle-only swaps are
+        # fenced by pointer identity here: no disk/hash/HTTPS work in the lease loop.
+        if (self.active is None or self.active['step_id'] != step or not self.ready() or
+                self.configuration.world_model is not self.admitted_model):
             self.stop(step, fault=True)
             return
         if not self.execution.adapter.has_active_goal():
