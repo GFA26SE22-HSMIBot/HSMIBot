@@ -6,7 +6,7 @@ services:
     platform: linux/amd64
     pull_policy: never
     user: "1883:1883"
-    restart: "no"
+    restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

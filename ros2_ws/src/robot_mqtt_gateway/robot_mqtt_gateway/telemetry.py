@@ -28,6 +28,7 @@ NAVIGATION_FRESH_SECONDS = 1.0
 MESSAGE_EXPIRY_SECONDS = 5
 COMMAND_PRINCIPALS = ('hsmibot-robot', 'hsmibot-backend-active')
 ROS_TOPIC = re.compile(r'(/[A-Za-z][A-Za-z0-9_]*)+')
+TF_FRAME = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,63}')
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,8 @@ class TelemetryConfig:
     pose_topic: str = '/amcl_pose'
     battery_topic: str = '/ros_robot_controller/battery'
     navigation_status_topic: str = '/full/motor_status'
+    # AMCL only publishes pose_topic after an update, so a stationary robot reads map -> base_frame from TF instead.
+    base_frame: str = 'base_footprint'
 
     def __post_init__(self):
         if type(self.enabled) is not bool or type(self.broker_port) is not int or self.broker_port != 8883:
@@ -64,6 +67,8 @@ class TelemetryConfig:
         for value in (self.pose_topic, self.battery_topic, self.navigation_status_topic):
             if not isinstance(value, str) or not ROS_TOPIC.fullmatch(value):
                 raise Rejected('INVALID_ROS_TOPIC')
+        if not isinstance(self.base_frame, str) or not TF_FRAME.fullmatch(self.base_frame) or self.base_frame == 'map':
+            raise Rejected('INVALID_TF_FRAME')
         topics(self.topic_prefix)
 
     @classmethod
@@ -85,13 +90,18 @@ class TelemetryState:
         self.monotonic = monotonic
         self.pose = self.battery = self.navigation = None
 
-    def on_pose(self, frame_id, x, y, qz, qw):
+    def on_pose(self, frame_id, x, y, qz, qw, age_seconds=0.0):
+        """age_seconds is how old the observation already is (TF stamp); AMCL message callbacks pass 0."""
         yaw = math.atan2(2.0 * qw * qz, 1.0 - 2.0 * qz * qz)
-        if frame_id.lstrip('/') != 'map' or not all(math.isfinite(v) for v in (x, y, yaw)):
+        if frame_id.lstrip('/') != 'map' or not all(math.isfinite(v) for v in (x, y, yaw, age_seconds)):
             return
         if abs(x) > 1000 or abs(y) > 1000:
             return
-        self.pose = (dict(frameId='map', x=round(x, 3), y=round(y, 3), yaw=round(yaw, 4)), self.monotonic())
+        # AMCL future-dates map->odom by its transform tolerance; never report a negative age.
+        observed = self.monotonic() - max(0.0, age_seconds)
+        if self.pose is not None and self.pose[1] > observed:
+            return
+        self.pose = (dict(frameId='map', x=round(x, 3), y=round(y, 3), yaw=round(yaw, 4)), observed)
 
     def on_battery(self, millivolts):
         if type(millivolts) is int and 0 < millivolts <= 65535:
@@ -205,8 +215,10 @@ def run(config):
     # Local imports are intentional: configuration checks cannot initialize ROS.
     import rclpy
     from rclpy.node import Node
+    from rclpy.time import Time
     from geometry_msgs.msg import PoseWithCovarianceStamped
     from std_msgs.msg import String, UInt16
+    from tf2_ros import Buffer, TransformException, TransformListener
 
     def terminate(_signum, _frame):
         raise KeyboardInterrupt
@@ -227,7 +239,23 @@ def run(config):
         node.create_subscription(UInt16, config.battery_topic, lambda msg: state.on_battery(msg.data), 1)
         node.create_subscription(String, config.navigation_status_topic,
                                  lambda msg: state.on_navigation_status(msg.data), 1)
-        node.create_timer(float(config.period_seconds), loop.tick)
+        # Read-only TF listener on the node's own executor; it publishes nothing.
+        transforms = Buffer()
+        TransformListener(transforms, node, spin_thread=False)
+
+        def tf_pose():
+            try:
+                t = transforms.lookup_transform('map', config.base_frame, Time())
+            except TransformException:
+                return
+            age = (node.get_clock().now() - Time.from_msg(t.header.stamp)).nanoseconds / 1e9
+            p, r = t.transform.translation, t.transform.rotation
+            state.on_pose('map', p.x, p.y, r.z, r.w, age_seconds=age)
+
+        def tick():
+            tf_pose()
+            loop.tick()
+        node.create_timer(float(config.period_seconds), tick)
 
         def report():
             print('TELEMETRY connected=%s published=%d dropped=%d' %

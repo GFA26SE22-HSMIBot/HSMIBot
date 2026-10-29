@@ -61,6 +61,9 @@ wrong version/robot/type/topic are invalid. JSON null and a missing field are di
 | CANCEL | common fields only |
 | TELEMETRY | `bootId`, `sequence`, `sentAt`, `pose`, `batteryMillivolts`, `navigation` (no mission identity) |
 
+TELEMETRY `pose` is the TF transform `map → base_footprint` (AMCL republishes `map → odom` on every scan, so a
+stationary robot still reports it), falling back to `/amcl_pose`; it is `null` when the newest observation is older than 5 s.
+
 Navigation input: `timeout_seconds` 1..120, `max_speed` ≤0.2 m/s (Backend default 0.1), absolute pose
 resolved by Backend from the House's READY map endpoint.
 

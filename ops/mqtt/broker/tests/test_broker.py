@@ -182,7 +182,7 @@ class StaticTests(TestCase):
         self.assertEqual(set(compose['services']),{'broker'})
         service=compose['services']['broker']
         self.assertEqual(service['user'],'1883:1883')
-        self.assertEqual(service['restart'],'no')
+        self.assertEqual(service['restart'],'unless-stopped')
         self.assertEqual(service['profiles'],['broker-staging'])
         self.assertEqual(service['pull_policy'],'never')
         self.assertTrue(service['read_only'])

@@ -102,7 +102,7 @@ def static_check(root=ROOT):
     for key in ('privileged', 'devices', 'network_mode', 'build', 'depends_on', 'pid', 'ipc', 'volumes_from', 'extends', 'command'):
         require(key not in service, 'UNSAFE_COMPOSE_OPTION')
     for key, value in dict(image=lock['image'], platform='linux/amd64', pull_policy='never',
-        user='1883:1883', restart='no', read_only=True, cap_drop=['ALL'],
+        user='1883:1883', restart='unless-stopped', read_only=True, cap_drop=['ALL'],
         security_opt=['no-new-privileges:true'], profiles=['broker-staging'],
         pids_limit=32, mem_limit='256m', mem_reservation='64m', cpus=0.5).items():
         require(service[key] == value, 'COMPOSE_CONTRACT_MISMATCH')

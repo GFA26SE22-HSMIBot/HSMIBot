@@ -29,6 +29,10 @@ Operator steps on the VPS (root, artifacts outside Git, e.g. `/srv/hsmibot/broke
    `broker_host` `hsmibot-vps.tailefcec3.ts.net`, `topic_prefix` `hsmibot/v2`, and a **new**
    journal state directory (the namespace changed; never erase the old journal).
 6. Stop the Pi Broker only after the VPS Broker passes preflight and readiness.
+7. Reboot survival: Compose uses `restart: unless-stopped`, but Docker can only bind the Tailscale address once
+   `tailscale0` has it. Add `/etc/systemd/system/docker.service.d/10-wait-tailscale.conf` with
+   `After=tailscaled.service`, `Wants=tailscaled.service` and an `ExecStartPre` that waits up to 90 s for
+   `100.118.254.28` on `tailscale0` (then starts Docker anyway), followed by `systemctl daemon-reload`.
 
 # C6-PREP: Raspberry Pi 5 Mosquitto Broker (historical)
 
@@ -64,7 +68,8 @@ vulnerabilities, run the binary or prove a live image's behavior.
 
 Compose describes **only** Broker, in project `hsmibot-c6-broker`. It has:
 
-- Profile `broker-staging`, `C6_BROKER_ENABLED=false` by default, restart `no`,
+- Profile `broker-staging`, `C6_BROKER_ENABLED=false` by default, restart `unless-stopped`
+  (the VPS Broker returns after a reboot; `docker compose stop` keeps it stopped),
   and pull policy `never`. No systemd/boot automation, build, dependent services,
   host networking, hardware devices, Docker socket or fleet manager.
 - UID/GID **1883:1883**, read-only root, all capabilities dropped,
@@ -368,7 +373,7 @@ Backend application or DDS change is needed to start Broker alone:
    only**, not verified TLS/ACL/Backend acceptance. Logs rotate at 5 MiB ×3; no
    payload debug logging. Check CPU/memory/PID pressure, queue drops, disk/inodes,
    ownership, clock synchronization and certificate expiry. OOM/drop/disk-full or
-   unexplained reconnect churn blocks staging; restart is never automatic.
+   unexplained reconnect churn blocks staging; Docker only restarts a container that already passed these gates.
 5. Only after network-probe authorization, verify the real SAN endpoint/CA and
    anonymous rejection using the distinct, topic-free probe:
 
