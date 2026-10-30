@@ -38,11 +38,12 @@ def run(config, authority):
     from robot_mqtt_gateway.full_ros import FullRos
     from robot_mqtt_gateway.journal import Journal
     from robot_mqtt_gateway.full_transport import FullMqttTransport
+    from robot_mqtt_gateway.config_sync import RuntimeConfiguration, UnconfiguredRuntime, Settings, BackendClient, SyncCoordinator
 
     def terminate(_signum, _frame):
         raise KeyboardInterrupt
     previous = signal.signal(signal.SIGTERM, terminate)
-    journal = transport = node = adapter = ros = engine = None
+    journal = transport = node = adapter = ros = engine = sync = None
     try:
         journal = Journal(config)  # Same namespace/journal as C8; prevents ID replay.
         transport = FullMqttTransport(config)
@@ -50,13 +51,30 @@ def run(config, authority):
         signal.signal(signal.SIGTERM, terminate)
         node = Node('robot_mqtt_gateway_full', enable_rosout=False, start_parameter_services=False)
         adapter = create_nav2_adapter()
-        ros = FullRos(node, String, adapter)
+        try:
+            configuration = RuntimeConfiguration(config.state_dir)
+        except Exception:
+            configuration = UnconfiguredRuntime()
+            print('CONFIG_SYNC_STORAGE_UNAVAILABLE; navigation blocked', flush=True)
+        ros = FullRos(node, String, adapter, configuration=configuration)
         engine = FullEngine(config, journal, transport, ros, authority)
-        node.create_timer(0.05, engine.tick)
+        if isinstance(configuration, RuntimeConfiguration):
+            try:
+                settings = Settings.from_env()
+                client = None if settings is None else BackendClient(settings)
+            except Exception:
+                client = None
+                print('CONFIG_SYNC_SETTINGS_INVALID; manual sync unavailable', flush=True)
+            sync = SyncCoordinator(configuration, client, lambda: ros.active is None and ros.idle(), transport)
+        def tick():
+            engine.tick()
+            if sync is not None:
+                sync.tick()
+        node.create_timer(0.05, tick)
         def report():
-            print('FULL_NAVIGATION graph_ready=%s mqtt_ready=%s active=%s faulted=%s localization_ready=%s' %
+            print('FULL_NAVIGATION graph_ready=%s mqtt_ready=%s active=%s faulted=%s localization_ready=%s config_version=%s config_sync_error=%s' %
                   (ros.graph_ready(), transport.ready, ros.active is not None, ros.faulted,
-                   ros.localization.ready()), flush=True)
+                   ros.localization.ready(), configuration.applied_version, (None if sync is None else sync.last_error) or getattr(configuration, 'startup_error', None)), flush=True)
         node.create_timer(2.0, report)
         transport.start()
         while rclpy.ok():
@@ -67,6 +85,8 @@ def run(config, authority):
         callbacks = []
         if engine is not None:
             callbacks.append(engine.close)
+        if sync is not None:
+            callbacks.append(sync.close)
         if ros is not None:
             callbacks.append(ros.close)
         elif adapter is not None:

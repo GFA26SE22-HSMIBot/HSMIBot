@@ -94,6 +94,14 @@ def start_pose(config_path, map_path, params):
     x, y, yaw = (value[key] for key in ('x', 'y', 'yaw'))
     if not all(finite(v) for v in (x, y, yaw)) or abs(yaw) > math.pi:
         raise ValueError('invalid start pose value (yaw must be radians in [-pi, pi])')
+    validate_map_point(map_path, params, x, y)
+    return dict(x=float(x), y=float(y), yaw=float(yaw), endpoint_key=value['endpoint_key'])
+
+
+def validate_map_point(map_path, params, x, y, require_free=True, raster=None):
+    """Same map convention for START and synchronized points; never writes a pose file."""
+    if not all(finite(v) for v in (x, y)):
+        raise ValueError('invalid map coordinate')
     resolution, origin = params['resolution'], params['origin']
     free, occupied = params['free_thresh'], params['occupied_thresh']
     if (not finite(resolution) or resolution <= 0 or not isinstance(origin, list) or
@@ -105,7 +113,7 @@ def start_pose(config_path, map_path, params):
     name = params['image']
     if not isinstance(name, str) or name != Path(name).name or Path(name).suffix != '.pgm':
         raise ValueError('START requires the registered PGM image')
-    width, height, maximum, pixels = pgm(Path(map_path).parent / name)
+    width, height, maximum, pixels = raster if raster is not None else pgm(Path(map_path).parent / name)
     dx, dy = x - origin[0], y - origin[1]
     c, s = math.cos(origin[2]), math.sin(origin[2])
     mx, my = c * dx + s * dy, -s * dx + c * dy
@@ -118,6 +126,8 @@ def start_pose(config_path, map_path, params):
             for v, edge in ((mx, extent_x), (my, extent_y))):
         raise ValueError('start pose outside the map (upper bounds are exclusive)')
     col, row = math.floor(mx / resolution), height - 1 - math.floor(my / resolution)
+    if not require_free:
+        return col, row
     shade = pixels[row * width + col] / maximum
     occupancy = shade if params['negate'] else 1.0 - shade
     # Nav2 Humble map_io.cpp: strict comparisons; threshold equality is UNKNOWN.
@@ -125,7 +135,7 @@ def start_pose(config_path, map_path, params):
         raise ValueError('START cell is OCCUPIED')
     if not occupancy < free:
         raise ValueError('START cell is UNKNOWN')
-    return dict(x=float(x), y=float(y), yaw=float(yaw), endpoint_key=value['endpoint_key'])
+    return col, row
 
 
 def configured_start(nav_root=NAV_ROOT, map_root=MAP_ROOT):

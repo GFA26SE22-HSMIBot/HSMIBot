@@ -27,9 +27,22 @@ create() {
     done
     require "$FULL_DIR"/{gateway.full.json,authority-full-review.json,fastdds-udp-only.xml,robot-password} \
             "$TELEMETRY_DIR"/{telemetry.json,password} "$BROKER_CA" "$JOURNAL_DIR"
+    # Optional private config, reused by the FULL process; never printed or sourced as shell.
+    CONFIG_SYNC=()
+    if [ -f "$FULL_DIR/config-sync.env" ]; then
+        [ "$(stat -c %a "$FULL_DIR/config-sync.env")" = 600 ] || { echo "config-sync.env must have mode 600" >&2; exit 2; }
+        CONFIG_SYNC=(--env-file "$FULL_DIR/config-sync.env")
+        if [ -f "$FULL_DIR/backend-ca.pem" ]; then
+            CONFIG_SYNC+=(-v "$FULL_DIR/backend-ca.pem:/run/mqtt/backend-ca.pem:ro")
+        fi
+        if [ -f "$FULL_DIR/gateway-key" ]; then
+            [ "$(stat -c %a "$FULL_DIR/gateway-key")" = 600 ] || { echo "gateway-key must have mode 600" >&2; exit 2; }
+            CONFIG_SYNC+=(-v "$FULL_DIR/gateway-key:/run/mqtt/gateway-key:ro")
+        fi
+    fi
     docker rm "$GATEWAY" "$TELEMETRY" >/dev/null 2>&1 || true
 
-    docker create --name "$GATEWAY" "${HARDENED[@]}" --user 10001:10001 --workdir /home/ubuntu "${DDS[@]}" \
+    docker create --name "$GATEWAY" "${HARDENED[@]}" --user 10001:10001 --workdir /home/ubuntu "${DDS[@]}" "${CONFIG_SYNC[@]}" \
         -e PYTHONPATH=/opt/full-src/robot_mqtt_gateway:/opt/full-src/robot_agent \
         -v "$FULL_DIR/gateway.full.json:/run/mqtt/gateway.full.json:ro" \
         -v "$FULL_DIR/authority-full-review.json:/run/mqtt/authority-full-review.json:ro" \
