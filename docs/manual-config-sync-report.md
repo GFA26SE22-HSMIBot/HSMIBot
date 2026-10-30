@@ -22,7 +22,7 @@ Date: 2026-10-30. This is an offline implementation result. No live database mig
 
 Robot adds **32 config-sync tests**, included in the 579 above. They exercise a real temporary verified HTTPS server/key, actual parser/World Model, SQLite restart/outbox and transaction rollback, busy/idle boundaries, duplicates, wrong map/schema/geometry/occupancy, failed download, downgrade/conflict, deletion and actual FULL navigation admission with a fake Nav2 adapter. Sync itself never dispatches a goal. BE has 13 focused configuration tests, plus existing navigation/mapping/OpenAPI regressions. OpenAPI JSON/YAML, examples/security and Swagger UI access pass. Shell syntax, Python compilation and Git whitespace checks pass.
 
-The raw macOS Ops/Gateway/Broker suite was compared with Robot base `cb87357679b1af1665c168c2cf9826ee26683760`: **the exact same 49 failing parent nodes**, reported by pytest as **88 failures including subtests**, due to Linux `/proc`, O_PATH/pidfd and a Git-worktree `.git` assumption. Both Agent `/proc` failures were also reproduced on that base. No runtime checks were weakened to hide them. See [curated baseline evidence](manual-config-sync-baseline.json). Current-branch Linux CI was not run; the platform exclusions are not Linux passes.
+The raw macOS Ops/Gateway/Broker suite was compared with Robot base `cb87357679b1af1665c168c2cf9826ee26683760`: **the exact same 49 failing parent nodes**, reported by pytest as **88 failures including subtests**, due to Linux `/proc`, O_PATH/pidfd and a Git-worktree `.git` assumption. Both Agent `/proc` failures were also reproduced on that base. No runtime checks were weakened to hide them. See [curated baseline evidence](manual-config-sync-baseline.json). The original offline verification did not run Linux CI; the platform exclusions are not Linux passes. Publication CI results are available in the PR checks.
 
 Representative commands:
 
@@ -45,16 +45,25 @@ The broader Robot commands follow `.github/workflows/robot-offline-tests.yml`; o
 
 All repositories use separate local `feat/manual-config-sync` branches/worktrees:
 
-| Repository | Worktree | Base |
+| Repository | Worktree | Initial implementation base |
 | --- | --- | --- |
 | BE-HSMIBot | `/private/tmp/hsmibot-manual-sync-be` | `c944f15` |
 | HSMIBot | `/private/tmp/hsmibot-manual-sync-robot` | `cb87357` |
 | FE-Web-HSMIBot | `/private/tmp/hsmibot-manual-sync-web` | `00b9c5c` |
 
-The Robot branch contains prerequisite `e57f157` and its later offline fixes through `cb87357`. Original working directories, existing worktrees, unrelated private files and `tructure"` were preserved. No Mobile changes. No new-task PR, push or merge. Final commit hashes and clean working-tree results are recorded in the delivery message. [Changed files in this repository](manual-config-sync-files.json).
+The Robot branch contains prerequisite `e57f157` and its later offline fixes through `cb87357`. Original working directories, existing worktrees, unrelated private files and `tructure"` were preserved. No Mobile changes. A subsequent user request authorized retesting, pushing these feature branches and opening PRs against main. Deployment and merging are outside this publication. Final commit hashes, PR links and working-tree results are recorded in the delivery message. [Changed files in this repository](manual-config-sync-files.json).
 
 ## Contract examples and later live acceptance
 
 See [API/MQTT contract, persistence, credentials/mounts and physical-test runbook](manual-configuration-sync.md), including [snapshot](contracts/config-sync-v1/snapshot.json), [manual request](contracts/config-sync-v1/request.json), [Robot ACK](contracts/config-sync-v1/ack.json) and [FE status](contracts/config-sync-v1/status.json).
 
 Supported zones are semantic World Model metadata, not new Nav2 keepout/speed enforcement. No dynamic Nav2 map replacement, START synchronization or Face sync. After review, deployment still requires controlled V48 migration, MQTT ACL rollout, HTTPS/key provisioning and physical acceptance with motor power disabled initially. Sync APPLIED does not establish localization or permission to move.
+
+## Reverification before PR publication — 2026-10-30
+
+- BE: 309 total, **208 pass / 0 failure / 0 error / 101 skip**, Java 21 and H2; no live database.
+- Web: **11 pass**, TypeScript and production build pass. Its feature commit was rebased onto `main` (`ca07883`) and retested; the independent Nav2 plan rendering commit `00b9c5c` remains on its original branch and is excluded from this PR.
+- Robot portable Ops/Gateway/Broker: **579 pass / 0 failure / 9 skip**, with the same 49 documented macOS/worktree exclusions; Agent **256 pass**, with the same two `/proc` baseline exclusions and ten ROS-only files uncollected.
+- Additional synthetic vision regression: **26 pass**.
+- Expanded legacy Gateway suite: **192 pass / 46 failure / 63 setup error / 7 skip** on macOS. All **109 affected test nodes match base `cb87357` exactly**, and that legacy source directory is unchanged. Its SQLite stores require Linux `/proc/self/fd`. These are reproduced platform baseline failures, not new sync regressions. The failed-fixture runners retained threads after saving complete JUnit reports and were stopped during test cleanup. Linux CI runs this suite without the macOS exclusions.
+- Five cross-repository fixtures remain byte-identical. No Pi, broker, VPS, production database or motor operations were performed.

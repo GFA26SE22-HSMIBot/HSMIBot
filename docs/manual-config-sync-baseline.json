@@ -62,5 +62,15 @@
   "agentBaselineFailures": [
     "IsolatedWaitAgentTests::test_idle_wait_is_bounded_and_sigterm_drains_and_destroys_node",
     "IsolatedWaitAgentTests::test_standard_main_and_test_selection_are_distinct_without_real_ros"
-  ]
+  ],
+  "additionalLegacyGatewayReverification": {
+    "baselineCommit": "cb87357679b1af1665c168c2cf9826ee26683760",
+    "identicalAffectedNodes": true,
+    "affectedNodeCount": 109,
+    "passed": 192,
+    "failed": 46,
+    "errors": 63,
+    "skipped": 7,
+    "reason": "Legacy SQLite requires Linux /proc/self/fd; legacy source directory unchanged."
+  }
 }
