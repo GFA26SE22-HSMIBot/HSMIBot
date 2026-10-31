@@ -48,6 +48,33 @@ class RosCameraAdapter:
             self._sequence += 1
             self._condition.notify_all()
 
+    def fresh_jpeg(self, after_sequence=None, timeout_seconds=2.0, quality=90):
+        """A full-resolution JPEG of a frame newer than ``after_sequence`` (any new frame if None).
+
+        Returns bytes in memory plus the frame sequence; nothing is written to disk.
+        """
+        if timeout_seconds <= 0:
+            raise ValueError("Camera timeout must be positive")
+        with self._condition:
+            starting = self._sequence if after_sequence is None else after_sequence
+            deadline = time.monotonic() + timeout_seconds
+            while self._sequence == starting and not self._closed:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Camera RGB frame timeout")
+                self._condition.wait(remaining)
+            if self._closed:
+                raise RuntimeError("Camera adapter is closed")
+            message, sequence = self._latest_message, self._sequence
+        frame = self._bridge.imgmsg_to_cv2(message, desired_encoding="bgr8")
+        if frame is None or frame.size == 0:
+            raise RuntimeError("Camera returned an empty frame")
+        ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        if not ok:
+            raise RuntimeError("JPEG encoding failed")
+        return {"jpeg": encoded.tobytes(), "width": int(frame.shape[1]),
+                "height": int(frame.shape[0]), "sequence": sequence}
+
     def snapshot(self, workflow_id, step_id, timeout_seconds=5.0):
         """Wait for a new RGB message and save a verified JPEG atomically."""
         if timeout_seconds <= 0:
@@ -257,8 +284,8 @@ class RosCameraAdapter:
                 pass
         raise RuntimeError("No browser-playable video encoder available (avc1, VP80)")
 
-    def start_stream(self, timeout_seconds=5.0):
-        """Start a tailnet-only MJPEG server after receiving a fresh frame."""
+    @staticmethod
+    def _stream_address():
         host = os.environ.get("HSMIBOT_STREAM_HOST", "").strip()
         if not host:
             raise RuntimeError("Set HSMIBOT_STREAM_HOST to the Pi Tailscale IPv4")
@@ -268,6 +295,31 @@ class RosCameraAdapter:
         port = int(os.environ.get("HSMIBOT_STREAM_PORT", "8081"))
         if not 1024 <= port <= 65535:
             raise ValueError("HSMIBOT_STREAM_PORT must be 1024..65535")
+        return host, port
+
+    def serve_stream(self):
+        """Open the tailnet-only MJPEG listener without waiting for a frame.
+
+        Viewers wait for frames; with none for 3 s the connection closes, so a stopped
+        camera never serves a stale image. Returns the bound (host, port).
+        """
+        host, port = self._stream_address()
+        with self._condition:
+            if self._closed:
+                raise RuntimeError("Camera adapter is closed")
+        if self._stream_server is None:
+            server = MjpegStreamServer(self, host, port)
+            try:
+                server.start()
+            except Exception:
+                server.stop()
+                raise
+            self._stream_server = server
+        return host, port
+
+    def start_stream(self, timeout_seconds=5.0):
+        """Start a tailnet-only MJPEG server after receiving a fresh frame."""
+        host, port = self._stream_address()
         with self._condition:
             if self._closed:
                 raise RuntimeError("Camera adapter is closed")
@@ -284,14 +336,7 @@ class RosCameraAdapter:
         frame = self._bridge.imgmsg_to_cv2(message, desired_encoding="bgr8")
         if frame is None or frame.size == 0:
             raise RuntimeError("Camera returned an empty STREAM frame")
-        if self._stream_server is None:
-            server = MjpegStreamServer(self, host, port)
-            try:
-                server.start()
-            except Exception:
-                server.stop()
-                raise
-            self._stream_server = server
+        self.serve_stream()
         return {
             "stream_url": f"http://{host}:{port}/stream",
             "protocol": "MJPEG",

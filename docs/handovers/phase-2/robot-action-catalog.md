@@ -235,6 +235,32 @@ for UNKNOWN with experimental decisions enabled. Raw worker `status` is removed.
 Default worker identity decisions remain UNVERIFIED; cosine is not an identity
 probability. This is not production biometric authentication or liveness detection.
 
+Multi-frame best shot (2026-10-31). When the worker reports `quality_gate:true`
+(recognition server default; `--no-quality-gate` restores the old gate), each single
+face gets a quality score from size, sharpness (Laplacian variance on a 112x112 crop),
+brightness/contrast and roll/yaw from the five landmarks; occlusion is NOT_ASSESSED.
+A face failing a threshold is not embedded (`reason:INSUFFICIENT_QUALITY`) and breaks
+the temporal streak. FACE_RECOGNITION then collects results for
+`HSMIBOT_FACE_BEST_SHOT_WINDOW_SECONDS` (default 3, never past `timeout_seconds`) or
+`HSMIBOT_FACE_BEST_SHOT_MAX_FRAMES` (default 10) and picks the highest-scoring accepted
+frame, not the latest. KNOWN/UNKNOWN is kept only if every accepted frame matched the
+same way on its own and the worker confirmed it; otherwise UNVERIFIED
+(`IDENTITY_INCONSISTENT` when frames disagree). Extra output: `quality_status`
+(OK/INSUFFICIENT_QUALITY/NO_FACE/MULTIPLE_FACES/NOT_ASSESSED), `best_shot` (frame
+sequence, camera stamp, bbox, quality), `frames` counts and `selection`. No image is
+kept or published. The MQTT v2 wire output is unchanged: INSUFFICIENT_QUALITY travels
+as UNVERIFIED. A worker without the gate keeps the single-result behavior.
+
+Person evidence (FACE-04, 2026-10-31). Identity now belongs to the Backend; Robot
+FACE_RECOGNITION above stays as an opt-in rollback path (`--recognition-fps 0` default)
+and is never started by the new flow. PERSON_DETECTION accepts an optional
+`on_detect` (`capture_mode` BEST_SHOT, `duration_seconds` 1..10, `max_images` 1..3,
+`media_ids` reserved by the Backend): the step waits up to `timeout_seconds` for a
+person (YOLO26n), then captures in the same step, ranks frames by SCRFD face quality
+(usable face > any face > person only, ≥0.5 s apart), uploads the selected full frames
+over HTTPS and returns `evidence` references. No person: `evidence:null`, nothing
+uploaded. See [PERSON-EVIDENCE](../../../ops/mqtt/PERSON-EVIDENCE.md).
+
 MOTION output: `action`, `mode`, `model`, image dimensions, `analysis_ready`,
 `motion_detected` (null during warm-up), `motion_score`, `reason`,
 `camera_motion_sensitive:true`, latency fields, publication time and source topic.

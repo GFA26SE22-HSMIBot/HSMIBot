@@ -66,7 +66,8 @@ class VisionWorker(Node):
                    '--confidence', str(args.recognition_confidence),
                    '--min-width', str(args.recognition_min_face_width),
                    '--min-height', str(args.recognition_min_face_height),
-                   '--stable-frames', str(args.recognition_stable_frames)]
+                   '--stable-frames', str(args.recognition_stable_frames),
+                   '--min-sharpness', str(args.recognition_min_sharpness)]
             if args.recognition_experimental_decisions:
                 cmd.append('--experimental-decisions')
             self._recognition_child = subprocess.Popen(
@@ -309,6 +310,8 @@ def main():
     p.add_argument('--recognition-min-face-width', type=int, default=80)
     p.add_argument('--recognition-min-face-height', type=int, default=80)
     p.add_argument('--recognition-stable-frames', type=int, default=3)
+    p.add_argument('--recognition-min-sharpness', type=float, default=30.0,
+                   help='Best-shot quality gate: Laplacian variance on the 112x112 face crop')
     p.add_argument('--recognition-timeout', type=float, default=3.0)
     p.add_argument('--recognition-output-topic',
                    default='/robot_agent/vision/face_recognition')
@@ -330,7 +333,7 @@ def main():
     if (not 0 <= args.recognition_fps <= 3 or not 1 <= args.recognition_threads <= 4
             or not 0 < args.recognition_confidence <= 1 or args.recognition_timeout <= 0
             or args.recognition_min_face_width < 80 or args.recognition_min_face_height < 80
-            or args.recognition_stable_frames < 2):
+            or args.recognition_stable_frames < 2 or args.recognition_min_sharpness < 0):
         p.error('Invalid recognition worker configuration')
     if args.recognition_fps and (not os.path.isfile(args.recognition_server_script)
                                  or not os.path.isfile('/home/ubuntu/ros2_ws/vision/models/face/recognition/w600k_mbf.onnx')):
