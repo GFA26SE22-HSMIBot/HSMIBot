@@ -1,0 +1,16 @@
+---
+globs: "**/*.py"
+alwaysApply: false
+---
+
+# Python and ROS 2 Engineering — Robot Repository
+
+- This rule applies to Python work in the Robot repository. Follow the conventions of the specific module; not every Python file is a ROS node.
+- Inspect related entry points, launch files, topic types and tests before editing.
+- For ROS 2 Humble/rclpy code, preserve existing node names, namespaces, topic names, QoS, message types and result contracts unless an interface change is explicitly approved.
+- Keep callbacks responsive; use bounded waits, error handling and deterministic cleanup of timers, subscriptions and nodes.
+- Avoid hardware side effects during imports, constructors and offline unit tests. Use existing dependency injection or test doubles when possible.
+- Do not silently turn hardware, DDS or transport failures into SUCCEEDED results.
+- Preserve existing command admission and cancellation behavior.
+- Run focused offline tests. If ROS Humble is unavailable on the development machine, report skipped runtime-dependent checks rather than claiming success.
+- Never start ROS services, containers, motors or devices unless the user expressly authorizes a live test.

@@ -1,0 +1,16 @@
+---
+description: Apply when modifying or reviewing Robot MQTT v1 Gateway, Mosquitto connectivity, TLS, broker ACLs, command admission, ROS bridge, acknowledgements, StepResult, retries or reconnect behavior.
+alwaysApply: false
+---
+
+# MQTT Gateway Integration — Robot Repository
+
+- Robot receives Backend-owned commands via MQTT Broker -> Gateway -> ROS 2 Robot Agent; never create a parallel control channel.
+- Inspect canonical MQTT v1 contracts and currently installed configuration before changing payloads, topic names, identifiers or response semantics.
+- Preserve workflow/step/command identity, durable ACK and outbox behavior, duplicate suppression, replay and real ROS StepResult reporting. Do not manufacture success or hard-code test IDs.
+- Keep WAIT-only staging acceptance separate from FULL NAVIGATE authorization; never expand the allowed action set implicitly.
+- Fail closed on missing authorization, DDS peer, ownership, transport, command expiry or cancellation guarantees.
+- Keep TLS and authentication enabled where configured. Do not print, copy into Git or embed MQTT credentials, CA private keys or tokens.
+- Respect the single active Backend ownership model; do not connect another active command publisher without coordinated handoff.
+- If Backend code must be inspected for compatibility, treat it as read-only unless the task explicitly allows cross-repository edits.
+- Use mock/offline tests by default. Do not start Broker, Gateway, ROS or issue live MQTT commands without explicit approval.

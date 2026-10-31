@@ -1,0 +1,16 @@
+---
+description: Apply when implementing, reviewing or debugging robot navigation, Nav2, localization, AMCL, map, TF, odometry, LiDAR, footprint, costmaps, fixed START pose, motor bridge or physical motion.
+alwaysApply: false
+---
+
+# Nav2, Localization and Motion Safety — Robot Repository
+
+- Official map is `map_classroom_3_20261023` (YAML + PGM); retain `map_classroom_2` as backup, not a default. Do not modify map artifacts without approval.
+- Do not fabricate START coordinates, poses, TF offsets or sensor mounting positions. Treat fixed START localization as unverified until the robot is physically aligned and the current session is validated.
+- Physical chassis is approximately 30 cm long and 20 cm wide; independently verify footprint, LiDAR/camera offsets, mounting geometry and obstacle clearance before using any values for powered navigation.
+- Inspect the actual TF chain (map, odom, base and sensor frames), AMCL status, scan alignment and Nav2 lifecycle/readiness; do not infer readiness solely from processes being present.
+- Keep occupancy UNKNOWN distinct from OUTSIDE the authorized operating area. Do not invent geofences or close map openings automatically.
+- Motion commands for the demo must follow Backend -> MQTT -> Gateway -> Robot Agent -> Nav2. Do not issue terminal Nav2 goals or direct teleoperation for the demo.
+- Preserve motor DISARMED defaults, admission, lease renewals, cancellation, independent watchdog, velocity limits and emergency-stop paths.
+- Offline configuration changes are not evidence of safe powered motion. Require explicit live approval, a physical stop method and current localization verification before any motion test.
+- Prefer the smallest reversible change and report all unverified hardware assumptions.
