@@ -107,3 +107,62 @@ def test_real_encoder_produces_a_decodable_short_video(camera_module, tmp_path):
         assert (codec, mime) in (('avc1', 'video/mp4'), ('VP80', 'video/webm'))
     finally:
         capture.release()
+
+
+def _stream_camera(module):
+    import threading
+    camera = object.__new__(module.RosCameraAdapter)
+    camera._condition = threading.Condition()
+    camera._closed = False
+    camera._stream_server = None
+    return camera
+
+
+def test_serve_stream_opens_listener_once_without_waiting_for_a_frame(camera_module, monkeypatch):
+    monkeypatch.setenv('HSMIBOT_STREAM_HOST', '100.101.138.78')
+    monkeypatch.setenv('HSMIBOT_STREAM_PORT', '8081')
+    server_class = camera_module.MjpegStreamServer
+    server_class.reset_mock()
+    camera = _stream_camera(camera_module)
+    assert camera.serve_stream() == ('100.101.138.78', 8081)
+    assert camera.serve_stream() == ('100.101.138.78', 8081)
+    server_class.assert_called_once_with(camera, '100.101.138.78', 8081)
+    server_class.return_value.start.assert_called_once()
+
+
+@pytest.mark.parametrize('host, port, error', [
+    ('', '8081', RuntimeError), ('192.168.1.5', '8081', ValueError),
+    ('0.0.0.0', '8081', ValueError), ('100.101.138.78', '80', ValueError)])
+def test_serve_stream_binds_only_a_tailnet_address(camera_module, monkeypatch, host, port, error):
+    monkeypatch.setenv('HSMIBOT_STREAM_HOST', host)
+    monkeypatch.setenv('HSMIBOT_STREAM_PORT', port)
+    camera_module.MjpegStreamServer.reset_mock()
+    with pytest.raises(error):
+        _stream_camera(camera_module).serve_stream()
+    camera_module.MjpegStreamServer.assert_not_called()
+
+
+def test_effects_live_stream_is_opt_in_and_never_raises(monkeypatch):
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from robot_agent.effects_agent import start_live_stream
+    camera, logger = Mock(), Mock()
+    monkeypatch.delenv('HSMIBOT_STREAM_HOST', raising=False)
+    assert start_live_stream(camera, logger) is False
+    camera.serve_stream.assert_not_called()
+    monkeypatch.setenv('HSMIBOT_STREAM_HOST', '100.101.138.78')
+    camera.serve_stream.return_value = ('100.101.138.78', 8081)
+    assert start_live_stream(camera, logger) is True
+    camera.serve_stream.side_effect = OSError('Address already in use')
+    assert start_live_stream(camera, logger) is False
+    logger.error.assert_called_once()
+
+
+def test_effects_env_template_stream_address_passes_validation(camera_module, monkeypatch):
+    template = Path(__file__).resolve().parents[4] / 'ops/mqtt/media-upload.env.example'
+    values = dict(line.split('=', 1) for line in template.read_text().splitlines()
+                  if line and not line.startswith('#'))
+    monkeypatch.setenv('HSMIBOT_STREAM_HOST', values['HSMIBOT_STREAM_HOST'])
+    monkeypatch.setenv('HSMIBOT_STREAM_PORT', values['HSMIBOT_STREAM_PORT'])
+    camera_module.MjpegStreamServer.reset_mock()
+    assert _stream_camera(camera_module).serve_stream() == (values['HSMIBOT_STREAM_HOST'], 8081)

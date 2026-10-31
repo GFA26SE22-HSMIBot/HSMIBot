@@ -28,6 +28,15 @@ the existing FULL bring-up procedure. Missing upload configuration rejects captu
 touching the camera; other effects remain available. The camera subscription uses
 `/aurora/rgb/image_raw`; ROS `sensor_msgs`, `cv_bridge` and OpenCV must be installed.
 
+## Live camera stream (Backend relay)
+
+Separate from Missions and MQTT. When `HSMIBOT_STREAM_HOST` (the Pi Tailscale IPv4) is set in the effects
+process environment, `robot_agent_effects` opens the existing `MjpegStreamServer` at startup on
+`http://<host>:${HSMIBOT_STREAM_PORT:-8081}/stream`, reusing its single camera subscription. Unset means off;
+a bind/config error is logged and other effects keep working. The listener publishes no ROS topic, so the
+FULL Gateway's effects admission is unchanged. Only the Backend VPS should reach it (Tailscale ACL); browsers
+use the Backend relay. See BE-HSMIBot `docs/camera-live-stream.md`.
+
 ## Completion and failures
 
 - File limit: 26,214,400 bytes. Uploads retry at most three times on connection/timeouts,

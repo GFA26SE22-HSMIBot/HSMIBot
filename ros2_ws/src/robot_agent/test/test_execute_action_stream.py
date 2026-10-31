@@ -92,3 +92,19 @@ def test_http_unknown_path_returns_404():
             assert exc.code == 404
     finally:
         server.stop()
+
+
+def test_listener_opened_before_any_frame_serves_no_stale_image():
+    """A startup listener with no camera frames closes the stream without a JPEG."""
+    camera = Camera()
+    server = MjpegStreamServer(camera, "127.0.0.1", 0)
+    server.start()
+    port = server._server.server_address[1]
+    try:
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/stream", timeout=6
+        ) as response:
+            assert response.headers["Content-Type"].startswith("multipart/x-mixed-replace")
+            assert b"\xff\xd8" not in response.read()
+    finally:
+        server.stop()

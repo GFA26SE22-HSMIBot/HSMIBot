@@ -1,9 +1,12 @@
 """Non-motion step executor for the FULL Gateway: READ_ENVIRONMENT, ANALYZE_VISION, PLAY_AUDIO, CAPTURE_MEDIA.
 
 It never registers NavigateStep and publishes only /full/effect_result; the FULL Gateway admits it by node
-identity before sending any request. CAPTURE_MEDIA is only the Backend-reserved upload form (with media_id),
-so this node never starts the MJPEG stream server.
+identity before sending any request. CAPTURE_MEDIA is only the Backend-reserved upload form (with media_id);
+STREAM is never admitted. Live view is separate from Missions: when HSMIBOT_STREAM_HOST is set, the node opens
+the tailnet MJPEG listener at startup for the Backend relay. It publishes no ROS topic, so admission is unchanged.
 """
+
+import os
 
 from robot_agent.isolated_wait import decode_request
 
@@ -24,6 +27,20 @@ def admission_error(payload, request):
         except ValueError:
             return 'EFFECT_ACTION_REJECTED'
     return None
+
+
+def start_live_stream(camera, logger):
+    """Opt-in live MJPEG for the Backend relay; a bad config is logged and never blocks other effects."""
+    if not os.environ.get('HSMIBOT_STREAM_HOST', '').strip():
+        logger.info('Live camera stream off: HSMIBOT_STREAM_HOST is not set')
+        return False
+    try:
+        host, port = camera.serve_stream()
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.error(f'Live camera stream unavailable: {exc}')
+        return False
+    logger.info(f'Live camera MJPEG listener on http://{host}:{port}/stream')
+    return True
 
 
 def _node_class():
@@ -65,6 +82,7 @@ def _node_class():
             from robot_agent.adapters.media_upload import MediaUploader
             from robot_agent.adapters.ros_camera import RosCameraAdapter
             self._camera = RosCameraAdapter(self)
+            start_live_stream(self._camera, self.get_logger())
             try:
                 uploader = MediaUploader.from_env()
             except (OSError, ValueError) as exc:
