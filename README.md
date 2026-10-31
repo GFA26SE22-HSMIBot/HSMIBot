@@ -1,3 +1,5 @@
+Manual configuration sync (2026-10-30): [implementation and later live runbook](docs/manual-configuration-sync.md). SAVE never sends Robot configuration; Sync Now requires an actual Robot ACK.
+
 # GFA26SE22-HSMIBot
 
 GFA26SE22-HSMIBot is a Raspberry Pi 5 based mobile robot project using

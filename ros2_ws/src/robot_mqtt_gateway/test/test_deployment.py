@@ -71,8 +71,23 @@ class DeploymentTests(unittest.TestCase):
         root='hsmibot/v2/robots/hsmibot/'
         self.assertEqual(set(grants),{'hsmibot-robot','hsmibot-backend-active','hsmibot-robot-telemetry'})
         self.assertEqual(grants['hsmibot-robot'],{('read',root+'commands'),('read',root+'result-acks'),
-            ('read',root+'cancels'),('write',root+'command-acks'),('write',root+'step-results')})
+            ('read',root+'cancels'),('read',root+'config-sync/requests'),('write',root+'command-acks'),('write',root+'step-results')})
         self.assertEqual(grants['hsmibot-backend-active'],{('write',root+'commands'),('write',root+'result-acks'),
-            ('write',root+'cancels'),('read',root+'command-acks'),('read',root+'step-results'),
+            ('write',root+'cancels'),('write',root+'config-sync/requests'),('read',root+'command-acks'),('read',root+'step-results'),
             ('read',root+'telemetry')})
         self.assertEqual(grants['hsmibot-robot-telemetry'],{('write',root+'telemetry')})
+
+class ManualConfigurationDeploymentTests(unittest.TestCase):
+    def test_full_only_private_settings_and_persistent_state_are_represented(self):
+        script=(ROOT/'ops/bringup/hsmibot-containers.sh').read_text()
+        full,telemetry=script.split('docker create --name "$TELEMETRY"',1)
+        self.assertIn('--env-file "$FULL_DIR/config-sync.env"',full)
+        self.assertIn('gateway-key:/run/mqtt/gateway-key:ro',full)
+        self.assertIn('backend-ca.pem:/run/mqtt/backend-ca.pem:ro',full)
+        self.assertIn('$JOURNAL_DIR:/var/lib/hsmibot-mqtt',full)
+        self.assertNotIn('CONFIG_SYNC',telemetry)
+        self.assertNotIn('config-sync.env',telemetry)
+        template=(ROOT/'ops/bringup/config-sync.env.example').read_text()
+        self.assertIn('https://backend.example.test',template)
+        self.assertIn('HSMIBOT_ROBOT_GATEWAY_KEY_FILE=',template)
+        self.assertNotIn('HSMIBOT_ROBOT_GATEWAY_KEY=',template)

@@ -1,17 +1,39 @@
 """FULL needs MQTT 5 delivery expiry as well as the v2 JSON envelopes."""
 
 import time
+import queue
 
 from robot_mqtt_gateway import full_protocol
 from robot_mqtt_gateway.mqtt_transport import MqttTransport
 
 
 class FullMqttTransport(MqttTransport):
-    SUBSCRIPTIONS = ('COMMAND', 'RESULT_ACK', 'CANCEL')
+    SUBSCRIPTIONS = ('COMMAND', 'RESULT_ACK', 'CANCEL', 'CONFIG_SYNC')
 
     def __init__(self, config, mqtt=None):
         super().__init__(config, mqtt)
         self.topics = full_protocol.topics(config.topic_prefix)
+        self.config_topic = config.topic_prefix + '/config-sync/requests'
+        self.topics['CONFIG_SYNC'] = self.config_topic
+        self.config_events = queue.Queue(maxsize=8)
+
+    def on_message(self, client, userdata, msg):
+        if msg.topic != getattr(self, 'config_topic', None):
+            return super().on_message(client, userdata, msg)
+        # A notification is only a hint. HTTP recovery authenticates the persisted manual request.
+        if self.connected and msg.qos == 1 and not msg.retain and len(msg.payload) <= 4096:
+            try:
+                self.config_events.put_nowait(bytes(msg.payload))
+            except queue.Full:
+                pass  # Durable Backend request retries; never stall the Mission/lease queue.
+        if msg.qos == 1:
+            client.ack(msg.mid, msg.qos)
+
+    def pop_config(self):
+        try:
+            return self.config_events.get_nowait()
+        except queue.Empty:
+            return None
 
     def delivery_permitted(self, msg):
         if msg.topic != self.topics['COMMAND']:

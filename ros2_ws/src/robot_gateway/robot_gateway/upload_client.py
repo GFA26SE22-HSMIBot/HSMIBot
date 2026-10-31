@@ -132,7 +132,9 @@ class HttpsUploader:
                                   retry_after=retry_after_seconds(
                                       response.getheader('Retry-After'), cfg.backoff_cap))
             body = bytearray()
-            while True:
+            # read1 can finish a Connection: close response and release the
+            # socket itself. Do not set another timeout on that closed socket.
+            while not response.isclosed():
                 # HTTPResponse may own the socket after a Connection: close header.
                 remaining_time = deadline - time.monotonic()
                 if remaining_time <= 0:

@@ -1,0 +1,185 @@
+"""Session-local physical confirmation plus live evidence; never grants a goal/lease.
+
+No ROS imports until construction. JSON, AMCL ACTIVE and TF are individually
+insufficient. Operator confirmation is in memory, revoked on evidence loss,
+reinitialization/config change or Gateway restart. Trusted DDS is still required.
+"""
+
+import time
+
+from robot_agent.start_pose import configured_start, finite
+
+STATUS_TOPIC = '/full/localization_status'
+VERIFY_SERVICE = '/full/verify_localization'
+MAX_AGE = 3.0  # Signal freshness in seconds, not a physical accuracy/clearance claim.
+
+
+class LocalizationState:
+    """ROS-free decision used by the runtime monitor and offline tests."""
+
+    def __init__(self):
+        self.config = 'START_POSE_UNCONFIGURED'
+        self.identity = None
+        self.active = self.evidence = self.confirmed = False
+
+    def update(self, config, identity, active, evidence):
+        if identity != self.identity or not (config == 'START_POSE_CONFIGURED' and active and evidence):
+            self.confirmed = False
+        self.config, self.identity, self.active, self.evidence = config, identity, active, evidence
+
+    def verify(self, confirmed):
+        self.confirmed = (confirmed is True and self.config == 'START_POSE_CONFIGURED' and
+                          self.active is True and self.evidence is True)
+        return self.confirmed
+
+    def ready(self):
+        return (self.config == 'START_POSE_CONFIGURED' and self.active is True and
+                self.evidence is True and self.confirmed is True)
+
+    def status(self):
+        return '{} {} {}'.format(self.config, 'AMCL_ACTIVE' if self.active else 'AMCL_INACTIVE',
+                                'LOCALIZATION_READY' if self.ready() else 'LOCALIZATION_UNVERIFIED')
+
+
+class LocalizationGuard:
+    def __init__(self, node, string_type, clock=time.monotonic, inspect=configured_start):
+        from geometry_msgs.msg import PoseWithCovarianceStamped
+        from lifecycle_msgs.srv import GetState
+        from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+        from rclpy.time import Time
+        from sensor_msgs.msg import LaserScan
+        from std_srvs.srv import SetBool
+        from tf2_ros import Buffer, TransformListener
+
+        self.node, self.string_type, self.clock, self.inspect = node, string_type, clock, inspect
+        self.state = LocalizationState()
+        self.config, self.fingerprint = 'START_POSE_UNCONFIGURED', None
+        self.lifecycle_checked = self.scan_received = float('-inf')
+        self.active = self.pose_seen = False
+        self.pose_owner = None
+        self.scan_stamp = None
+        self.future = None
+        self.Time, self.GetState = Time, GetState
+        self.buffer = Buffer()
+        self.listener = TransformListener(self.buffer, node, spin_thread=False)
+        self.client = node.create_client(GetState, '/amcl/get_state')
+        self.scan = node.create_subscription(LaserScan, '/scan_raw', self._scan, qos_profile_sensor_data)
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                             reliability=ReliabilityPolicy.RELIABLE)
+        self.pose = node.create_subscription(PoseWithCovarianceStamped, '/amcl_pose', self._pose, latched)
+        self.initial = node.create_subscription(PoseWithCovarianceStamped, '/initialpose', self._reset, 1)
+        # Volatile status: robot-status must receive a new observation, never a latched READY.
+        self.publisher = node.create_publisher(string_type, STATUS_TOPIC, 1)
+        self.service = node.create_service(SetBool, VERIFY_SERVICE, self._verify)
+        self.timer = node.create_timer(1.0, self._poll)
+
+    def _reset(self, _message=None):
+        self.state.verify(False)
+        self.pose_seen = False
+
+    def _stamp_fresh(self, stamp, future_tolerance=0.1):
+        if stamp is None:
+            return False
+        seconds = stamp.sec + stamp.nanosec / 1e9
+        now = self.node.get_clock().now().nanoseconds / 1e9
+        # AMCL forward-dates map->odom by transform_tolerance (1 s in pinned params).
+        return seconds > 0 and -future_tolerance <= now - seconds <= MAX_AGE
+
+    def _scan(self, msg):
+        if (msg.header.frame_id and finite(msg.range_min) and finite(msg.range_max) and
+                msg.range_max > msg.range_min >= 0 and
+                any(finite(v) and msg.range_min <= v <= msg.range_max for v in msg.ranges)):
+            self.scan_received, self.scan_stamp = self.clock(), msg.header.stamp
+        else:
+            self.scan_received, self.scan_stamp = float('-inf'), None
+
+    def _owner(self):
+        endpoints = self.node.get_publishers_info_by_topic('/amcl_pose')
+        if len(endpoints) != 1 or endpoints[0].node_name != 'amcl' or endpoints[0].node_namespace != '/':
+            return None
+        return bytes(endpoints[0].endpoint_gid)
+
+    def _pose(self, msg):
+        # Humble invokes subscription callbacks with the message only. The
+        # existing trusted-DDS assumption and singleton publisher check apply.
+        owner = self._owner()
+        if owner != self.pose_owner:
+            self._reset()
+            self.pose_owner = owner
+        p, q, covariance = msg.pose.pose.position, msg.pose.pose.orientation, msg.pose.covariance
+        self.pose_seen = (msg.header.frame_id == 'map' and owner is not None and
+                          all(finite(v) for v in (p.x, p.y, p.z, q.x, q.y, q.z, q.w)) and
+                          abs(sum(v * v for v in (q.x, q.y, q.z, q.w)) - 1) < 0.001 and
+                          len(covariance) == 36 and all(finite(v) for v in covariance) and
+                          all(covariance[i] >= 0 for i in (0, 7, 35)))
+
+    def _lifecycle(self, future):
+        try:
+            self.active = future.result().current_state.id == 3
+        except Exception:
+            self.active = False
+        self.lifecycle_checked = self.clock()
+        if not self.active:
+            self._reset()
+
+    def _poll(self):
+        try:
+            if self.future is not None and not self.future.done():
+                # A stuck lifecycle service cannot retain last session's ACTIVE.
+                if self.clock() - self.lifecycle_checked > MAX_AGE:
+                    self.active = False
+                    self._reset()
+            elif self.client.service_is_ready():
+                self.future = self.client.call_async(self.GetState.Request())
+                self.future.add_done_callback(self._lifecycle)
+            else:
+                self.active = False
+                self._reset()
+            self.ready()
+        except Exception:
+            self._reset()
+            self.state.update(self.config, None, False, False)
+        self.publisher.publish(self.string_type(data=self.state.status()))
+
+    def ready(self):
+        active, identity = False, None
+        try:
+            self.config, self.fingerprint = self.inspect()
+        except Exception:
+            self.config, self.fingerprint = 'START_POSE_INVALID', None
+        try:
+            owner = self._owner()
+            if owner != self.pose_owner:
+                self._reset()
+                self.pose_owner = owner
+            active = (self.active and self.node.get_node_names_and_namespaces().count(('amcl', '/')) == 1 and
+                      0 <= self.clock() - self.lifecycle_checked <= MAX_AGE)
+            identity = (self.fingerprint, owner)
+            tf = self.buffer.lookup_transform('map', 'base_footprint', self.Time())
+            t, q = tf.transform.translation, tf.transform.rotation
+            evidence = (owner is not None and self.pose_seen and
+                        0 <= self.clock() - self.scan_received <= MAX_AGE and
+                        self._stamp_fresh(self.scan_stamp) and self._stamp_fresh(tf.header.stamp, 1.1) and
+                        all(finite(v) for v in (t.x, t.y, t.z, q.x, q.y, q.z, q.w)) and
+                        abs(sum(v * v for v in (q.x, q.y, q.z, q.w)) - 1) < 0.001)
+            self.state.update(self.config, identity, bool(active), bool(evidence))
+        except Exception:
+            self.state.update(self.config, identity, bool(active), False)
+        return self.state.ready()
+
+    def _verify(self, request, response):
+        self.ready()  # Refresh evidence at the confirmation instant.
+        accepted = self.state.verify(request.data)
+        response.success = accepted if request.data else True
+        response.message = self.state.status()
+        return response
+
+    def close(self):
+        self._reset()
+        self.listener.unregister()
+        self.node.destroy_timer(self.timer)
+        self.node.destroy_client(self.client)
+        self.node.destroy_service(self.service)
+        for subscription in (self.scan, self.pose, self.initial):
+            self.node.destroy_subscription(subscription)
+        self.node.destroy_publisher(self.publisher)

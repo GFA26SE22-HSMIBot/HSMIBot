@@ -228,7 +228,7 @@ class FullRosCancelTests(unittest.TestCase):
         order = []
         node = Mock()
         node.create_publisher.return_value.publish.side_effect = lambda msg: order.append(('lease', msg.data))
-        ros = FullRos(node, SimpleNamespace, Mock())
+        ros = FullRos(node, SimpleNamespace, Mock(), localization=Mock(), configuration=SimpleNamespace(gate=threading.RLock(), syncing=False, world_model=object(), navigation_permitted=lambda _: True))
         ros.execution = Mock()
         ros.execution.stop_cleanly.side_effect = lambda: order.append(('nav2', None))
         ros.active = dict(step_id='owned')
@@ -242,7 +242,7 @@ class FullRosCancelTests(unittest.TestCase):
 class SubscriptionTests(unittest.TestCase):
     def test_only_full_profile_subscribes_to_cancels(self):
         self.assertEqual(MqttTransport.SUBSCRIPTIONS, ('COMMAND', 'RESULT_ACK'))
-        self.assertEqual(FullMqttTransport.SUBSCRIPTIONS, ('COMMAND', 'RESULT_ACK', 'CANCEL'))
+        self.assertEqual(FullMqttTransport.SUBSCRIPTIONS, ('COMMAND', 'RESULT_ACK', 'CANCEL', 'CONFIG_SYNC'))
 
     def test_cancel_delivery_needs_no_message_expiry_property(self):
         transport = FullMqttTransport.__new__(FullMqttTransport)
@@ -258,7 +258,7 @@ class SubscriptionTests(unittest.TestCase):
         transport.on_subscribe(client, None, 7, granted, None)
         self.assertFalse(transport.ready)
         client.disconnect.assert_called_once()
-        transport.on_subscribe(client, None, 7, granted + [SimpleNamespace(value=1)], None)
+        transport.on_subscribe(client, None, 7, granted + [SimpleNamespace(value=1)] * 2, None)
         self.assertTrue(transport.ready)
 
 

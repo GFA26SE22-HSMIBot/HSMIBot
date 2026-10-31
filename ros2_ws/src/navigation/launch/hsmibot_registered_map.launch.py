@@ -2,11 +2,13 @@
 
 Reads the same workspace registry as the Host robot-map command by default;
 explicit overrides must supply exact YAML/image SHA256 together. Does NOT launch
-the legacy base graph, Robot Agent, RRC or motor controller. Nav2 lifecycle autostart is disabled:
-this file alone never authorizes goals or declares localization READY.
+the legacy base graph, Robot Agent, RRC or motor controller. Nav2 lifecycle autostart is off unless
+requested (`autostart:=true`); this file alone never authorizes goals or declares localization READY.
+`start_pose:=auto|true` seeds AMCL from config/start-pose.json (the measured demo start point).
 """
 
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -19,8 +21,34 @@ from launch.substitutions import LaunchConfiguration
 NAVIGATION_ROOT = Path('/home/ubuntu/ros2_ws/src/navigation')
 MAP_ROOT = Path('/home/ubuntu/ros2_ws/src/slam/maps')
 MAP_CONFIG = NAVIGATION_ROOT / 'config/active-map.json'
+START_POSE_CONFIG = NAVIGATION_ROOT / 'config/start-pose.json'
+PARAMS_FILE = NAVIGATION_ROOT / 'config/nav2_params.yaml'
 MAP_NAME = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,63}\.yaml\Z')
 SHA = re.compile(r'[0-9a-f]{64}\Z')
+
+# One validator for both seeding and Gateway admission, loaded without importing ROS.
+_source = Path(__file__).resolve().parents[2] / 'robot_agent/robot_agent/start_pose.py'
+_spec = importlib.util.spec_from_file_location('_hsmibot_start_pose', _source)
+_validation = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_validation)
+start_pose = _validation.start_pose
+
+
+def seeded_params(params_path, pose, output_dir='/tmp'):
+    """Private params copy; None means manual /initialpose, never a fabricated seed."""
+    import tempfile
+    import yaml
+    params = yaml.safe_load(params_path.read_text())
+    amcl = params['amcl']['ros__parameters']
+    amcl['set_initial_pose'] = pose is not None
+    if pose is None:
+        amcl.pop('initial_pose', None)
+    else:
+        amcl['initial_pose'] = dict(x=pose['x'], y=pose['y'], z=0.0, yaw=pose['yaw'])
+    raw = yaml.safe_dump(params, sort_keys=False).encode()
+    with tempfile.NamedTemporaryFile(prefix='hsmibot-nav2-start-', suffix='.yaml', dir=output_dir, delete=False) as target:
+        target.write(raw)
+        return Path(target.name)
 
 
 def _sha256(path):
@@ -57,6 +85,9 @@ def _verify_map(context):
         except Exception:
             raise RuntimeError('HSMIBOT_ACTIVE_MAP_VERIFICATION_FAILED') from None
     path = Path(yaml_arg)
+    if (LaunchConfiguration('full_navigation', default='false').perform(context) == 'true' and
+            path.name != _validation.OFFICIAL_MAP):
+        raise RuntimeError('HSMIBOT_ACTIVE_MAP_VERIFICATION_FAILED: FULL requires the official map')
     if not (MAP_NAME.fullmatch(path.name) and path.parent == MAP_ROOT and
             SHA.fullmatch(y_hash) and SHA.fullmatch(i_hash) and
             path.is_file() and not path.is_symlink() and _sha256(path) == y_hash):
@@ -74,13 +105,34 @@ def _verify_map(context):
     except Exception:
         raise RuntimeError('HSMIBOT_ACTIVE_MAP_VERIFICATION_FAILED') from None
 
+    autostart = LaunchConfiguration('autostart', default='false').perform(context)
+    mode = LaunchConfiguration('start_pose', default='false').perform(context)
+    if autostart not in ('true', 'false') or mode not in ('false', 'auto', 'true'):
+        raise RuntimeError('HSMIBOT_INVALID_BRINGUP_FLAG')
+    params_file = PARAMS_FILE
+    if mode == 'true' or (mode == 'auto' and (START_POSE_CONFIG.exists() or START_POSE_CONFIG.is_symlink())):
+        try:
+            pose = start_pose(START_POSE_CONFIG, path, params)
+            params_file = seeded_params(PARAMS_FILE, pose)
+        except Exception:
+            if mode == 'true':
+                raise RuntimeError('HSMIBOT_START_POSE_VERIFICATION_FAILED') from None
+            params_file = seeded_params(PARAMS_FILE, None)
+            print('START_POSE_INVALID LOCALIZATION_UNVERIFIED: AMCL waits for /initialpose; navigation blocked', flush=True)
+        else:
+            print('START_POSE_CONFIGURED LOCALIZATION_UNVERIFIED %s x=%.3f y=%.3f yaw=%.3f' % (pose['endpoint_key'], pose['x'], pose['y'], pose['yaw']), flush=True)
+    elif mode == 'auto':
+        # Without a measured start point AMCL waits for an operator-set initial pose; nothing is guessed.
+        params_file = seeded_params(PARAMS_FILE, None)
+        print('START_POSE_UNCONFIGURED LOCALIZATION_UNVERIFIED: AMCL waits for /initialpose; navigation blocked', flush=True)
+
     return [IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(NAVIGATION_ROOT / 'launch/include/bringup.launch.py')),
         launch_arguments={
             'map': str(path),
-            'params_file': str(NAVIGATION_ROOT / 'config/nav2_params.yaml'),
+            'params_file': str(params_file),
             'namespace': '', 'use_namespace': 'false',
-            'autostart': 'false', 'use_sim_time': 'false',
+            'autostart': autostart, 'use_sim_time': 'false',
             'use_teb': 'false',
             'full_navigation': LaunchConfiguration('full_navigation', default='false'),
         }.items(),
@@ -94,5 +146,7 @@ def generate_launch_description():
         DeclareLaunchArgument('map_yaml_sha256', default_value=''),
         DeclareLaunchArgument('map_image_sha256', default_value=''),
         DeclareLaunchArgument('full_navigation', default_value='false'),
+        DeclareLaunchArgument('autostart', default_value='false'),
+        DeclareLaunchArgument('start_pose', default_value='false'),
         OpaqueFunction(function=_verify_map),
     ])

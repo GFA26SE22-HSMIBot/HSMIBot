@@ -83,7 +83,9 @@ class FullRosTests(unittest.TestCase):
         self.clients = {'robot_agent_nav2_adapter': [('/full/navigate_to_pose/_action/send_goal', [])]}
         self.node.get_client_names_and_types_by_node.side_effect = lambda name, ns: self.clients.get(name, [])
         self.adapter = Mock()
-        self.ros = FullRos(self.node, SimpleNamespace, self.adapter)
+        self.localization = Mock()
+        self.localization.ready.return_value = True
+        self.ros = FullRos(self.node, SimpleNamespace, self.adapter, self.localization, configuration=SimpleNamespace(gate=threading.RLock(), syncing=False, world_model=object(), navigation_permitted=lambda _: True))
         self.status()
 
     def status(self):
@@ -92,6 +94,44 @@ class FullRosTests(unittest.TestCase):
 
     def test_exact_owner_graph_admitted(self):
         self.assertTrue(self.ros.ready())
+
+    def test_unverified_localization_blocks_goal_and_motor_lease_with_valid_graph(self):
+        self.localization.ready.return_value = False
+        self.assertTrue(self.ros.graph_ready())
+        self.assertFalse(self.ros.ready())
+        request = dict(workflow_id='mission', step_id='step', type='NAVIGATE', action='MOVE_TO_POINT', params={})
+        with self.assertRaisesRegex(RuntimeError, 'FULL_ADMISSION_FAILED'):
+            self.ros.dispatch(request)
+        self.adapter.move_to_point.assert_not_called()
+        self.ros.lease.publish.assert_not_called()
+        self.ros.active = request
+        self.ros.renew('step', 2)
+        self.assertEqual(json.loads(self.ros.lease.publish.call_args.args[0].data), {})
+        self.adapter.move_to_point.assert_not_called()
+
+    def test_truthy_nonboolean_localization_cannot_authorize_motion(self):
+        self.localization.ready.return_value = Mock()
+        self.assertFalse(self.ros.ready())
+
+    def test_actual_localization_decision_blocks_missing_invalid_and_unconfirmed_start(self):
+        from robot_mqtt_gateway.localization import LocalizationState
+        decision = LocalizationState()
+        self.ros.localization = decision
+        for config in ('START_POSE_UNCONFIGURED', 'START_POSE_INVALID', 'START_POSE_CONFIGURED'):
+            self.status()
+            decision.update(config, 'test-map-session', True, True)
+            self.assertTrue(self.ros.graph_ready())
+            with self.subTest(config=config), self.assertRaisesRegex(RuntimeError, 'FULL_ADMISSION_FAILED'):
+                self.ros.dispatch(dict(workflow_id='mission', step_id='step', type='NAVIGATE', params={}))
+        self.adapter.move_to_point.assert_not_called()
+        self.ros.lease.publish.assert_not_called()
+
+    def test_localization_close_failure_still_closes_navigation_owner(self):
+        self.localization.close.side_effect = RuntimeError('listener teardown')
+        self.ros.execution = Mock()
+        with self.assertRaisesRegex(RuntimeError, 'listener teardown'):
+            self.ros.close()
+        self.ros.execution.close.assert_called_once()
 
     def test_duplicate_gateway_or_legacy_agent_blocks(self):
         self.nodes.append(('robot_mqtt_gateway_full', '/'))
@@ -138,10 +178,26 @@ class FullRosTests(unittest.TestCase):
         self.assertFalse(self.ros.ready())
 
     def test_pending_nav2_acceptance_grants_no_motor_lease(self):
-        self.ros.active = dict(step_id='step')
+        self.ros.active = dict(step_id='step', params={})
+        self.ros.admitted_model = self.ros.configuration.world_model
         self.adapter.has_active_goal.return_value = False
         self.ros.renew('step', 2)
         self.ros.lease.publish.assert_not_called()
+
+    def test_configuration_cannot_bypass_localization_or_swap_during_navigation(self):
+        request = dict(workflow_id='mission', step_id='step', type='NAVIGATE', params={})
+        self.ros.configuration.navigation_permitted = lambda _: False
+        with self.assertRaisesRegex(RuntimeError, 'FULL_ADMISSION_FAILED'):
+            self.ros.dispatch(request)
+        self.adapter.move_to_point.assert_not_called()
+        self.ros.configuration.navigation_permitted = lambda _: True
+        self.ros.dispatch(request)
+        admitted = self.ros.configuration.world_model
+        self.assertIs(self.ros.admitted_model, admitted)
+        self.ros.configuration.navigation_permitted = Mock(side_effect=AssertionError('lease loop must not rehash map'))
+        self.ros.configuration.world_model = object()
+        self.ros.renew('step', 2)
+        self.assertEqual(json.loads(self.ros.lease.publish.call_args.args[0].data), {})
 
     def test_cancel_reaches_actual_gate_and_driver_zero_before_action_cancel(self):
         writes = []

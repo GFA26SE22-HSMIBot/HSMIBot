@@ -1,0 +1,21 @@
+[Unit]
+Description=HSMIBot FULL bring-up (sensors, camera/vision, Nav2, RRC, motor bridge, effects)
+Requires=docker.service
+Wants=network-online.target
+After=docker.service network-online.target tailscaled.service
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=@USER@
+EnvironmentFile=-/etc/hsmibot-full/bringup.env
+ExecStart=@REPO@/ops/bringup/hsmibot-launch.sh
+ExecStop=@REPO@/ops/bringup/hsmibot-stop-launch.sh
+TimeoutStopSec=150
+Restart=always
+RestartSec=10
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

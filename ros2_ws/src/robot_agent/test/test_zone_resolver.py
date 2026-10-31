@@ -79,12 +79,21 @@ def test_zone_requires_at_least_three_points():
         resolver.resolve("ZONE_INVALID")
 
 
-def test_load_zone_resolver_from_yaml():
+def test_load_zone_resolver_from_yaml(tmp_path):
     from robot_agent.resolvers.zone import load_zone_resolver
 
-    resolver = load_zone_resolver(
-        "/tmp/test_zones.yaml"
-    )
+    config = tmp_path / "zones.yaml"
+    config.write_text("""map_id: synthetic_unit_test
+zones:
+  ZONE_CLASSROOM:
+    frame_id: map
+    polygon:
+      - {x: 0.0, y: 0.0}
+      - {x: 2.0, y: 0.0}
+      - {x: 2.0, y: 1.5}
+      - {x: 0.0, y: 1.5}
+""", encoding="utf-8")
+    resolver = load_zone_resolver(str(config))
 
     zone = resolver.resolve(
         "ZONE_CLASSROOM"

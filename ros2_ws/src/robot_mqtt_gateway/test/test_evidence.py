@@ -3,6 +3,7 @@
 from dataclasses import replace
 import json
 import sys
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
@@ -106,7 +107,9 @@ class FullRosCancelTests(unittest.TestCase):
         self.node.get_subscriptions_info_by_topic.side_effect = lambda topic: subs.get(topic, [])
         self.node.get_publisher_names_and_types_by_node.side_effect = lambda name, ns: [
             (EFFECT_RESULT, ['std_msgs/msg/String'])]
-        self.ros = FullRos(self.node, SimpleNamespace, Mock())
+        configuration = SimpleNamespace(gate=threading.RLock(), syncing=False, world_model=object(),
+                                        navigation_permitted=lambda _: True)
+        self.ros = FullRos(self.node, SimpleNamespace, Mock(), localization=Mock(), configuration=configuration)
         self.request = dict(workflow_id='mission-2', step_id='step-3', type='SENSE_AND_DETECT',
                             action='ANALYZE_VISION', params=DETECT)
 

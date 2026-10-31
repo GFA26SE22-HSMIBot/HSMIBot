@@ -1,0 +1,33 @@
+{
+  "branch": "feat/manual-config-sync",
+  "files": [
+    "README.md",
+    "docs/contracts/config-sync-v1/README.md",
+    "docs/contracts/config-sync-v1/ack.json",
+    "docs/contracts/config-sync-v1/notification.json",
+    "docs/contracts/config-sync-v1/request.json",
+    "docs/contracts/config-sync-v1/snapshot.json",
+    "docs/contracts/config-sync-v1/status.json",
+    "docs/manual-config-sync-baseline.json",
+    "docs/manual-config-sync-files.json",
+    "docs/manual-config-sync-report.md",
+    "docs/manual-configuration-sync.md",
+    "ops/bringup/config-sync.env.example",
+    "ops/bringup/hsmibot-containers.sh",
+    "ops/mqtt/acl.contract.example",
+    "ops/mqtt/broker/acl",
+    "ops/mqtt/broker/deployment.sha256",
+    "ops/mqtt/broker/preflight.py",
+    "ros2_ws/src/robot_agent/robot_agent/configuration.py",
+    "ros2_ws/src/robot_agent/robot_agent/start_pose.py",
+    "ros2_ws/src/robot_mqtt_gateway/robot_mqtt_gateway/config_sync.py",
+    "ros2_ws/src/robot_mqtt_gateway/robot_mqtt_gateway/full_ros.py",
+    "ros2_ws/src/robot_mqtt_gateway/robot_mqtt_gateway/full_runtime.py",
+    "ros2_ws/src/robot_mqtt_gateway/robot_mqtt_gateway/full_transport.py",
+    "ros2_ws/src/robot_mqtt_gateway/test/test_cancel.py",
+    "ros2_ws/src/robot_mqtt_gateway/test/test_config_sync.py",
+    "ros2_ws/src/robot_mqtt_gateway/test/test_deployment.py",
+    "ros2_ws/src/robot_mqtt_gateway/test/test_full_ros_and_transport.py",
+    "ros2_ws/src/robot_mqtt_gateway/test/test_sensing.py"
+  ]
+}
