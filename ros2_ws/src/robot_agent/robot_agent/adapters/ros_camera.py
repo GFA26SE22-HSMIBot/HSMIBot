@@ -48,6 +48,33 @@ class RosCameraAdapter:
             self._sequence += 1
             self._condition.notify_all()
 
+    def fresh_jpeg(self, after_sequence=None, timeout_seconds=2.0, quality=90):
+        """A full-resolution JPEG of a frame newer than ``after_sequence`` (any new frame if None).
+
+        Returns bytes in memory plus the frame sequence; nothing is written to disk.
+        """
+        if timeout_seconds <= 0:
+            raise ValueError("Camera timeout must be positive")
+        with self._condition:
+            starting = self._sequence if after_sequence is None else after_sequence
+            deadline = time.monotonic() + timeout_seconds
+            while self._sequence == starting and not self._closed:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Camera RGB frame timeout")
+                self._condition.wait(remaining)
+            if self._closed:
+                raise RuntimeError("Camera adapter is closed")
+            message, sequence = self._latest_message, self._sequence
+        frame = self._bridge.imgmsg_to_cv2(message, desired_encoding="bgr8")
+        if frame is None or frame.size == 0:
+            raise RuntimeError("Camera returned an empty frame")
+        ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        if not ok:
+            raise RuntimeError("JPEG encoding failed")
+        return {"jpeg": encoded.tobytes(), "width": int(frame.shape[1]),
+                "height": int(frame.shape[0]), "sequence": sequence}
+
     def snapshot(self, workflow_id, step_id, timeout_seconds=5.0):
         """Wait for a new RGB message and save a verified JPEG atomically."""
         if timeout_seconds <= 0:

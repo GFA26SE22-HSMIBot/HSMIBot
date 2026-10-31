@@ -12,6 +12,8 @@ from robot_agent.full_navigation import NavigationExecution
 
 EFFECT_REQUEST = '/full/effect_request'
 EFFECT_RESULT = '/full/effect_result'
+# Best-effort stop for an abandoned effect (Backend CANCEL or execution timeout); never a new execution.
+EFFECT_CANCEL = '/full/effect_cancel'
 EFFECTS_NODE = 'robot_agent_effects'
 EFFECTS_PUBLISHES = {EFFECT_RESULT, '/rosout', '/parameter_events'}
 WAIT_SECONDS = 1.0
@@ -37,6 +39,7 @@ class FullRos:
         self.local = self.local_started = self.effect_result = None
         self.effects = node.create_publisher(string_type, EFFECT_REQUEST, 1)
         self.effect_subscription = node.create_subscription(string_type, EFFECT_RESULT, self._effect, 1)
+        self.effect_cancel = node.create_publisher(string_type, EFFECT_CANCEL, 1)
 
     @property
     def faulted(self):
@@ -167,9 +170,16 @@ class FullRos:
                      deadline=time.monotonic() + min(0.25, backend_left))
         self.lease.publish(self.string_type(data=json.dumps(value, allow_nan=False)))
 
+    def _abandon_local(self):
+        local, self.local, self.effect_result = self.local, None, None
+        if local['type'] != 'CONDITION':
+            # Ask the effects agent to stop capturing/uploading; its late result stays unowned either way.
+            self.effect_cancel.publish(self.string_type(data=json.dumps(
+                dict(workflow_id=local['workflow_id'], step_id=local['step_id']), separators=(',', ':'))))
+
     def stop(self, step=None, fault=False):
         if self.local is not None and (step is None or self.local['step_id'] == step):
-            self.local = self.effect_result = None
+            self._abandon_local()
             if step is not None:
                 return  # a WAIT/effect failure never latches the navigation execution
         if step is not None and (self.active is None or self.active['step_id'] != step):
@@ -182,8 +192,8 @@ class FullRos:
     def cancel(self, step):
         """Backend CANCEL: zero the motor lease now, then request Nav2 cancellation."""
         if self.local is not None and self.local['step_id'] == step:
-            # A sensor read or phrase cannot be interrupted; its late result is ignored as unowned.
-            self.local = self.effect_result = None
+            # A sensor read or phrase cannot be interrupted; evidence capture stops; late results are unowned.
+            self._abandon_local()
             return
         if self.active is None or self.active['step_id'] != step:
             return

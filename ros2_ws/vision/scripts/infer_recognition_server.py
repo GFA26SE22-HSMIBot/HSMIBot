@@ -19,6 +19,7 @@ import numpy as np
 
 import benchmark_recognition as br
 import face_enrollment as fe
+import face_image_quality as fq
 
 
 def load_gallery(gallery_dir: Path):
@@ -69,7 +70,7 @@ class Matcher:
     def __init__(self, detector, recognizer, gallery, *, input_size=320,
                  confidence=0.7, min_width=80, min_height=80,
                  experimental=False, known_threshold=0.70,
-                 unknown_threshold=0.20, stable_frames=3):
+                 unknown_threshold=0.20, stable_frames=3, quality_policy=None):
         if not 0 < unknown_threshold < known_threshold <= 1:
             raise ValueError('Invalid thresholds')
         if stable_frames < 2 or min_width < 80 or min_height < 80:
@@ -85,6 +86,9 @@ class Matcher:
         self.known_threshold = known_threshold
         self.unknown_threshold = unknown_threshold
         self.stable_frames = stable_frames
+        # None keeps the size/border-only gate; a policy also rejects blur, bad light and pose.
+        self.quality_policy = quality_policy
+        self.frame_seq = 0
         self.last_label = None
         self.streak = 0
         self.last_at = 0.0
@@ -104,6 +108,7 @@ class Matcher:
 
     def process(self, image):
         start = time.perf_counter()
+        self.frame_seq += 1
         faces, detection_ms = br.detect_faces(
             image, self.detector, self.input_size, self.confidence)
         h, w = image.shape[:2]
@@ -119,6 +124,11 @@ class Matcher:
             'embedding_ms': 0.0,
             'experimental_decisions': bool(self.experimental),
             'liveness_verified': False,
+            # Best-shot metadata for the Agent: per-frame quality and this frame's own match.
+            'frame_seq': self.frame_seq,
+            'quality_gate': self.quality_policy is not None,
+            'quality': None,
+            'frame_match': None,
         }
         suggested = None
         if len(faces) == 1:
@@ -126,10 +136,18 @@ class Matcher:
             x,y,bw,bh = face['bbox']
             payload['face_bbox'] = [int(x),int(y),int(bw),int(bh)]
             payload['face_confidence'] = round(float(face['confidence']), 4)
+            if self.quality_policy is not None:
+                try:
+                    payload['quality'] = fq.assess_face(image, face, self.quality_policy)
+                except (ValueError, cv2.error):
+                    payload['quality'] = None
             if (bw < self.min_width or bh < self.min_height):
                 payload['reason'] = 'LOW_RESOLUTION'
             elif (x <= 4 or y <= 4 or x+bw >= w-4 or y+bh >= h-4):
                 payload['reason'] = 'BORDER_CLIPPED'
+            elif self.quality_policy is not None and not (payload['quality'] or {}).get('passed'):
+                # Never embed or match a face the quality gate rejected; no identity guess.
+                payload['reason'] = 'INSUFFICIENT_QUALITY'
             elif not self.gallery:
                 payload['reason'] = 'GALLERY_EMPTY'
             else:
@@ -151,6 +169,9 @@ class Matcher:
                         suggested = 'KNOWN:' + candidate
                     elif best <= self.unknown_threshold:
                         suggested = 'UNKNOWN'
+                    payload['frame_match'] = (
+                        'AMBIGUOUS' if suggested is None
+                        else 'UNKNOWN' if suggested == 'UNKNOWN' else 'KNOWN')
                     payload['reason'] = ('TEMPORAL_CONFIRMATION_REQUIRED'
                                          if suggested else 'AMBIGUOUS_SCORE')
                 except (ValueError, RuntimeError, cv2.error) as exc:
@@ -179,9 +200,24 @@ def main():
     p.add_argument('--known-threshold', type=float, default=0.70)
     p.add_argument('--unknown-threshold', type=float, default=0.20)
     p.add_argument('--stable-frames', type=int, default=3)
+    p.add_argument('--no-quality-gate', action='store_true',
+                   help='Embed every single in-bounds face (pre-best-shot behavior)')
+    p.add_argument('--min-sharpness', type=float, default=fq.FaceImagePolicy.min_sharpness)
+    p.add_argument('--min-brightness', type=float, default=fq.FaceImagePolicy.min_brightness)
+    p.add_argument('--max-brightness', type=float, default=fq.FaceImagePolicy.max_brightness)
+    p.add_argument('--max-yaw-ratio', type=float, default=fq.FaceImagePolicy.max_yaw_ratio)
+    p.add_argument('--max-roll-deg', type=float, default=fq.FaceImagePolicy.max_roll_deg)
     args = p.parse_args()
     if not 1 <= args.threads <= 4 or not 0 < args.confidence <= 1:
         p.error('Invalid ONNX worker configuration')
+    try:
+        quality_policy = None if args.no_quality_gate else fq.FaceImagePolicy(
+            min_width=args.min_width, min_height=args.min_height,
+            min_confidence=args.confidence, min_sharpness=args.min_sharpness,
+            min_brightness=args.min_brightness, max_brightness=args.max_brightness,
+            max_yaw_ratio=args.max_yaw_ratio, max_roll_deg=args.max_roll_deg)
+    except ValueError as exc:
+        p.error(str(exc))
     # Fail startup rather than running with an incorrect gallery/model.
     detector = br.session(br.FACE_MODEL, args.threads)
     recognizer = br.session(br.RECO_MODEL, args.threads)
@@ -192,7 +228,8 @@ def main():
                       experimental=args.experimental_decisions,
                       known_threshold=args.known_threshold,
                       unknown_threshold=args.unknown_threshold,
-                      stable_frames=args.stable_frames)
+                      stable_frames=args.stable_frames,
+                      quality_policy=quality_policy)
     for line in sys.stdin:
         try:
             request = json.loads(line)

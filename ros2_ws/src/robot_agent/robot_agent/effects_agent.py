@@ -4,8 +4,11 @@ It never registers NavigateStep and publishes only /full/effect_result; the FULL
 identity before sending any request. CAPTURE_MEDIA is only the Backend-reserved upload form (with media_id);
 STREAM is never admitted. Live view is separate from Missions: when HSMIBOT_STREAM_HOST is set, the node opens
 the tailnet MJPEG listener at startup for the Backend relay. It publishes no ROS topic, so admission is unchanged.
+PERSON_DETECTION with on_detect captures BEST_SHOT evidence (SCRFD face ranking only, never recognition) and
+uploads it to the Backend-reserved media IDs; /full/effect_cancel (subscription only) stops such a capture.
 """
 
+import json
 import os
 
 from robot_agent.isolated_wait import decode_request
@@ -27,6 +30,16 @@ def admission_error(payload, request):
         except ValueError:
             return 'EFFECT_ACTION_REJECTED'
     return None
+
+
+def cancelled_step(raw):
+    """The step_id of a Gateway effect cancel, or None for anything malformed."""
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    step = value.get('step_id') if isinstance(value, dict) else None
+    return step if isinstance(step, str) and step else None
 
 
 def start_live_stream(camera, logger):
@@ -70,17 +83,10 @@ def _node_class():
                                              model='scrfd_500m', detection_class='face', count_field='face_count')
             self._recognition = FaceRecognitionResultAdapter(self)
             self._motion = MotionResultAdapter(self)
-            try:
-                from robot_agent.adapters.wonderecho_i2c import WonderEchoI2C
-                echo = WonderEchoI2C()
-            except (ImportError, OSError) as exc:
-                self.get_logger().warning(f'WonderEcho backend unavailable: {exc}')
-                echo = None
-            registry = StepRegistry()
-            registry.register(SenseAndDetectStep(self._environment, vision=self._vision, face=self._face,
-                                                 recognition=self._recognition, motion=self._motion))
+            from robot_agent.adapters.face_detector_client import FaceDetectorClient
             from robot_agent.adapters.media_upload import MediaUploader
             from robot_agent.adapters.ros_camera import RosCameraAdapter
+            from robot_agent.evidence_capture import EvidenceCapture, EvidencePolicy
             self._camera = RosCameraAdapter(self)
             start_live_stream(self._camera, self.get_logger())
             try:
@@ -90,10 +96,36 @@ def _node_class():
                 uploader = None
             if uploader is None:
                 self.get_logger().warning('CAPTURE_MEDIA unavailable: set HSMIBOT_MEDIA_UPLOAD_URL/ROBOT_ID/KEY')
+            self._faces = None
+            try:
+                self._faces = FaceDetectorClient()
+                self._evidence = EvidenceCapture(self._camera, self._vision, self._faces, uploader,
+                                                 EvidencePolicy.from_env())
+            except ValueError as exc:
+                self.get_logger().error(f'Person evidence capture misconfigured: {exc}')
+                self._evidence = None
+            try:
+                from robot_agent.adapters.wonderecho_i2c import WonderEchoI2C
+                echo = WonderEchoI2C()
+            except (ImportError, OSError) as exc:
+                self.get_logger().warning(f'WonderEcho backend unavailable: {exc}')
+                echo = None
+            registry = StepRegistry()
+            registry.register(SenseAndDetectStep(self._environment, vision=self._vision, face=self._face,
+                                                 recognition=self._recognition, motion=self._motion,
+                                                 evidence=self._evidence))
             registry.register(ExecuteActionStep(self._camera, audio_adapter=WonderEchoPresetAudioAdapter(
                 echo, dynamic_tts=EspeakDynamicTTSAdapter()), uploader=uploader))
             self._initialize_request_pipeline(registry)
+            from std_msgs.msg import String
+            self._effect_cancel = self.create_subscription(String, '/full/effect_cancel',
+                                                           self._on_effect_cancel, 10)
             self.get_logger().info('Effects agent ready: READ_ENVIRONMENT, ANALYZE_VISION, PLAY_AUDIO, CAPTURE_MEDIA')
+
+        def _on_effect_cancel(self, message):
+            step = cancelled_step(message.data)
+            if step is not None and self._evidence is not None and self._evidence.cancel(step):
+                self.get_logger().info(f'Evidence capture canceled for step {step}')
 
         def _decode_request(self, raw):
             return decode_request(raw)
@@ -104,6 +136,8 @@ def _node_class():
         def close(self):
             for adapter in (self._vision, self._face, self._recognition, self._motion, self._camera):
                 adapter.close()
+            if self._faces is not None:
+                self._faces.close()
             self._worker.shutdown(wait=True, cancel_futures=True)
             self._environment.close()
 

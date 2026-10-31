@@ -10,6 +10,8 @@ from robot_agent.adapters.environment import (
     EnvironmentAdapter,
     EnvironmentSample,
 )
+from robot_agent.evidence_capture import evidence_parameters
+from robot_agent.face_best_shot import select_best_shot
 from robot_agent.models import (
     StepRequest,
     StepResult,
@@ -41,8 +43,10 @@ class SenseAndDetectStep(BaseStep):
         face=None,
         recognition=None,
         motion=None,
+        evidence=None,
     ) -> None:
         self._environment = environment
+        self._evidence = evidence
         self._vision = vision
         self._face = face
         self._recognition = recognition
@@ -89,7 +93,7 @@ class SenseAndDetectStep(BaseStep):
                 raise ValueError("Unsupported ANALYZE_VISION mode")
             unknown = set(params) - {
                 "mode", "timeout_seconds", "min_confidence",
-                "max_age_seconds",
+                "max_age_seconds", "on_detect",
             }
             if unknown:
                 raise ValueError(
@@ -103,18 +107,28 @@ class SenseAndDetectStep(BaseStep):
                     and math.isfinite(confidence)
                     and 0 <= confidence <= 1):
                 raise ValueError("min_confidence must be between 0 and 1")
+            on_detect = params.get("on_detect")
+            if "on_detect" in params:
+                if mode != "PERSON_DETECTION":
+                    raise ValueError("on_detect is only supported for PERSON_DETECTION")
+                evidence_parameters(on_detect)
+                if self._evidence is None:
+                    raise RuntimeError("EVIDENCE_CAPTURE_NOT_CONFIGURED")
             if mode == 'FACE_RECOGNITION':
                 if 'min_confidence' in params:
                     raise ValueError('FACE_RECOGNITION uses the worker quality gate')
                 if self._recognition is None:
                     raise RuntimeError('Face Recognition adapter is not configured')
-                recognition = self._recognition.receive(
-                    timeout_seconds=timeout,
-                    max_age_seconds=(age if 'max_age_seconds' in params else 3),
+                # Multi-frame best shot inside timeout_seconds; identity only from quality frames.
+                recognition = select_best_shot(
+                    self._recognition.collect(
+                        timeout_seconds=timeout,
+                        max_age_seconds=(age if 'max_age_seconds' in params else 3),
+                    ),
+                    window_seconds=min(self._recognition.window_seconds, timeout),
                 )
                 output = {'action': self.ANALYZE_VISION, 'mode': mode,
                           **recognition}
-                output.pop('status', None)
                 output['unknown_person_detected'] = (
                     recognition['recognition_status'] == 'UNKNOWN'
                     and recognition['experimental_decisions'])
@@ -141,13 +155,27 @@ class SenseAndDetectStep(BaseStep):
             )
             if vision_adapter is None:
                 raise RuntimeError("Vision adapter is not configured")
-            result = vision_adapter.receive(
-                timeout_seconds=timeout, max_age_seconds=age,
-            )
+            if on_detect is None:
+                result = vision_adapter.receive(
+                    timeout_seconds=timeout, max_age_seconds=age,
+                )
+            else:
+                # Watch for a person for up to timeout_seconds, then capture in this same step.
+                self._evidence.prepare()
+                result = vision_adapter.wait_until(
+                    lambda r: any(d["confidence"] >= confidence
+                                  for d in r["detections"]),
+                    timeout_seconds=timeout, max_age_seconds=age,
+                )
             detections = [
                 d for d in result["detections"]
                 if d["confidence"] >= confidence
             ]
+            extra = {}
+            if on_detect is not None:
+                # No person: no capture, no upload. A failed capture fails the step.
+                extra["evidence"] = (self._evidence.best_shot(
+                    request.step_id, on_detect, confidence) if detections else None)
             return StepResult.success(request.step_id, {
                 "action": self.ANALYZE_VISION,
                 "mode": mode,
@@ -161,6 +189,7 @@ class SenseAndDetectStep(BaseStep):
                 "published_at_unix_ms": result["published_at_unix_ms"],
                 "inference_ms": result["inference_ms"],
                 "pipeline_ms": result["pipeline_ms"],
+                **extra,
             })
         except (ValueError, TypeError, RuntimeError, TimeoutError) as exc:
             return StepResult.failure(request.step_id, str(exc))

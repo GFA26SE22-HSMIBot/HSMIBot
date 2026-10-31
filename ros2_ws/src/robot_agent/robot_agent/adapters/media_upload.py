@@ -62,7 +62,8 @@ def _transport_allowed(url):
 class MediaUploader:
     """POST /api/gateway/robots/{robot_id}/media/{media_id}/upload with X-Robot-Gateway-Key."""
 
-    def __init__(self, base_url, robot_id, key, timeout=None, attempts=3, opener=None, sleep=time.sleep):
+    def __init__(self, base_url, robot_id, key, timeout=None, attempts=3, opener=None, sleep=time.sleep,
+                 clock=time.monotonic):
         parts = urlsplit(base_url or "")
         if (not _transport_allowed(base_url or "") or parts.path not in ("", "/") or parts.query
                 or parts.fragment or parts.username is not None or parts.password is not None):
@@ -82,9 +83,10 @@ class MediaUploader:
         self._attempts = attempts
         self._open = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect()).open
         self._sleep = sleep
+        self._clock = clock
 
     @classmethod
-    def from_env(cls, environ=None):
+    def from_env(cls, environ=None, **options):
         """None when uploads are not configured; ValueError when configured incorrectly."""
         environ = os.environ if environ is None else environ
         url = environ.get("HSMIBOT_MEDIA_UPLOAD_URL", "").strip()
@@ -98,10 +100,13 @@ class MediaUploader:
             robot_id = int(environ.get("HSMIBOT_MEDIA_ROBOT_ID", ""))
         except ValueError:
             raise ValueError("HSMIBOT_MEDIA_ROBOT_ID must be the Backend robot id") from None
-        return cls(url, robot_id, key)
+        return cls(url, robot_id, key, **options)
 
-    def upload(self, media_id, file_path, mime_type):
-        """Return {'upload_status': 'AVAILABLE'} once the Backend confirms storage; raise otherwise."""
+    def upload(self, media_id, file_path, mime_type, deadline=None):
+        """Return {'upload_status': 'AVAILABLE'} once the Backend confirms storage; raise otherwise.
+
+        ``deadline`` (monotonic seconds) caps every attempt and backoff, so several uploads share one budget.
+        """
         if type(media_id) is not int or not 1 <= media_id <= MAX_ID:
             raise ValueError("media_id must be a positive integer")
         if mime_type not in MIME_EXTENSIONS:
@@ -127,13 +132,18 @@ class MediaUploader:
         for attempt in range(self._attempts):
             if attempt:
                 self._sleep(2 ** (attempt - 1))
+            attempt_timeout = timeout
+            if deadline is not None:
+                attempt_timeout = min(timeout, deadline - self._clock())
+                if attempt_timeout < 1:
+                    raise MediaUploadError("MEDIA_UPLOAD_DEADLINE")
             request = urllib.request.Request(url, data=body, method="POST", headers={
                 "Content-Type": f"multipart/form-data; boundary={boundary}",
                 "X-Robot-Gateway-Key": self._key,
                 "Accept": "application/json",
             })
             try:
-                with self._open(request, timeout=timeout) as response:
+                with self._open(request, timeout=attempt_timeout) as response:
                     payload = json.loads(response.read(65536) or b"{}")
             except urllib.error.HTTPError as exc:
                 last = f"MEDIA_UPLOAD_HTTP_{exc.code}"

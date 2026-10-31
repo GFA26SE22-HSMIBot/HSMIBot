@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
-"""Persistent SCRFD-500M inference over newline-delimited JSON stdin/stdout."""
+"""Persistent SCRFD-500M inference over newline-delimited JSON stdin/stdout.
+
+With --quality each face also carries a capture-quality assessment (size, sharpness, light,
+pose) for evidence selection. This is detection only: no embedding, gallery or identity.
+"""
 import argparse
 import base64
 import json
 import sys
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
-import onnxruntime as ort
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import face_image_quality as fq  # noqa: E402
 
 
 def preprocess(image, size):
@@ -81,7 +88,27 @@ def decode_faces(outputs, shape, scale, size, threshold):
              'bbox': boxes[i], 'landmarks': landmarks[i]} for i in ids]
 
 
-def run(model_path, threads, confidence, input_size):
+def annotate_quality(image, faces, policy):
+    """Attach a quality assessment to each face; an unmeasurable face gets None, never a guess."""
+    for face in faces:
+        try:
+            face['quality'] = fq.assess_face(image, face, policy)
+        except (ValueError, cv2.error):
+            face['quality'] = None
+    return faces
+
+
+def evidence_policy(min_face_px, min_sharpness):
+    """Relaxed thresholds: the Backend re-detects on the full image, so keep distant faces usable."""
+    return fq.FaceImagePolicy(min_width=min_face_px, min_height=min_face_px, min_confidence=0.5,
+                              margin=2, min_sharpness=min_sharpness, min_brightness=40.0,
+                              max_brightness=220.0, min_contrast=10.0, max_yaw_ratio=0.5,
+                              max_roll_deg=35.0, target_face_px=112, target_sharpness=150.0)
+
+
+def run(model_path, threads, confidence, input_size, policy=None):
+    import onnxruntime as ort
+
     options = ort.SessionOptions()
     options.intra_op_num_threads = threads
     options.inter_op_num_threads = 1
@@ -103,6 +130,8 @@ def run(model_path, threads, confidence, input_size):
             outputs = session.run(None, {input_name: blob})
             inference_ms = (time.perf_counter() - started) * 1000
             faces = decode_faces(outputs, image.shape, scale, input_size, confidence)
+            if policy is not None:
+                annotate_quality(image, faces, policy)
             answer = {
                 'status': 'SUCCEEDED', 'model': 'scrfd_500m',
                 'image_width': int(image.shape[1]), 'image_height': int(image.shape[0]),
@@ -120,10 +149,20 @@ def main():
     parser.add_argument('--threads', type=int, default=2)
     parser.add_argument('--confidence', type=float, default=0.5)
     parser.add_argument('--input-size', type=int, choices=(320, 640), default=320)
+    parser.add_argument('--quality', action='store_true',
+                        help='Attach per-face capture quality (evidence selection only)')
+    parser.add_argument('--quality-min-face-px', type=int, default=24)
+    parser.add_argument('--quality-min-sharpness', type=float, default=15.0)
     args = parser.parse_args()
     if not 1 <= args.threads <= 4 or not 0 < args.confidence < 1:
         parser.error('Invalid SCRFD configuration')
-    run(args.model, args.threads, args.confidence, args.input_size)
+    policy = None
+    if args.quality:
+        try:
+            policy = evidence_policy(args.quality_min_face_px, args.quality_min_sharpness)
+        except ValueError as exc:
+            parser.error(str(exc))
+    run(args.model, args.threads, args.confidence, args.input_size, policy)
 
 
 if __name__ == '__main__':

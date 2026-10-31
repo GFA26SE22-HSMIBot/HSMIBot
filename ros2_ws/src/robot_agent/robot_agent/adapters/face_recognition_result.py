@@ -1,25 +1,55 @@
 """Validate fresh face-recognition metadata; never accept stale identities."""
 from __future__ import annotations
 
+import collections
 import json
 import math
+import os
 import re
 import threading
 import time
 
 from std_msgs.msg import String
 
+QUALITY_REASON = re.compile(r'[A-Z][A-Z_]{1,39}')
+METRICS = {'face_px': (0, 100000), 'sharpness': (0, None), 'brightness': (0, 255),
+           'contrast': (0, 255), 'yaw_ratio': (None, None), 'roll_deg': (-180, 180),
+           'confidence': (0, 1)}
+
+
+def _env_number(name, default, lower, upper):
+    raw = os.environ.get(name, '').strip()
+    if not raw:
+        return default
+    value = float(raw)
+    if not math.isfinite(value) or not lower <= value <= upper:
+        raise ValueError(f'{name} must be between {lower} and {upper}')
+    return value
+
 
 class FaceRecognitionResultAdapter:
     """Subscribe to and validate recognition results from the worker."""
 
     TOPIC = '/robot_agent/vision/face_recognition'
+    # Recent results kept for one best-shot window: metadata only, about 1 KB each.
+    HISTORY = 32
 
-    def __init__(self, node, clock=time.monotonic, wall_clock=time.time):
+    def __init__(self, node, clock=time.monotonic, wall_clock=time.time,
+                 window_seconds=None, max_frames=None):
         self._clock, self._wall_clock = clock, wall_clock
         self._lock = threading.Condition()
         self._last, self._last_at = None, None
+        self._history = collections.deque(maxlen=self.HISTORY)
+        self._sequence = 0
         self._closed = False
+        self._collecting = False
+        self._cancelled = False
+        self.window_seconds = (window_seconds if window_seconds is not None else _env_number(
+            'HSMIBOT_FACE_BEST_SHOT_WINDOW_SECONDS', 3.0, 0, 30))
+        self.max_frames = int(max_frames if max_frames is not None else _env_number(
+            'HSMIBOT_FACE_BEST_SHOT_MAX_FRAMES', 10, 1, self.HISTORY))
+        if not (self._number(self.window_seconds, 0, 30) and 1 <= self.max_frames <= self.HISTORY):
+            raise ValueError('Invalid best-shot window or frame limit')
         self._subscription = node.create_subscription(
             String, self.TOPIC, self._on_result, 10)
 
@@ -31,6 +61,26 @@ class FaceRecognitionResultAdapter:
             and (lower is None or value >= lower)
             and (upper is None or value <= upper)
         )
+
+    @classmethod
+    def _quality(cls, value):
+        """Per-face quality from the worker gate, or None; anything malformed is rejected."""
+        if value is None:
+            return None
+        if not (isinstance(value, dict)
+                and set(value) == {'passed', 'score', 'reasons', 'metrics', 'occlusion'}
+                and type(value['passed']) is bool
+                and cls._number(value['score'], 0, 1)
+                and isinstance(value['reasons'], list) and len(value['reasons']) <= 16
+                and all(isinstance(r, str) and QUALITY_REASON.fullmatch(r)
+                        for r in value['reasons'])
+                and value['passed'] == (not value['reasons'])
+                and value['occlusion'] == 'NOT_ASSESSED'
+                and isinstance(value['metrics'], dict) and set(value['metrics']) == set(METRICS)
+                and all(cls._number(value['metrics'][k], *bounds)
+                        for k, bounds in METRICS.items())):
+            raise ValueError('Invalid face quality')
+        return {**value, 'reasons': list(value['reasons']), 'metrics': dict(value['metrics'])}
 
     def _on_result(self, msg):
         try:
@@ -125,6 +175,24 @@ class FaceRecognitionResultAdapter:
                     return
                 if decision == 'UNVERIFIED' and person_id is not None:
                     return
+                # Optional best-shot fields; workers without the quality gate omit them.
+                quality = self._quality(value.get('quality'))
+                gate = value.get('quality_gate', False)
+                match = value.get('frame_match')
+                seq = value.get('frame_seq')
+                stamp = value.get('camera_stamp')
+                if (type(gate) is not bool or (quality is not None and (bbox is None or not gate))
+                        or match not in (None, 'KNOWN', 'UNKNOWN', 'AMBIGUOUS')
+                        or (match is not None and cosine is None)
+                        or (match == 'KNOWN' and candidate is None)
+                        or (seq is not None and not (type(seq) is int and seq >= 0))):
+                    return
+                if stamp is not None:
+                    if not (isinstance(stamp, dict) and set(stamp) == {'sec', 'nanosec'}
+                            and type(stamp['sec']) is int and stamp['sec'] >= 0
+                            and type(stamp['nanosec']) is int and 0 <= stamp['nanosec'] < 10**9):
+                        return
+                    stamp = dict(stamp)
                 valid = {
                     'status': 'SUCCEEDED',
                     'model': 'w600k_mbf',
@@ -147,13 +215,27 @@ class FaceRecognitionResultAdapter:
                     'pipeline_ms': value['pipeline_ms'],
                     'published_at_unix_ms': sent,
                     'source_topic': self.TOPIC,
+                    'quality_gate': gate,
+                    'quality': quality,
+                    'frame_match': match,
+                    'frame_seq': seq,
+                    'camera_stamp': stamp,
                 }
         except (ValueError, TypeError, OverflowError, KeyError):
             return
         with self._lock:
             if not self._closed:
                 self._last, self._last_at = valid, self._clock()
+                self._sequence += 1
+                self._history.append((self._sequence, valid))
                 self._lock.notify_all()
+
+    def _fresh_last(self, max_age_seconds):
+        if self._last is None:
+            return False
+        age = self._clock() - self._last_at
+        sent_age = self._wall_clock() - self._last['published_at_unix_ms'] / 1000
+        return 0 <= age <= max_age_seconds and -2 <= sent_age <= max_age_seconds
 
     def receive(self, timeout_seconds=6, max_age_seconds=3):
         if not self._number(timeout_seconds, 0.01, 30):
@@ -165,21 +247,70 @@ class FaceRecognitionResultAdapter:
             while True:
                 if self._closed:
                     raise RuntimeError('Face Recognition adapter closed')
-                if self._last is not None:
-                    age = self._clock() - self._last_at
-                    sent_age = (
-                        self._wall_clock()
-                        - self._last['published_at_unix_ms'] / 1000
-                    )
-                    if 0 <= age <= max_age_seconds and -2 <= sent_age <= max_age_seconds:
-                        if self._last['status'] == 'FAILED':
-                            raise RuntimeError(
-                                'Recognition worker failed: ' + self._last['error'])
-                        return dict(self._last)
+                if self._fresh_last(max_age_seconds):
+                    if self._last['status'] == 'FAILED':
+                        raise RuntimeError(
+                            'Recognition worker failed: ' + self._last['error'])
+                    return dict(self._last)
                 remaining = deadline - self._clock()
                 if remaining <= 0:
                     raise TimeoutError('No fresh face recognition result before timeout')
                 self._lock.wait(remaining)
+
+    def collect(self, timeout_seconds=6, max_age_seconds=3):
+        """Fresh results over one bounded best-shot window, oldest first.
+
+        Waits up to timeout_seconds for the first result (a still-fresh one counts), then keeps
+        collecting until the window ends or max_frames arrive; the window never outlasts the
+        timeout. A worker without the quality gate returns its first result alone, as receive()
+        did. Worker failure, close and cancel_pending() fail the collection instead of returning
+        a partial identity.
+        """
+        if not self._number(timeout_seconds, 0.01, 30):
+            raise ValueError('Invalid timeout_seconds')
+        if not self._number(max_age_seconds, 0.01, 5):
+            raise ValueError('Invalid max_age_seconds')
+        started = self._clock()
+        deadline = started + timeout_seconds
+        window_end = started + min(self.window_seconds, timeout_seconds)
+        results = []
+        with self._lock:
+            if self._collecting:
+                raise RuntimeError('Face Recognition capture already in progress')
+            self._collecting, self._cancelled = True, False
+            try:
+                seen = self._sequence - 1 if self._fresh_last(max_age_seconds) else self._sequence
+                while True:
+                    if self._closed:
+                        raise RuntimeError('Face Recognition adapter closed')
+                    if self._cancelled:
+                        raise RuntimeError('Face Recognition capture cancelled')
+                    for sequence, item in self._history:
+                        if sequence > seen:
+                            seen = sequence
+                            if item['status'] == 'FAILED':
+                                raise RuntimeError('Recognition worker failed: ' + item['error'])
+                            results.append(dict(item))
+                    now = self._clock()
+                    if results and (not results[0]['quality_gate']
+                                    or len(results) >= self.max_frames or now >= window_end):
+                        return results[:self.max_frames]
+                    if now >= deadline:
+                        if results:
+                            return results
+                        raise TimeoutError('No fresh face recognition result before timeout')
+                    self._lock.wait((window_end if results else deadline) - now)
+            finally:
+                self._collecting = False
+
+    def cancel_pending(self):
+        """Stop an in-progress collect(); returns False when nothing is collecting."""
+        with self._lock:
+            if self._closed or not self._collecting or self._cancelled:
+                return False
+            self._cancelled = True
+            self._lock.notify_all()
+            return True
 
     def close(self):
         with self._lock:

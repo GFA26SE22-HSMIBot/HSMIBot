@@ -24,6 +24,7 @@ class VisionResultAdapter:
         self._wall_clock = wall_clock
         self._latest = None
         self._latest_at = None
+        self._sequence = 0
         self._closed = False
         self._topic = topic
         self._model = model
@@ -132,6 +133,7 @@ class VisionResultAdapter:
                 return
             self._latest = validated
             self._latest_at = self._clock()
+            self._sequence += 1
             self._condition.notify_all()
 
     def receive(self, timeout_seconds=5, max_age_seconds=1):
@@ -163,6 +165,51 @@ class VisionResultAdapter:
                 if remaining <= 0:
                     raise TimeoutError("No fresh vision result before timeout")
                 self._condition.wait(remaining)
+
+    def wait_until(self, predicate, timeout_seconds=5, max_age_seconds=1):
+        """First fresh result satisfying ``predicate`` within the timeout.
+
+        At the deadline the newest fresh result is returned even if it does not match; with no
+        fresh result at all this raises like ``receive``. A worker FAILED result raises.
+        """
+        if not self._number(timeout_seconds, 0.01, 30):
+            raise ValueError("timeout_seconds must be > 0 and <= 30")
+        if not self._number(max_age_seconds, 0.01, 5):
+            raise ValueError("max_age_seconds must be > 0 and <= 5")
+        deadline = self._clock() + timeout_seconds
+        newest = None
+        while True:
+            remaining = deadline - self._clock()
+            if remaining < 0.01:  # receive() accepts no shorter wait
+                if newest is None:
+                    raise TimeoutError("No fresh vision result before timeout")
+                return newest
+            try:
+                result = self.receive(timeout_seconds=min(remaining, 30), max_age_seconds=max_age_seconds)
+            except TimeoutError:
+                continue
+            newest = result
+            if predicate(result):
+                return result
+            with self._condition:
+                # Wait for the next published result instead of re-reading the same one.
+                seen = self._sequence
+                while not self._closed and self._sequence == seen:
+                    left = deadline - self._clock()
+                    if left <= 0:
+                        break
+                    self._condition.wait(left)
+
+    def latest(self, max_age_seconds=1.5):
+        """The newest fresh SUCCEEDED result without waiting, or None."""
+        with self._condition:
+            if self._closed or self._latest is None or self._latest["status"] != "SUCCEEDED":
+                return None
+            age = self._clock() - self._latest_at
+            publisher_age = self._wall_clock() - self._latest["published_at_unix_ms"] / 1000.0
+            if 0 <= age <= max_age_seconds and -2 <= publisher_age <= max_age_seconds:
+                return dict(self._latest)
+            return None
 
     def close(self):
         """Wake blocked consumers during Robot Agent shutdown."""

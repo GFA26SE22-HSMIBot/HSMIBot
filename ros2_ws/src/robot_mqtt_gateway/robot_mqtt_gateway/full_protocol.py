@@ -89,14 +89,39 @@ def environment_parameters(value):
     return dict(value)
 
 
+EVIDENCE_MODES = ('BEST_SHOT',)
+EVIDENCE_MAX_SECONDS = 10
+EVIDENCE_MAX_IMAGES = 3
+# Person wait, then capture window, then a bounded upload of every selected JPEG.
+EVIDENCE_UPLOAD_SECONDS = 40
+FACE_STATUS = ('USABLE_FACE', 'NO_USABLE_FACE', 'NOT_ASSESSED')
+
+
+def _on_detect(value):
+    """PERSON_DETECTION evidence: capture in the same step to the media IDs the Backend reserved."""
+    _fields(value, ('capture_mode', 'duration_seconds', 'max_images', 'media_ids'), (), 'INVALID_VISION_PARAMETERS')
+    ids = value['media_ids']
+    return (value['capture_mode'] in EVIDENCE_MODES and _integer(value['duration_seconds'], 1, EVIDENCE_MAX_SECONDS)
+            and _integer(value['max_images'], 1, EVIDENCE_MAX_IMAGES) and isinstance(ids, list)
+            and len(ids) == value['max_images'] and all(_integer(i, 1, MAX_ID) for i in ids)
+            and len(set(ids)) == len(ids))
+
+
 def vision_parameters(value):
-    _fields(value, ('mode', 'timeout_seconds'), ('min_confidence', 'max_age_seconds'), 'INVALID_VISION_PARAMETERS')
+    _fields(value, ('mode', 'timeout_seconds'), ('min_confidence', 'max_age_seconds', 'on_detect'),
+            'INVALID_VISION_PARAMETERS')
     if (value['mode'] not in VISION_MODES or not _integer(value['timeout_seconds'], 1, 30) or
             ('max_age_seconds' in value and not _integer(value['max_age_seconds'], 1, 10)) or
             ('min_confidence' in value and (value['mode'] not in CONFIDENCE_MODES or
-                                            not _number(value['min_confidence'], 0, 1)))):
+                                            not _number(value['min_confidence'], 0, 1))) or
+            ('on_detect' in value and (value['mode'] != 'PERSON_DETECTION' or not _on_detect(value['on_detect'])))):
         raise Rejected('INVALID_VISION_PARAMETERS')
     return dict(value)
+
+
+def vision_seconds(params):
+    evidence = params.get('on_detect')
+    return params['timeout_seconds'] + 2 + (evidence['duration_seconds'] + EVIDENCE_UPLOAD_SECONDS if evidence else 0)
 
 
 def audio_parameters(value):
@@ -139,9 +164,28 @@ def environment_output(out):
         raise Rejected('INVALID_ENVIRONMENT_SUCCESS')
 
 
+def _evidence(value):
+    if value is None:
+        return True
+    if not isinstance(value, dict) or set(value) != {'capture_mode', 'face_status', 'frames', 'media'}:
+        return False
+    media = value['media']
+    if not (value['capture_mode'] in EVIDENCE_MODES and value['face_status'] in FACE_STATUS
+            and _integer(value['frames'], 1, 1000) and isinstance(media, list)
+            and 1 <= len(media) <= EVIDENCE_MAX_IMAGES):
+        return False
+    for item in media:
+        if not (isinstance(item, dict) and set(item) == {'media_id', 'size_bytes', 'face_count', 'face_score'}
+                and _integer(item['media_id'], 1, MAX_ID) and _integer(item['size_bytes'], 1, MEDIA_MAX_BYTES)
+                and _integer(item['face_count'], 0, 100)
+                and (item['face_score'] is None or _number(item['face_score'], 0, 1))):
+            return False
+    return len({item['media_id'] for item in media}) == len(media)
+
+
 def vision_output(out):
     _fields(out, ('action', 'mode', 'detected', 'count', 'max_confidence', 'recognition_status', 'person_id',
-                  'unknown_person'), code='INVALID_VISION_SUCCESS')
+                  'unknown_person'), ('evidence',), code='INVALID_VISION_SUCCESS')
     person = out['person_id']
     if not (out['action'] == 'ANALYZE_VISION' and out['mode'] in VISION_MODES
             and out['detected'] in (None, True, False) and type(out['detected']) in (type(None), bool)
@@ -149,7 +193,9 @@ def vision_output(out):
             and (out['max_confidence'] is None or _number(out['max_confidence'], 0, 1))
             and (out['recognition_status'] is None or out['recognition_status'] in RECOGNITION)
             and (person is None or (isinstance(person, str) and 1 <= len(person) <= 64))
-            and type(out['unknown_person']) in (type(None), bool)):
+            and type(out['unknown_person']) in (type(None), bool)
+            and ('evidence' not in out or (out['mode'] == 'PERSON_DETECTION' and _evidence(out['evidence'])
+                                           and (out['evidence'] is None) == (out['detected'] is not True)))):
         raise Rejected('INVALID_VISION_SUCCESS')
 
 
@@ -183,8 +229,7 @@ ACTIONS = {
     ('CONDITION', 'WAIT'): Action('wait', None, lambda p: 3, None),
     ('SENSE_AND_DETECT', 'READ_ENVIRONMENT'): Action('effect', environment_parameters,
                                                      lambda p: p.get('duration_seconds', 0) + 5, environment_output),
-    ('SENSE_AND_DETECT', 'ANALYZE_VISION'): Action('effect', vision_parameters,
-                                                   lambda p: p['timeout_seconds'] + 2, vision_output),
+    ('SENSE_AND_DETECT', 'ANALYZE_VISION'): Action('effect', vision_parameters, vision_seconds, vision_output),
     ('EXECUTE_ACTION', 'PLAY_AUDIO'): Action('effect', audio_parameters, lambda p: 20, audio_output),
     ('EXECUTE_ACTION', 'CAPTURE_MEDIA'): Action('effect', media_parameters, media_seconds, media_output),
 }
@@ -200,6 +245,18 @@ def action(command):
 
 def _rounded(value):
     return round(value, 2) if type(value) is float else value
+
+
+def _compact_evidence(on_detect, raw):
+    """Only uploaded media the Backend reserved for this step may be referenced."""
+    if raw is None:
+        return None
+    media = [dict(media_id=m['media_id'], size_bytes=m['size_bytes'], face_count=m['face_count'],
+                  face_score=_rounded(m['face_score'])) for m in raw['media']]
+    if (any(m['media_id'] not in on_detect['media_ids'] for m in media)
+            or len(media) > on_detect['max_images'] or raw.get('capture_mode') != on_detect['capture_mode']):
+        raise Rejected('INVALID_ROS_SUCCESS')
+    return dict(capture_mode=raw['capture_mode'], face_status=raw['face_status'], frames=raw['frames'], media=media)
 
 
 def compact(command, raw):
@@ -221,6 +278,8 @@ def compact(command, raw):
                 confidences = [d['confidence'] for d in raw['detections']]
                 out.update(count=count, detected=count > 0,
                            max_confidence=_rounded(max(confidences)) if confidences else None)
+                if 'on_detect' in command['input']:
+                    out['evidence'] = _compact_evidence(command['input']['on_detect'], raw['evidence'])
             elif mode == 'FACE_RECOGNITION':
                 count = raw.get('face_count')
                 out.update(count=count, detected=count > 0 if type(count) is int else None,
