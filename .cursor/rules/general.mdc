@@ -1,0 +1,49 @@
+---
+description: Engineering rules for HSMIBot Robot repository
+alwaysApply: true
+---
+
+# Robot Project Rules
+
+## Scope
+- These instructions concern the HSMIBot Robot repository.
+- Do not modify other repositories unless explicitly requested.
+- Inspect existing code and architecture before changes.
+- Prefer reusing existing implementations.
+- Avoid overengineering; prioritize the working academic MVP.
+
+## Architecture
+- Robot runs on Raspberry Pi 5 with ROS 2 Humble.
+- Backend communicates through MQTT Broker and Gateway.
+- Robot actions follow Backend -> MQTT -> Gateway -> Robot Agent.
+- Navigation uses Nav2 and the configured map.
+- Preserve existing ROS topics, MQTT contracts and StepResult semantics.
+
+## Safety
+- Never start real robot motion without explicit approval.
+- Never autonomously start hardware or robot runtime.
+- Keep motor control disarmed unless authorized.
+- Never bypass motor watchdog, navigation safety or cancellation.
+- Never send manual navigation goals during the official demo.
+- Prefer offline tests before hardware testing.
+
+## Code and Testing
+- Make minimal, targeted changes.
+- Preserve existing working functionality.
+- Do not introduce unnecessary dependencies.
+- Run relevant available tests.
+- Clearly distinguish offline tests from live verification.
+- Do not claim hardware readiness without evidence.
+
+## Git
+- Check branch and working tree before modification.
+- Preserve unrelated and untracked files.
+- Do not create nested Git repositories or submodules.
+- Never force push, reset or merge without authorization.
+- Commit only when requested.
+
+## Response
+- Communicate in Vietnamese.
+- Explain modified files and important decisions.
+- Report tests, limitations and remaining blockers.
+- Provide concise next steps.
