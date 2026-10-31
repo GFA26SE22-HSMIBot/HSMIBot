@@ -14,7 +14,10 @@ import re
 
 import yaml
 
-from robot_agent.start_pose import OFFICIAL_MAP, NAV_ROOT, MAP_ROOT, finite, pgm, validate_map_point
+from robot_agent.start_pose import (
+    OFFICIAL_MAP, finite, pgm, validate_map_point,
+    workspace_map_root, workspace_nav_root,
+)
 from robot_agent.world_model.models import MapModel, EndpointModel, ZoneModel, WorldPoint
 from robot_agent.world_model.store import WorldModelStore
 from robot_agent.world_model.zone_manager import ZoneManager
@@ -66,8 +69,9 @@ def decode(raw):
 
 
 class LocalMap:
-    def __init__(self, nav_root=NAV_ROOT, map_root=MAP_ROOT):
-        self.nav_root, self.map_root = Path(nav_root), Path(map_root)
+    def __init__(self, nav_root=None, map_root=None):
+        self.nav_root = Path(nav_root) if nav_root is not None else workspace_nav_root()
+        self.map_root = Path(map_root) if map_root is not None else workspace_map_root()
         self.refresh()
 
     def refresh(self):

@@ -21,7 +21,8 @@ def composable_nodes(context):
     if compiled == 'True':
         navigation_package_path = get_package_share_directory('navigation')
     else:
-        navigation_package_path = '/home/ubuntu/ros2_ws/src/navigation'
+        navigation_package_path = os.path.join(
+            os.environ.get('HSMIBOT_ROS_ROOT', '/home/ubuntu/ros2_ws'), 'src/navigation')
 
     use_teb = LaunchConfiguration('use_teb', default='false').perform(context)
     full_arg = LaunchConfiguration('full_navigation', default='false').perform(context)
@@ -127,7 +128,8 @@ def _load_components(context):
 def launch_setup(context):
     compiled = os.environ.get('need_compile', 'False')
     package_path = (get_package_share_directory('navigation') if compiled == 'True'
-                    else '/home/ubuntu/ros2_ws/src/navigation')
+                    else os.path.join(os.environ.get('HSMIBOT_ROS_ROOT', '/home/ubuntu/ros2_ws'),
+                                      'src/navigation'))
     return [
         SetEnvironmentVariable('RCUTILS_LOGGING_BUFFERED_STREAM', '1'),
         DeclareLaunchArgument('namespace', default_value=''),

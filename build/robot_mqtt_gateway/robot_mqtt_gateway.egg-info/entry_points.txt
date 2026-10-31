@@ -1,0 +1,4 @@
+[console_scripts]
+robot_mqtt_gateway = robot_mqtt_gateway.__main__:main
+robot_mqtt_telemetry = robot_mqtt_gateway.telemetry:main
+

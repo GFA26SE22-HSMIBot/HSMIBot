@@ -1,6 +1,7 @@
 """Real FULL facade, gate and transport with graph/ROS messages/network doubled."""
 
 import json
+import os
 import queue
 import threading
 import time
@@ -176,6 +177,28 @@ class FullRosTests(unittest.TestCase):
         self.status()
         self.ros.status['faulted'] = True
         self.assertFalse(self.ros.ready())
+
+    def test_unknown_execution_mode_keeps_the_real_graph(self):
+        with patch.dict(os.environ, {'HSMIBOT_EXECUTION_MODE': 'true'}):
+            self.assertTrue(self.ros.graph_ready())
+
+    def test_simulation_mode_rejects_the_real_motor_graph(self):
+        with patch.dict(os.environ, {'HSMIBOT_EXECUTION_MODE': 'simulation'}):
+            self.assertFalse(self.ros.graph_ready())
+
+    def test_simulation_graph_requires_sim_motor_nodes(self):
+        self.nodes = [(name, '/') for name in (
+            'robot_mqtt_gateway_full', 'robot_agent_nav2_adapter', 'sim_motor_bridge', 'sim_rrc',
+            'velocity_smoother', 'bt_navigator', 'controller_server', 'behavior_server')]
+        info = lambda name: SimpleNamespace(node_name=name, node_namespace='/')
+        self.pubs['/full/set_motor'] = [info('sim_motor_bridge')]
+        self.pubs['/full/motor_status'] = [info('sim_motor_bridge')]
+        self.subs['/full/execution_lease'] = [info('sim_motor_bridge')]
+        self.subs['/full/set_motor'] = [info('sim_rrc')]
+        with patch.dict(os.environ, {'HSMIBOT_EXECUTION_MODE': 'simulation'}):
+            self.assertTrue(self.ros.graph_ready())
+            self.nodes.append(('ros_robot_controller', '/'))
+            self.assertFalse(self.ros.graph_ready())
 
     def test_pending_nav2_acceptance_grants_no_motor_lease(self):
         self.ros.active = dict(step_id='step', params={})

@@ -10,6 +10,7 @@ requested (`autostart:=true`); this file alone never authorizes goals or declare
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 
@@ -59,7 +60,23 @@ def _sha256(path):
     return h.hexdigest()
 
 
+def _roots():
+    override = os.environ.get('HSMIBOT_ROS_ROOT')
+    if override:
+        root = Path(override)
+        return root / 'src/navigation', root / 'src/slam/maps'
+    return NAVIGATION_ROOT, MAP_ROOT
+
+
 def _verify_map(context):
+    nav_root, map_root = _roots()
+    map_config, params_source, start_pose_config = MAP_CONFIG, PARAMS_FILE, START_POSE_CONFIG
+    if os.environ.get('HSMIBOT_ROS_ROOT'):
+        map_config = nav_root / 'config/active-map.json'
+        params_source = nav_root / 'config/nav2_params.yaml'
+        start_pose_config = nav_root / 'config/start-pose.json'
+    if os.environ.get('HSMIBOT_START_POSE'):
+        start_pose_config = Path(os.environ['HSMIBOT_START_POSE'])
     yaml_arg = LaunchConfiguration('map_yaml').perform(context)
     y_hash = LaunchConfiguration('map_yaml_sha256').perform(context)
     i_hash = LaunchConfiguration('map_image_sha256').perform(context)
@@ -68,7 +85,7 @@ def _verify_map(context):
         # Exactly one canonical default, in the workspace bind. Never fall back
         # to a legacy map if the registry is absent, invalid or out of date.
         try:
-            config = json.loads(MAP_CONFIG.read_text())
+            config = json.loads(map_config.read_text())
             if (set(config) != {'schema_version', 'active_map'} or
                     config['schema_version'] != '1.0'):
                 raise ValueError('invalid registry')
@@ -79,7 +96,7 @@ def _verify_map(context):
                 raise ValueError('invalid value')
             if not MAP_NAME.fullmatch(record['map_name']):
                 raise ValueError('invalid map name')
-            yaml_arg = str(MAP_ROOT / record['map_name'])
+            yaml_arg = str(map_root / record['map_name'])
             y_hash, i_hash = record['yaml_sha256'], record['image_sha256']
             image_name_registered = record['image_name']
         except Exception:
@@ -88,7 +105,7 @@ def _verify_map(context):
     if (LaunchConfiguration('full_navigation', default='false').perform(context) == 'true' and
             path.name != _validation.OFFICIAL_MAP):
         raise RuntimeError('HSMIBOT_ACTIVE_MAP_VERIFICATION_FAILED: FULL requires the official map')
-    if not (MAP_NAME.fullmatch(path.name) and path.parent == MAP_ROOT and
+    if not (MAP_NAME.fullmatch(path.name) and path.parent == map_root and
             SHA.fullmatch(y_hash) and SHA.fullmatch(i_hash) and
             path.is_file() and not path.is_symlink() and _sha256(path) == y_hash):
         raise RuntimeError('HSMIBOT_ACTIVE_MAP_VERIFICATION_FAILED')
@@ -96,7 +113,7 @@ def _verify_map(context):
         import yaml
         params = yaml.safe_load(path.read_bytes())
         image_name = params['image']
-        image = MAP_ROOT / image_name
+        image = map_root / image_name
         if (not isinstance(image_name, str) or image_name != Path(image_name).name or
                 image.suffix.lower() not in ('.pgm', '.png', '.jpg', '.jpeg') or
                 not image.is_file() or image.is_symlink() or _sha256(image) != i_hash or
@@ -109,30 +126,31 @@ def _verify_map(context):
     mode = LaunchConfiguration('start_pose', default='false').perform(context)
     if autostart not in ('true', 'false') or mode not in ('false', 'auto', 'true'):
         raise RuntimeError('HSMIBOT_INVALID_BRINGUP_FLAG')
-    params_file = PARAMS_FILE
-    if mode == 'true' or (mode == 'auto' and (START_POSE_CONFIG.exists() or START_POSE_CONFIG.is_symlink())):
+    params_file = params_source
+    if mode == 'true' or (mode == 'auto' and (start_pose_config.exists() or start_pose_config.is_symlink())):
         try:
-            pose = start_pose(START_POSE_CONFIG, path, params)
-            params_file = seeded_params(PARAMS_FILE, pose)
-        except Exception:
+            pose = start_pose(start_pose_config, path, params)
+            params_file = seeded_params(params_source, pose)
+        except Exception as exc:
             if mode == 'true':
-                raise RuntimeError('HSMIBOT_START_POSE_VERIFICATION_FAILED') from None
-            params_file = seeded_params(PARAMS_FILE, None)
-            print('START_POSE_INVALID LOCALIZATION_UNVERIFIED: AMCL waits for /initialpose; navigation blocked', flush=True)
+                raise RuntimeError('HSMIBOT_START_POSE_VERIFICATION_FAILED: %s' % exc) from None
+            params_file = seeded_params(params_source, None)
+            print('START_POSE_INVALID LOCALIZATION_UNVERIFIED: %s' % exc, flush=True)
         else:
             print('START_POSE_CONFIGURED LOCALIZATION_UNVERIFIED %s x=%.3f y=%.3f yaw=%.3f' % (pose['endpoint_key'], pose['x'], pose['y'], pose['yaw']), flush=True)
     elif mode == 'auto':
         # Without a measured start point AMCL waits for an operator-set initial pose; nothing is guessed.
-        params_file = seeded_params(PARAMS_FILE, None)
+        params_file = seeded_params(params_source, None)
         print('START_POSE_UNCONFIGURED LOCALIZATION_UNVERIFIED: AMCL waits for /initialpose; navigation blocked', flush=True)
 
     return [IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(str(NAVIGATION_ROOT / 'launch/include/bringup.launch.py')),
+        PythonLaunchDescriptionSource(str(nav_root / 'launch/include/bringup.launch.py')),
         launch_arguments={
             'map': str(path),
             'params_file': str(params_file),
             'namespace': '', 'use_namespace': 'false',
-            'autostart': autostart, 'use_sim_time': 'false',
+            'autostart': autostart,
+            'use_sim_time': LaunchConfiguration('use_sim_time', default='false'),
             'use_teb': 'false',
             'full_navigation': LaunchConfiguration('full_navigation', default='false'),
         }.items(),
@@ -148,5 +166,6 @@ def generate_launch_description():
         DeclareLaunchArgument('full_navigation', default_value='false'),
         DeclareLaunchArgument('autostart', default_value='false'),
         DeclareLaunchArgument('start_pose', default_value='false'),
+        DeclareLaunchArgument('use_sim_time', default_value='false'),
         OpaqueFunction(function=_verify_map),
     ])

@@ -7,12 +7,28 @@ measured footprint/clearance, nor evidence of the robot's physical placement.
 import hashlib
 import json
 import math
+import numbers
+import os
 from pathlib import Path
 import re
 
 OFFICIAL_MAP = 'map_classroom_3_20261023.yaml'
-NAV_ROOT = Path('/home/ubuntu/ros2_ws/src/navigation')
-MAP_ROOT = Path('/home/ubuntu/ros2_ws/src/slam/maps')
+DEFAULT_ROS_ROOT = '/home/ubuntu/ros2_ws'
+NAV_ROOT = Path(DEFAULT_ROS_ROOT) / 'src/navigation'
+MAP_ROOT = Path(DEFAULT_ROS_ROOT) / 'src/slam/maps'
+
+
+def ros_root():
+    """REAL default is the Pi bind. SIMULATION sets HSMIBOT_ROS_ROOT to this workspace."""
+    return Path(os.environ.get('HSMIBOT_ROS_ROOT', DEFAULT_ROS_ROOT))
+
+
+def workspace_nav_root():
+    return ros_root() / 'src/navigation'
+
+
+def workspace_map_root():
+    return ros_root() / 'src/slam/maps'
 
 
 def _record(path):
@@ -27,9 +43,12 @@ def _record(path):
 
 
 def finite(value):
+    """Accept ROS/numpy scalars. Reject bools and numeric strings."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        return False
     try:
-        return type(value) in (int, float) and math.isfinite(value)
-    except OverflowError:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
         return False
 
 
@@ -138,11 +157,13 @@ def validate_map_point(map_path, params, x, y, require_free=True, raster=None):
     return col, row
 
 
-def configured_start(nav_root=NAV_ROOT, map_root=MAP_ROOT):
+def configured_start(nav_root=None, map_root=None):
     """Validate against the same pinned registry as the launch, without ROS."""
     import yaml
-    nav_root, map_root = Path(nav_root), Path(map_root)
-    config = nav_root / 'config/start-pose.json'
+    nav_root = Path(nav_root) if nav_root is not None else workspace_nav_root()
+    map_root = Path(map_root) if map_root is not None else workspace_map_root()
+    override = os.environ.get('HSMIBOT_START_POSE')
+    config = Path(override) if override else nav_root / 'config/start-pose.json'
     if not config.exists() and not config.is_symlink():
         return 'START_POSE_UNCONFIGURED', None
     registry = _record(nav_root / 'config/active-map.json')

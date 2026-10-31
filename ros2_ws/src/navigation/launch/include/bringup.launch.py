@@ -141,7 +141,8 @@ def _assemble(context, package_path):
 def launch_setup(context):
     package_path = (get_package_share_directory('navigation')
                     if os.environ.get('need_compile', 'False') == 'True'
-                    else '/home/ubuntu/ros2_ws/src/navigation')
+                    else os.path.join(os.environ.get('HSMIBOT_ROS_ROOT', '/home/ubuntu/ros2_ws'),
+                                      'src/navigation'))
     return [
         SetEnvironmentVariable('RCUTILS_LOGGING_BUFFERED_STREAM', '1'),
         DeclareLaunchArgument('rtabmap', default_value='false'),

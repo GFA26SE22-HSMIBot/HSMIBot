@@ -46,16 +46,28 @@ def run(config, authority):
     journal = transport = node = adapter = ros = engine = sync = None
     try:
         journal = Journal(config)  # Same namespace/journal as C8; prevents ID replay.
-        transport = FullMqttTransport(config)
+        from robot_mqtt_gateway.sim_runtime import maybe_loopback, maybe_seed_snapshot
+        transport = maybe_loopback(config) or FullMqttTransport(config)
         rclpy.init(args=[])
         signal.signal(signal.SIGTERM, terminate)
-        node = Node('robot_mqtt_gateway_full', enable_rosout=False, start_parameter_services=False)
+        from robot_mqtt_gateway.full_ros import execution_mode
+        from rclpy.parameter import Parameter
+        overrides = []
+        if execution_mode() == 'simulation':
+            overrides = [Parameter('use_sim_time', Parameter.Type.BOOL, True)]
+        node = Node('robot_mqtt_gateway_full', enable_rosout=False, start_parameter_services=False,
+                    parameter_overrides=overrides)
         adapter = create_nav2_adapter()
         try:
             configuration = RuntimeConfiguration(config.state_dir)
         except Exception:
             configuration = UnconfiguredRuntime()
             print('CONFIG_SYNC_STORAGE_UNAVAILABLE; navigation blocked', flush=True)
+        else:
+            try:
+                maybe_seed_snapshot(configuration)
+            except Exception as exc:
+                print('SIM_CONFIG_SEED_FAILED: %s' % exc, flush=True)
         ros = FullRos(node, String, adapter, configuration=configuration)
         engine = FullEngine(config, journal, transport, ros, authority)
         if isinstance(configuration, RuntimeConfiguration):
