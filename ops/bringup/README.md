@@ -12,8 +12,24 @@ The startup sequence is unchanged: ROS/sensors/LiDAR/odometry/EKF, Nav2/AMCL, ca
 Arduino sensors, effects Agent, MQTT Gateway and motor bridge/watchdog. Nothing in the
 bring-up sends a navigation goal or motor lease. Motion additionally requires **verified
 localization in the current Gateway/AMCL session**, a valid Backend Mission, the existing
-`authority-full-review.json` window, the Backend's 50 ms lease, and connected motor power.
-Enabling the boot service does not verify physical placement or authorize motion.
+`authority-full-review.json` window and connected motor power. Enabling the boot service does not
+verify physical placement or authorize motion.
+
+## Demo quick path (happy case)
+
+The Backend sends a Mission's Robot steps together in one MQTT `WORKFLOW` message; the Gateway queues them,
+runs them one at a time and reports each step. There is no Backend renewal stream and no Sync Now
+requirement: a MOVE_TO_POINT goal only has to be a FREE cell of the official map, and it ends at its own
+`timeout_seconds`.
+
+1. `authority-full-review.json`: every assertion `true`, `valid_until` within the next 24 h (the old
+   `backend_navigation_lease_verified` key is no longer needed and is ignored if present).
+2. Backend: `MQTT_ENABLED=true`, `MQTT_ROBOT_DATABASE_ID`, `MQTT_NAVIGATION_ENABLED=true` and
+   `MQTT_NAVIGATION_AUTHORITY_UNTIL` within 24 h (only needed for MOVE_TO_POINT).
+3. Place the robot on the START mark, `robot-up`, check alignment, then confirm localization (step 10
+   below). WAIT and the non-motion effects need neither START nor this confirmation.
+4. Run the Mission from the Web. A failed step fails the rest of that Mission only; the next Mission clears a
+   Nav2 failure latch once Nav2 is idle. A Gateway restart still requires a new localization confirmation.
 
 Commands (after install): `robot-up`, `robot-down` (Gateway first, then the ROS stack; stays down until
 `robot-up` or the next boot), `robot-status` (read-only, exit 0 only when every row is `OK`).

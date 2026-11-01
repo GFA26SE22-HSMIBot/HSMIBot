@@ -120,7 +120,6 @@ def test_apply_actual_consumers_persist_and_restart(runtime,local,tmp_path):
     assert runtime.applied_version==8 and client.acks[-1]['status']=='APPLIED'
     ep=runtime.world_model.endpoints[0]
     assert runtime.navigation_permitted(dict(x=ep.position_x,y=ep.position_y,yaw=ep.orientation,frame_id='map'))
-    assert runtime.active.last_target_zone_id==11
     assert not runtime.navigation_permitted(dict(x=999,y=ep.position_y,yaw=0))
     restored=RuntimeConfiguration(tmp_path.resolve(),local)
     try:assert restored.applied_version==8 and restored.world_model.endpoints==runtime.world_model.endpoints
@@ -171,7 +170,8 @@ def test_deletion_removes_stale_endpoint_and_lkg_retained(runtime):
     ep=runtime.world_model.endpoints[0]
     raw,req=document(9,lambda d:d['configuration'].update(endpoints=[],zones=[]));coordinator(runtime,Client(raw,req)).work()
     assert runtime.world_model.endpoints==() and runtime.world_model.zones==()
-    assert not runtime.navigation_permitted(dict(x=ep.position_x,y=ep.position_y,yaw=0))
+    # Sync Now no longer gates targets: the Backend resolves them; only the official map cell matters.
+    assert runtime.navigation_permitted(dict(x=ep.position_x,y=ep.position_y,yaw=0))
     assert runtime.db.execute("SELECT count(*) FROM snapshots WHERE slot='previous'").fetchone()[0]==1
 
 def test_transport_config_notification_isolated_from_motion_queue():
@@ -307,5 +307,16 @@ def test_applied_world_model_reaches_actual_full_navigation_consumer(runtime):
         facade.ros.dispatch(dict(workflow_id='authorized-fixture',step_id='s',type='NAVIGATE',params=params))
         facade.ros.execution.thread.join(2)
         facade.adapter.move_to_point.assert_called_once_with(**params)
-        assert runtime.active.zones.current_zone.zone_id==11
     finally:facade.ros.close()
+
+def test_navigation_targets_need_only_a_free_official_map_cell(runtime,local):
+    # Synthetic coordinates computed from the pinned raster: pixel 254 (FREE) and pixel 0 (OCCUPIED).
+    free,occupied=dict(x=1.7275,y=0.6618,yaw=0.0,frame_id='map'),dict(x=1.25,y=-0.80,yaw=0.0,frame_id='map')
+    assert runtime.applied_version is None and runtime.navigation_permitted(free)  # no Sync Now required
+    assert not runtime.navigation_permitted(occupied) and not runtime.navigation_permitted(dict(free,x=999))
+    assert not runtime.navigation_permitted(dict(free,frame_id='odom')) and not runtime.navigation_permitted(dict(free,yaw=None))
+    runtime.syncing=True
+    assert not runtime.navigation_permitted(free)  # never while a Sync Now is being applied
+    runtime.syncing=False
+    unconfigured=UnconfiguredRuntime(local)
+    assert unconfigured.navigation_permitted(free) and not unconfigured.navigation_permitted(occupied)

@@ -86,7 +86,8 @@ class FullRos:
             self.effect_result = value
 
     def ready(self):
-        return (not self.faulted and not self.configuration.syncing and self.configuration.world_model is not None
+        # No Sync Now store is required: the goal itself is checked against the official map at admission.
+        return (not self.faulted and not self.configuration.syncing
                 and self.graph_ready() and self.localization.ready() is True)
 
     def effects_ready(self):
@@ -240,6 +241,10 @@ class FullRos:
 
     def idle(self):
         return self.execution.idle() and self.local is None
+
+    def clear_fault(self):
+        """A new Mission may run once the previous Nav2 execution has really ended (motor lease already zeroed)."""
+        return self.active is None and self.local is None and self.execution.clear_fault()
 
     def poll(self):
         local = self.local
