@@ -215,6 +215,66 @@ class FullLaunchTests(unittest.TestCase):
 class HostScriptTests(unittest.TestCase):
     SCRIPTS = sorted(BRINGUP.glob('*.sh')) + [BRINGUP / name for name in ('robot-up', 'robot-down', 'robot-status')]
 
+    def run_live_up(self, *arguments, service_exit=0, containers_exit=0):
+        """Run the real wrapper with only stub commands/helpers reachable."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / 'robot-up'
+            script.write_bytes((BRINGUP / 'robot-up').read_bytes())
+            commands = root / 'bin'
+            commands.mkdir()
+            calls = root / 'calls'
+            stubs = {
+                commands / 'readlink': 'printf "readlink\\n" >> "$TEST_CALLS"\nprintf "%s\\n" "$2"\n',
+                commands / 'dirname': 'printf "dirname\\n" >> "$TEST_CALLS"\nprintf "%s\\n" "${1%/*}"\n',
+                commands / 'sudo': 'printf "sudo:%s\\n" "$*" >> "$TEST_CALLS"\nexit "$TEST_SERVICE_EXIT"\n',
+                root / 'hsmibot-containers.sh':
+                    'printf "containers:%s\\n" "$*" >> "$TEST_CALLS"\nexit "$TEST_CONTAINERS_EXIT"\n',
+            }
+            for path, body in stubs.items():
+                path.write_text('#!/bin/sh\n' + body)
+                path.chmod(0o700)
+            env = dict(PATH=str(commands), TEST_CALLS=str(calls),
+                       TEST_SERVICE_EXIT=str(service_exit), TEST_CONTAINERS_EXIT=str(containers_exit))
+            result = subprocess.run(['/bin/bash', str(script), *arguments], cwd=root, env=env,
+                                    text=True, capture_output=True, timeout=5)
+            return result, calls.read_text().splitlines() if calls.exists() else []
+
+    def test_live_up_rejects_every_argument_before_any_bringup_command(self):
+        cases = (('--minimal',), ('--profile', 'minimal'), ('--full',), ('--help',),
+                 ('--',), ('unexpected',), ('',), ('--minimal', '--json'),
+                 ('synthetic-private-marker',))
+        for arguments in cases:
+            with self.subTest(arguments=arguments):
+                result, calls = self.run_live_up(*arguments)
+                self.assertEqual(result.returncode, 64, result.stderr)
+                self.assertEqual(calls, [])
+                self.assertEqual(result.stdout, '')
+                self.assertIn('unsupported arguments', result.stderr)
+                self.assertIn('usage: robot-up', result.stderr)
+                self.assertIn('FULL only', result.stderr)
+                self.assertNotIn('synthetic-private-marker', result.stderr)
+
+    def test_live_up_without_arguments_keeps_full_start_order(self):
+        result, calls = self.run_live_up()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, ['readlink', 'dirname',
+                                'sudo:systemctl start hsmibot-robot.service', 'containers:start'])
+        self.assertIn('robot-up: started; localization remains UNVERIFIED', result.stdout)
+        self.assertEqual(result.stderr, '')
+
+    def test_live_up_service_failure_never_starts_containers(self):
+        result, calls = self.run_live_up(service_exit=23)
+        self.assertEqual(result.returncode, 23)
+        self.assertEqual(calls, ['readlink', 'dirname', 'sudo:systemctl start hsmibot-robot.service'])
+        self.assertNotIn('robot-up: started', result.stdout)
+
+    def test_live_up_container_failure_never_claims_started(self):
+        result, calls = self.run_live_up(containers_exit=24)
+        self.assertEqual(result.returncode, 24)
+        self.assertEqual(calls[-1], 'containers:start')
+        self.assertNotIn('robot-up: started', result.stdout)
+
     def test_scripts_parse_and_are_executable(self):
         for script in self.SCRIPTS:
             with self.subTest(script.name):

@@ -24,7 +24,7 @@ AUDIO_BACKENDS = ('WONDERECHO_PRESET', 'ESPEAK_NG_ALSA')
 def topics(prefix):
     value = wait_topics(prefix)
     root = value['COMMAND'].rsplit('/', 1)[0] + '/'
-    value.update(CANCEL=root + 'cancels', TELEMETRY=root + 'telemetry')
+    value.update(CANCEL=root + 'cancels', TELEMETRY=root + 'telemetry', CONFIG_SYNC=root + 'config-sync/requests')
     return value
 
 

@@ -18,6 +18,11 @@ Enabling the boot service does not verify physical placement or authorize motion
 Commands (after install): `robot-up`, `robot-down` (Gateway first, then the ROS stack; stays down until
 `robot-up` or the next boot), `robot-status` (read-only, exit 0 only when every row is `OK`).
 
+The live `ops/bringup/robot-up` (also installed as `/usr/local/bin/robot-up`) accepts **no arguments**.
+Any argument, including `--minimal` or `--help`, is rejected on stderr with exit **64** before any
+bringup command runs. Calling it without arguments keeps the existing FULL startup sequence.
+The separate `scripts/robot-up --minimal` remains an **offline plan only**; it never starts runtime.
+
 ## Install on the Pi (once)
 
 ```bash
@@ -32,7 +37,12 @@ robot-up && sleep 45 && robot-status
 Remove the legacy autostart of anything else that publishes motor commands before enabling this.
 
 Before the next live rollout, use a Gateway image containing the updated dependencies in
-`docker/robot-mqtt-gateway.Dockerfile` (tf2, lifecycle/sensor messages, std_srvs, PyYAML).
+`docker/robot-mqtt-gateway.Dockerfile` (tf2, lifecycle/sensor messages, std_srvs, PyYAML,
+and explicit `action_msgs`, `nav2_msgs`, `nav_msgs` client interfaces for FULL/telemetry).
+The message packages do not install a running Nav2 stack or grant motion authority. After approval,
+rebuild the Gateway image for Pi ARM64 (or load a reviewed ARM64 build) and verify imports without
+starting ROS nodes or connecting to MQTT. The existing Pi image's contents remain unverified;
+updating the checkout alone does not update an image or an existing container.
 Recreate the stopped Gateway with `hsmibot-containers.sh create`: it now mounts the existing
 navigation config and maps read-only at their canonical workspace paths. Keep the same v2
 journal, credentials, DDS configuration and authority rules; never replace private evidence.

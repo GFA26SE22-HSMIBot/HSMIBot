@@ -56,6 +56,7 @@ class CancelProtocolTests(unittest.TestCase):
         value = full_protocol.topics('hsmibot/v2')
         self.assertEqual(value['CANCEL'], 'hsmibot/v2/robots/hsmibot/cancels')
         self.assertEqual(value['TELEMETRY'], 'hsmibot/v2/robots/hsmibot/telemetry')
+        self.assertEqual(value['CONFIG_SYNC'], 'hsmibot/v2/robots/hsmibot/config-sync/requests')
         self.assertEqual(value['COMMAND'], 'hsmibot/v2/robots/hsmibot/commands')
 
 
