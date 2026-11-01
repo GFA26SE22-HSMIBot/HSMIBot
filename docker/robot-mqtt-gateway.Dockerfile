@@ -7,6 +7,7 @@ USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-pip python3-yaml ros-humble-rclpy ros-humble-std-msgs ros-humble-rmw-cyclonedds-cpp \
     ros-humble-tf2-ros ros-humble-geometry-msgs ros-humble-sensor-msgs ros-humble-lifecycle-msgs ros-humble-std-srvs \
+    ros-humble-action-msgs ros-humble-nav2-msgs ros-humble-nav-msgs \
     && rm -rf /var/lib/apt/lists/*
 COPY ros2_ws/src/robot_mqtt_gateway/requirements-mqtt.txt /tmp/requirements-mqtt.txt
 RUN python3 -m pip install --no-cache-dir -r /tmp/requirements-mqtt.txt

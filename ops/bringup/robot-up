@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Start the whole robot (what boot does): ROS stack via systemd, then Gateway and telemetry.
 set -euo pipefail
+if (( $# != 0 )); then
+    echo "robot-up: unsupported arguments; live bringup accepts no arguments (FULL only). Nothing started." >&2
+    echo "usage: robot-up" >&2
+    exit 64
+fi
 DIR="$(dirname "$(readlink -f "$0")")"
 sudo systemctl start hsmibot-robot.service
 "$DIR/hsmibot-containers.sh" start

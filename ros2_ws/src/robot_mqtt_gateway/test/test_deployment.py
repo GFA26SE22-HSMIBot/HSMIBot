@@ -1,7 +1,10 @@
 """Parse deployment artifacts only: never invoke Docker/ROS or build an image."""
 
+import ast
 import json
 from pathlib import Path
+import shlex
+import sys
 import xml.etree.ElementTree as ET
 import unittest
 
@@ -12,6 +15,13 @@ from robot_mqtt_gateway.config import Config
 
 
 class DeploymentTests(unittest.TestCase):
+    @staticmethod
+    def image_packages():
+        docker = (ROOT / 'docker/robot-mqtt-gateway.Dockerfile').read_text().replace('\\\n', ' ')
+        return {word for line in docker.splitlines()
+                if line.startswith('RUN ') and 'apt-get install' in line
+                for word in shlex.split(line) if not word.startswith('-')}
+
     def test_default_example_is_disabled_and_has_no_embedded_password(self):
         config=Config.load(ROOT/'ops/mqtt/gateway.staging.json.example')
         self.assertFalse(config.enabled)
@@ -49,8 +59,35 @@ class DeploymentTests(unittest.TestCase):
         self.assertIn('ROS_LOG_DIR=/tmp/ros-log',docker)
         self.assertIn('CMD ["--help"]',docker)
         self.assertNotIn('/robot_gateway',docker)
-        for package in ('nav2','navigation2','robot_agent','ros_robot_controller','deptrum'):
+        for package in ('navigation2','robot_agent','ros_robot_controller','deptrum'):
             self.assertNotIn(package,docker)
+        self.assertEqual({p for p in self.image_packages() if p.startswith('ros-humble-nav2-')},
+                         {'ros-humble-nav2-msgs'})  # Client interfaces only, no Nav2 servers.
+
+    def test_full_navigation_and_telemetry_imports_have_explicit_image_dependencies(self):
+        agent = ROOT / 'ros2_ws/src/robot_agent/robot_agent'
+        sources = list((ROOT / 'ros2_ws/src/robot_mqtt_gateway/robot_mqtt_gateway').glob('*.py'))
+        sources += [agent / name for name in ('__init__.py', 'full_navigation.py', 'start_pose.py',
+                    'configuration.py', 'adapters/__init__.py', 'adapters/nav2_navigation.py', 'adapters/navigation.py')]
+        sources += list((agent / 'world_model').glob('*.py'))
+        imported = set()
+        for source in sources:
+            for node in ast.walk(ast.parse(source.read_text())):
+                names = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
+                         else [node.module] if isinstance(node, ast.ImportFrom) and node.module and node.level == 0
+                         else [])
+                imported.update(name.split('.')[0] for name in names)
+        external = imported - sys.stdlib_module_names - {'robot_agent', 'robot_mqtt_gateway'}
+        ros = {'rclpy', 'action_msgs', 'nav2_msgs', 'nav_msgs', 'std_msgs', 'geometry_msgs',
+               'tf2_ros', 'sensor_msgs', 'lifecycle_msgs', 'std_srvs'}
+        self.assertEqual(external, ros | {'yaml', 'jsonschema', 'paho'}, 'Review new external runtime imports')
+        packages = self.image_packages()
+        self.assertTrue({'ros-humble-' + name.replace('_', '-') for name in ros} <= packages,
+                        'Declare every direct ROS import, including FULL adapter and telemetry messages')
+        self.assertIn('python3-yaml', packages)
+        requirements = (ROOT / 'ros2_ws/src/robot_mqtt_gateway/requirements-mqtt.txt').read_text()
+        self.assertIn('paho-mqtt==2.1.0', requirements)
+        self.assertIn('jsonschema==4.19.2', requirements)
 
     def test_dds_unicast_peers_and_domain_match_staging_network(self):
         xml=ET.parse(ROOT/'ops/mqtt/cyclonedds.xml.example')

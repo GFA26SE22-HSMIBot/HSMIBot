@@ -13,8 +13,7 @@ class FullMqttTransport(MqttTransport):
     def __init__(self, config, mqtt=None):
         super().__init__(config, mqtt)
         self.topics = full_protocol.topics(config.topic_prefix)
-        self.config_topic = config.topic_prefix + '/config-sync/requests'
-        self.topics['CONFIG_SYNC'] = self.config_topic
+        self.config_topic = self.topics['CONFIG_SYNC']
         self.config_events = queue.Queue(maxsize=8)
 
     def on_message(self, client, userdata, msg):
