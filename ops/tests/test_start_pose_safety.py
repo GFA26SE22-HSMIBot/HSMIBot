@@ -250,6 +250,7 @@ class RuntimeEvidenceTests(unittest.TestCase):
             self.assertIn('LOCALIZATION_UNVERIFIED', self.node.create_publisher.return_value.publish.call_args.args[0].data)
 
     def test_tf_and_amcl_active_without_pose_and_scan_cannot_pass(self):
+        self.guard.last_pose = None
         self.guard.pose_seen = False
         self.assertFalse(self.verify().success)
         self.sensors()

@@ -57,6 +57,7 @@ class LocalizationGuard:
         self.lifecycle_checked = self.scan_received = float('-inf')
         self.active = self.pose_seen = False
         self.pose_owner = None
+        self.last_pose = None
         self.scan_stamp = None
         self.future = None
         self.Time, self.GetState = Time, GetState
@@ -73,9 +74,13 @@ class LocalizationGuard:
         self.service = node.create_service(SetBool, VERIFY_SERVICE, self._verify)
         self.timer = node.create_timer(1.0, self._poll)
 
-    def _reset(self, _message=None):
+    def _reset(self, message=None, *, drop_pose=False):
         self.state.verify(False)
         self.pose_seen = False
+        # /initialpose means the old AMCL pose is stale. Lifecycle blips must
+        # not forget a latched pose that will not be published again.
+        if drop_pose or message is not None:
+            self.last_pose = None
 
     def _stamp_fresh(self, stamp, future_tolerance=0.1):
         if stamp is None:
@@ -99,19 +104,24 @@ class LocalizationGuard:
             return None
         return bytes(endpoints[0].endpoint_gid)
 
-    def _pose(self, msg):
-        # Humble invokes subscription callbacks with the message only. The
-        # existing trusted-DDS assumption and singleton publisher check apply.
-        owner = self._owner()
-        if owner != self.pose_owner:
-            self._reset()
-            self.pose_owner = owner
+    def _pose_valid(self, msg, owner):
         p, q, covariance = msg.pose.pose.position, msg.pose.pose.orientation, msg.pose.covariance
-        self.pose_seen = (msg.header.frame_id == 'map' and owner is not None and
-                          all(finite(v) for v in (p.x, p.y, p.z, q.x, q.y, q.z, q.w)) and
-                          abs(sum(v * v for v in (q.x, q.y, q.z, q.w)) - 1) < 0.001 and
-                          len(covariance) == 36 and all(finite(v) for v in covariance) and
-                          all(covariance[i] >= 0 for i in (0, 7, 35)))
+        return (msg.header.frame_id == 'map' and owner is not None and
+                all(finite(v) for v in (p.x, p.y, p.z, q.x, q.y, q.z, q.w)) and
+                abs(sum(v * v for v in (q.x, q.y, q.z, q.w)) - 1) < 0.001 and
+                len(covariance) == 36 and all(finite(v) for v in covariance) and
+                all(covariance[i] >= 0 for i in (0, 7, 35)))
+
+    def _pose(self, msg):
+        # Humble invokes subscription callbacks with the message only.
+        # Publisher discovery can lag the latched pose, so keep the message and
+        # score it again once the single /amcl publisher is visible.
+        owner = self._owner()
+        if self.pose_owner is not None and owner != self.pose_owner:
+            self._reset(drop_pose=True)
+        self.last_pose = msg
+        self.pose_owner = owner
+        self.pose_seen = self._pose_valid(msg, owner)
 
     def _lifecycle(self, future):
         try:
@@ -150,15 +160,21 @@ class LocalizationGuard:
         try:
             owner = self._owner()
             if owner != self.pose_owner:
-                self._reset()
+                if self.pose_owner is not None and owner is not None:
+                    self._reset(drop_pose=True)
+                elif self.pose_owner is not None or owner is None:
+                    self._reset()
                 self.pose_owner = owner
+            if owner is not None and self.last_pose is not None:
+                self.pose_seen = self._pose_valid(self.last_pose, owner)
             active = (self.active and self.node.get_node_names_and_namespaces().count(('amcl', '/')) == 1 and
                       0 <= self.clock() - self.lifecycle_checked <= MAX_AGE)
             identity = (self.fingerprint, owner)
-            tf = self.buffer.lookup_transform('map', 'base_footprint', self.Time())
+            tf = self._map_base()
             t, q = tf.transform.translation, tf.transform.rotation
+            scan_age = self.clock() - self.scan_received
             evidence = (owner is not None and self.pose_seen and
-                        0 <= self.clock() - self.scan_received <= MAX_AGE and
+                        0 <= scan_age <= MAX_AGE and
                         self._stamp_fresh(self.scan_stamp) and self._stamp_fresh(tf.header.stamp, 1.1) and
                         all(finite(v) for v in (t.x, t.y, t.z, q.x, q.y, q.z, q.w)) and
                         abs(sum(v * v for v in (q.x, q.y, q.z, q.w)) - 1) < 0.001)
@@ -166,6 +182,15 @@ class LocalizationGuard:
         except Exception:
             self.state.update(self.config, identity, bool(active), False)
         return self.state.ready()
+
+    def _map_base(self):
+        """AMCL stamps map->odom transform_tolerance ahead of odom. Try latest, then that horizon."""
+        try:
+            return self.buffer.lookup_transform('map', 'base_footprint', self.Time())
+        except Exception:
+            from rclpy.duration import Duration
+            later = self.node.get_clock().now() + Duration(seconds=1.0)
+            return self.buffer.lookup_transform('map', 'base_footprint', later)
 
     def _verify(self, request, response):
         self.ready()  # Refresh evidence at the confirmation instant.

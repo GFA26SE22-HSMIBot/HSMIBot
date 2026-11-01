@@ -1,0 +1,25 @@
+[0.719s] Invoking command in '/home/hau/Documents/SEP490/HSMIBot/build/robot_mqtt_gateway': PYTHONPATH=/home/hau/Documents/SEP490/HSMIBot/build/robot_mqtt_gateway/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/hau/Documents/SEP490/HSMIBot/install/robot_mqtt_gateway/lib/python3.10/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/hau/Documents/SEP490/HSMIBot/build/robot_mqtt_gateway/build --no-deps symlink_data
+[1.022s] running develop
+[1.146s] running egg_info
+[1.146s] creating robot_mqtt_gateway.egg-info
+[1.146s] writing robot_mqtt_gateway.egg-info/PKG-INFO
+[1.146s] writing dependency_links to robot_mqtt_gateway.egg-info/dependency_links.txt
+[1.146s] writing entry points to robot_mqtt_gateway.egg-info/entry_points.txt
+[1.146s] writing requirements to robot_mqtt_gateway.egg-info/requires.txt
+[1.146s] writing top-level names to robot_mqtt_gateway.egg-info/top_level.txt
+[1.146s] writing manifest file 'robot_mqtt_gateway.egg-info/SOURCES.txt'
+[1.148s] reading manifest file 'robot_mqtt_gateway.egg-info/SOURCES.txt'
+[1.148s] writing manifest file 'robot_mqtt_gateway.egg-info/SOURCES.txt'
+[1.150s] running build_ext
+[1.150s] Creating /home/hau/Documents/SEP490/HSMIBot/install/robot_mqtt_gateway/lib/python3.10/site-packages/robot-mqtt-gateway.egg-link (link to .)
+[1.151s] Installing robot_mqtt_gateway script to /home/hau/Documents/SEP490/HSMIBot/install/robot_mqtt_gateway/lib/robot_mqtt_gateway
+[1.151s] Installing robot_mqtt_telemetry script to /home/hau/Documents/SEP490/HSMIBot/install/robot_mqtt_gateway/lib/robot_mqtt_gateway
+[1.151s] 
+[1.151s] Installed /home/hau/Documents/SEP490/HSMIBot/build/robot_mqtt_gateway
+[1.151s] running symlink_data
+[1.151s] creating /home/hau/Documents/SEP490/HSMIBot/install/robot_mqtt_gateway/share/ament_index
+[1.152s] creating /home/hau/Documents/SEP490/HSMIBot/install/robot_mqtt_gateway/share/ament_index/resource_index
+[1.152s] creating /home/hau/Documents/SEP490/HSMIBot/install/robot_mqtt_gateway/share/ament_index/resource_index/packages
+[1.152s] symbolically linking /home/hau/Documents/SEP490/HSMIBot/build/robot_mqtt_gateway/resource/robot_mqtt_gateway -> /home/hau/Documents/SEP490/HSMIBot/install/robot_mqtt_gateway/share/ament_index/resource_index/packages
+[1.152s] symbolically linking /home/hau/Documents/SEP490/HSMIBot/build/robot_mqtt_gateway/package.xml -> /home/hau/Documents/SEP490/HSMIBot/install/robot_mqtt_gateway/share/robot_mqtt_gateway
+[1.175s] Invoked command in '/home/hau/Documents/SEP490/HSMIBot/build/robot_mqtt_gateway' returned '0': PYTHONPATH=/home/hau/Documents/SEP490/HSMIBot/build/robot_mqtt_gateway/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/hau/Documents/SEP490/HSMIBot/install/robot_mqtt_gateway/lib/python3.10/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/hau/Documents/SEP490/HSMIBot/build/robot_mqtt_gateway/build --no-deps symlink_data

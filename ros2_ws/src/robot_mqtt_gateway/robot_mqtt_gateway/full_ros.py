@@ -5,6 +5,7 @@ participants in this robot's DDS domain (or enforce SROS2 externally).
 """
 
 import json
+import os
 import time
 import uuid
 
@@ -23,6 +24,12 @@ def owner(node, topic, name, subscriptions=False):
     method = node.get_subscriptions_info_by_topic if subscriptions else node.get_publishers_info_by_topic
     found = method(topic)
     return len(found) == 1 and found[0].node_name == name and found[0].node_namespace == '/'
+
+
+def execution_mode():
+    """real is the fail-closed default. Only an explicit simulation value switches graphs."""
+    value = os.environ.get('HSMIBOT_EXECUTION_MODE', 'real')
+    return 'simulation' if value == 'simulation' else 'real'
 
 
 class FullRos:
@@ -104,26 +111,38 @@ class FullRos:
         return kind == 'wait' or self.effects_ready()
 
     def graph_ready(self):
+        mode = execution_mode()
+        if mode == 'simulation':
+            required = ('robot_mqtt_gateway_full', 'robot_agent_nav2_adapter',
+                        'sim_motor_bridge', 'sim_rrc')
+            motor_bridge, motor_sink = 'sim_motor_bridge', 'sim_rrc'
+            forbidden = {'robot_mqtt_gateway', 'robot_agent', 'robot_agent_node',
+                         'robot_agent_wait_only_test', 'odom_publisher', 'controller',
+                         'minimal_motor_bridge', 'ros_robot_controller'}
+        else:
+            required = ('robot_mqtt_gateway_full', 'robot_agent_nav2_adapter',
+                        'minimal_motor_bridge', 'ros_robot_controller')
+            motor_bridge, motor_sink = 'minimal_motor_bridge', 'ros_robot_controller'
+            forbidden = {'robot_mqtt_gateway', 'robot_agent', 'robot_agent_node',
+                         'robot_agent_wait_only_test', 'odom_publisher', 'controller',
+                         'sim_motor_bridge', 'sim_rrc'}
         try:
             nodes = self.node.get_node_names_and_namespaces()
-            for name in ('robot_mqtt_gateway_full', 'robot_agent_nav2_adapter',
-                         'minimal_motor_bridge', 'ros_robot_controller'):
+            for name in required:
                 if nodes.count((name, '/')) != 1:
                     return False
-            if any(name in ('robot_mqtt_gateway', 'robot_agent', 'robot_agent_node',
-                            'robot_agent_wait_only_test', 'odom_publisher', 'controller')
-                   for name, _namespace in nodes):
+            if any(name in forbidden for name, _namespace in nodes):
                 return False
             if (self.node.get_publishers_info_by_topic('/robot_agent/step_request') or
                     self.node.get_subscriptions_info_by_topic('/robot_agent/step_request')):
                 return False
             checks = (
                 ('/full/execution_lease', 'robot_mqtt_gateway_full', False),
-                ('/full/execution_lease', 'minimal_motor_bridge', True),
+                ('/full/execution_lease', motor_bridge, True),
                 ('/full/cmd_vel_smoothed', 'velocity_smoother', False),
-                ('/full/set_motor', 'minimal_motor_bridge', False),
-                ('/full/set_motor', 'ros_robot_controller', True),
-                ('/full/motor_status', 'minimal_motor_bridge', False),
+                ('/full/set_motor', motor_bridge, False),
+                ('/full/set_motor', motor_sink, True),
+                ('/full/motor_status', motor_bridge, False),
                 ('/full/navigate_to_pose/_action/status', 'bt_navigator', False),
             )
             if not all(owner(self.node, *check) for check in checks):

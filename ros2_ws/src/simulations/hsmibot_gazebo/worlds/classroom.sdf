@@ -1,0 +1,4581 @@
+<?xml version="1.0" ?>
+<sdf version="1.8">
+  <world name="hsmibot_classroom">
+    <gravity>0 0 -9.8</gravity>
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="ignition-gazebo-physics-system" name="ignition::gazebo::systems::Physics"/>
+    <plugin filename="ignition-gazebo-sensors-system" name="ignition::gazebo::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="ignition-gazebo-scene-broadcaster-system" name="ignition::gazebo::systems::SceneBroadcaster"/>
+    <plugin filename="ignition-gazebo-user-commands-system" name="ignition::gazebo::systems::UserCommands"/>
+    <plugin filename="ignition-gazebo-imu-system" name="ignition::gazebo::systems::Imu"/>
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.8 0.8 0.8 1</diffuse>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+    <model name="floor">
+      <static>true</static>
+      <pose>1.45500 0.58000 -0.025 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>6.450 4.800 0.050</size></box></geometry>
+          <surface>
+            <friction>
+              <ode>
+                <mu>0</mu>
+                <mu2>0</mu2>
+              </ode>
+            </friction>
+          </surface>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>6.450 4.800 0.050</size></box></geometry>
+          <material><ambient>0.75 0.75 0.72 1</ambient><diffuse>0.85 0.85 0.82 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_0">
+      <static>true</static>
+      <pose>2.85500 2.45500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_1">
+      <static>true</static>
+      <pose>3.00500 2.45500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_2">
+      <static>true</static>
+      <pose>2.70500 2.40500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_3">
+      <static>true</static>
+      <pose>3.05500 2.40500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_4">
+      <static>true</static>
+      <pose>1.15500 2.35500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_5">
+      <static>true</static>
+      <pose>2.60500 2.35500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_6">
+      <static>true</static>
+      <pose>3.05500 2.35500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_7">
+      <static>true</static>
+      <pose>1.05500 2.30500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_8">
+      <static>true</static>
+      <pose>1.20500 2.30500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_9">
+      <static>true</static>
+      <pose>2.45500 2.30500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_10">
+      <static>true</static>
+      <pose>3.08000 2.30500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_11">
+      <static>true</static>
+      <pose>0.93000 2.25500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_12">
+      <static>true</static>
+      <pose>1.23000 2.25500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_13">
+      <static>true</static>
+      <pose>2.35500 2.25500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_14">
+      <static>true</static>
+      <pose>3.08000 2.25500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_15">
+      <static>true</static>
+      <pose>3.25500 2.25500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_16">
+      <static>true</static>
+      <pose>3.70500 2.25500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.65000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.65000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_17">
+      <static>true</static>
+      <pose>0.80500 2.20500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_18">
+      <static>true</static>
+      <pose>1.25500 2.20500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_19">
+      <static>true</static>
+      <pose>2.83000 2.20500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>1.40000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>1.40000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_20">
+      <static>true</static>
+      <pose>4.00500 2.20500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_21">
+      <static>true</static>
+      <pose>0.70500 2.15500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_22">
+      <static>true</static>
+      <pose>1.28000 2.15500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_23">
+      <static>true</static>
+      <pose>2.53000 2.15500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.80000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.80000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_24">
+      <static>true</static>
+      <pose>3.28000 2.15500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_25">
+      <static>true</static>
+      <pose>0.55500 2.10500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.25000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.25000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_26">
+      <static>true</static>
+      <pose>1.30500 2.10500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_27">
+      <static>true</static>
+      <pose>1.45500 2.10500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_28">
+      <static>true</static>
+      <pose>2.23000 2.10500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_29">
+      <static>true</static>
+      <pose>3.28000 2.10500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_30">
+      <static>true</static>
+      <pose>3.98000 2.10500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_31">
+      <static>true</static>
+      <pose>0.95500 2.05500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>1.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>1.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_32">
+      <static>true</static>
+      <pose>2.20500 2.05500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_33">
+      <static>true</static>
+      <pose>3.28000 2.05500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_34">
+      <static>true</static>
+      <pose>3.98000 2.05500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_35">
+      <static>true</static>
+      <pose>-0.52000 2.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_36">
+      <static>true</static>
+      <pose>-0.34500 2.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_37">
+      <static>true</static>
+      <pose>0.70500 2.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.85000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.85000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_38">
+      <static>true</static>
+      <pose>1.50500 2.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_39">
+      <static>true</static>
+      <pose>2.20500 2.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_40">
+      <static>true</static>
+      <pose>3.28000 2.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_41">
+      <static>true</static>
+      <pose>4.00500 2.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_42">
+      <static>true</static>
+      <pose>-0.64500 1.95500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.75000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.75000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_43">
+      <static>true</static>
+      <pose>0.25500 1.95500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_44">
+      <static>true</static>
+      <pose>0.43000 1.95500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_45">
+      <static>true</static>
+      <pose>1.50500 1.95500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_46">
+      <static>true</static>
+      <pose>2.20500 1.95500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_47">
+      <static>true</static>
+      <pose>3.28000 1.95500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_48">
+      <static>true</static>
+      <pose>4.00500 1.95500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_49">
+      <static>true</static>
+      <pose>-0.92000 1.90500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.50000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.50000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_50">
+      <static>true</static>
+      <pose>-0.29500 1.90500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_51">
+      <static>true</static>
+      <pose>0.43000 1.90500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_52">
+      <static>true</static>
+      <pose>1.53000 1.90500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_53">
+      <static>true</static>
+      <pose>2.23000 1.90500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_54">
+      <static>true</static>
+      <pose>3.28000 1.90500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_55">
+      <static>true</static>
+      <pose>4.00500 1.90500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_56">
+      <static>true</static>
+      <pose>-1.12000 1.85500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.30000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.30000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_57">
+      <static>true</static>
+      <pose>-0.29500 1.85500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_58">
+      <static>true</static>
+      <pose>0.43000 1.85500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_59">
+      <static>true</static>
+      <pose>1.53000 1.85500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_60">
+      <static>true</static>
+      <pose>2.23000 1.85500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_61">
+      <static>true</static>
+      <pose>3.30500 1.85500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_62">
+      <static>true</static>
+      <pose>4.00500 1.85500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_63">
+      <static>true</static>
+      <pose>-1.19500 1.80500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_64">
+      <static>true</static>
+      <pose>-1.02000 1.80500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_65">
+      <static>true</static>
+      <pose>-0.29500 1.80500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_66">
+      <static>true</static>
+      <pose>0.43000 1.80500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_67">
+      <static>true</static>
+      <pose>1.88000 1.80500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.80000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.80000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_68">
+      <static>true</static>
+      <pose>3.30500 1.80500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_69">
+      <static>true</static>
+      <pose>4.00500 1.80500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_70">
+      <static>true</static>
+      <pose>-1.02000 1.75500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_71">
+      <static>true</static>
+      <pose>-0.29500 1.75500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_72">
+      <static>true</static>
+      <pose>0.43000 1.75500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_73">
+      <static>true</static>
+      <pose>1.85500 1.75500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.75000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.75000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_74">
+      <static>true</static>
+      <pose>3.30500 1.75500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_75">
+      <static>true</static>
+      <pose>4.00500 1.75500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_76">
+      <static>true</static>
+      <pose>-1.17000 1.70500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_77">
+      <static>true</static>
+      <pose>-1.02000 1.70500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_78">
+      <static>true</static>
+      <pose>-0.29500 1.70500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_79">
+      <static>true</static>
+      <pose>0.10500 1.70500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_80">
+      <static>true</static>
+      <pose>0.43000 1.70500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_81">
+      <static>true</static>
+      <pose>1.53000 1.70500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_82">
+      <static>true</static>
+      <pose>3.30500 1.70500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_83">
+      <static>true</static>
+      <pose>4.00500 1.70500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_84">
+      <static>true</static>
+      <pose>-1.02000 1.65500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_85">
+      <static>true</static>
+      <pose>0.08000 1.65500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.80000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.80000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_86">
+      <static>true</static>
+      <pose>1.53000 1.65500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_87">
+      <static>true</static>
+      <pose>3.30500 1.65500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_88">
+      <static>true</static>
+      <pose>4.00500 1.65500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_89">
+      <static>true</static>
+      <pose>-1.02000 1.60500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_90">
+      <static>true</static>
+      <pose>-0.12000 1.60500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.40000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.40000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_91">
+      <static>true</static>
+      <pose>1.53000 1.60500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_92">
+      <static>true</static>
+      <pose>3.30500 1.60500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_93">
+      <static>true</static>
+      <pose>4.00500 1.60500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_94">
+      <static>true</static>
+      <pose>-1.02000 1.55500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_95">
+      <static>true</static>
+      <pose>-0.27000 1.55500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_96">
+      <static>true</static>
+      <pose>1.53000 1.55500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_97">
+      <static>true</static>
+      <pose>3.30500 1.55500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_98">
+      <static>true</static>
+      <pose>4.00500 1.55500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_99">
+      <static>true</static>
+      <pose>-1.19500 1.50500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_100">
+      <static>true</static>
+      <pose>-1.02000 1.50500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_101">
+      <static>true</static>
+      <pose>-0.27000 1.50500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_102">
+      <static>true</static>
+      <pose>1.53000 1.50500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_103">
+      <static>true</static>
+      <pose>3.30500 1.50500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_104">
+      <static>true</static>
+      <pose>4.03000 1.50500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_105">
+      <static>true</static>
+      <pose>4.15500 1.50500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_106">
+      <static>true</static>
+      <pose>-1.14500 1.45500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_107">
+      <static>true</static>
+      <pose>-0.99500 1.45500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_108">
+      <static>true</static>
+      <pose>-0.27000 1.45500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_109">
+      <static>true</static>
+      <pose>1.53000 1.45500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_110">
+      <static>true</static>
+      <pose>3.30500 1.45500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_111">
+      <static>true</static>
+      <pose>4.03000 1.45500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_112">
+      <static>true</static>
+      <pose>4.15500 1.45500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_113">
+      <static>true</static>
+      <pose>-1.02000 1.40500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_114">
+      <static>true</static>
+      <pose>-0.24500 1.40500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_115">
+      <static>true</static>
+      <pose>1.53000 1.40500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_116">
+      <static>true</static>
+      <pose>3.30500 1.40500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_117">
+      <static>true</static>
+      <pose>4.03000 1.40500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_118">
+      <static>true</static>
+      <pose>-0.97000 1.35500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_119">
+      <static>true</static>
+      <pose>-0.24500 1.35500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_120">
+      <static>true</static>
+      <pose>1.55500 1.35500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_121">
+      <static>true</static>
+      <pose>3.30500 1.35500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_122">
+      <static>true</static>
+      <pose>4.03000 1.35500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_123">
+      <static>true</static>
+      <pose>-1.09500 1.30500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_124">
+      <static>true</static>
+      <pose>-0.97000 1.30500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_125">
+      <static>true</static>
+      <pose>-0.24500 1.30500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_126">
+      <static>true</static>
+      <pose>1.55500 1.30500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_127">
+      <static>true</static>
+      <pose>3.30500 1.30500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_128">
+      <static>true</static>
+      <pose>4.05500 1.30500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_129">
+      <static>true</static>
+      <pose>-1.09500 1.25500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_130">
+      <static>true</static>
+      <pose>-0.97000 1.25500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_131">
+      <static>true</static>
+      <pose>-0.24500 1.25500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_132">
+      <static>true</static>
+      <pose>1.55500 1.25500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_133">
+      <static>true</static>
+      <pose>3.33000 1.25500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_134">
+      <static>true</static>
+      <pose>4.03000 1.25500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_135">
+      <static>true</static>
+      <pose>-1.02000 1.20500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_136">
+      <static>true</static>
+      <pose>-0.24500 1.20500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_137">
+      <static>true</static>
+      <pose>1.55500 1.20500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_138">
+      <static>true</static>
+      <pose>3.33000 1.20500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_139">
+      <static>true</static>
+      <pose>3.58000 1.20500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_140">
+      <static>true</static>
+      <pose>4.03000 1.20500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_141">
+      <static>true</static>
+      <pose>-1.09500 1.15500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_142">
+      <static>true</static>
+      <pose>-0.97000 1.15500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_143">
+      <static>true</static>
+      <pose>-0.22000 1.15500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_144">
+      <static>true</static>
+      <pose>1.55500 1.15500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_145">
+      <static>true</static>
+      <pose>2.85500 1.15500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.25000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.25000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_146">
+      <static>true</static>
+      <pose>3.48000 1.15500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.40000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.40000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_147">
+      <static>true</static>
+      <pose>4.03000 1.15500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_148">
+      <static>true</static>
+      <pose>-1.09500 1.10500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_149">
+      <static>true</static>
+      <pose>-0.97000 1.10500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_150">
+      <static>true</static>
+      <pose>-0.22000 1.10500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_151">
+      <static>true</static>
+      <pose>1.60500 1.10500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_152">
+      <static>true</static>
+      <pose>2.50500 1.10500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.95000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.95000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_153">
+      <static>true</static>
+      <pose>4.03000 1.10500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_154">
+      <static>true</static>
+      <pose>-0.99500 1.05500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.25000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.25000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_155">
+      <static>true</static>
+      <pose>-0.24500 1.05500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_156">
+      <static>true</static>
+      <pose>1.98000 1.05500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.90000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.90000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_157">
+      <static>true</static>
+      <pose>4.03000 1.05500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_158">
+      <static>true</static>
+      <pose>-1.07000 1.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_159">
+      <static>true</static>
+      <pose>-0.92000 1.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_160">
+      <static>true</static>
+      <pose>-0.22000 1.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_161">
+      <static>true</static>
+      <pose>1.03000 1.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.30000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.30000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_162">
+      <static>true</static>
+      <pose>1.73000 1.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.40000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.40000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_163">
+      <static>true</static>
+      <pose>4.05500 1.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_164">
+      <static>true</static>
+      <pose>-1.07000 0.95500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_165">
+      <static>true</static>
+      <pose>-0.92000 0.95500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_166">
+      <static>true</static>
+      <pose>0.45500 0.95500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>1.45000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>1.45000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_167">
+      <static>true</static>
+      <pose>4.05500 0.95500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_168">
+      <static>true</static>
+      <pose>-1.07000 0.90500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_169">
+      <static>true</static>
+      <pose>-0.92000 0.90500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_170">
+      <static>true</static>
+      <pose>-0.07000 0.90500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.40000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.40000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_171">
+      <static>true</static>
+      <pose>4.05500 0.90500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_172">
+      <static>true</static>
+      <pose>-0.92000 0.85500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_173">
+      <static>true</static>
+      <pose>4.05500 0.85500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_174">
+      <static>true</static>
+      <pose>-0.97000 0.80500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_175">
+      <static>true</static>
+      <pose>4.05500 0.80500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_176">
+      <static>true</static>
+      <pose>-0.97000 0.75500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_177">
+      <static>true</static>
+      <pose>4.08000 0.75500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_178">
+      <static>true</static>
+      <pose>-0.97000 0.70500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_179">
+      <static>true</static>
+      <pose>4.08000 0.70500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_180">
+      <static>true</static>
+      <pose>-0.97000 0.65500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_181">
+      <static>true</static>
+      <pose>4.08000 0.65500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_182">
+      <static>true</static>
+      <pose>-0.97000 0.60500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_183">
+      <static>true</static>
+      <pose>4.08000 0.60500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_184">
+      <static>true</static>
+      <pose>-0.92000 0.55500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_185">
+      <static>true</static>
+      <pose>4.08000 0.55500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_186">
+      <static>true</static>
+      <pose>-0.92000 0.50500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_187">
+      <static>true</static>
+      <pose>3.90500 0.50500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.45000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.45000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_188">
+      <static>true</static>
+      <pose>-0.92000 0.45500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_189">
+      <static>true</static>
+      <pose>3.90500 0.45500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.45000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.45000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_190">
+      <static>true</static>
+      <pose>-0.92000 0.40500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_191">
+      <static>true</static>
+      <pose>3.75500 0.40500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_192">
+      <static>true</static>
+      <pose>4.05500 0.40500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_193">
+      <static>true</static>
+      <pose>-0.92000 0.35500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_194">
+      <static>true</static>
+      <pose>3.75500 0.35500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_195">
+      <static>true</static>
+      <pose>-0.89500 0.30500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_196">
+      <static>true</static>
+      <pose>3.75500 0.30500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_197">
+      <static>true</static>
+      <pose>-0.89500 0.25500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_198">
+      <static>true</static>
+      <pose>3.75500 0.25500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_199">
+      <static>true</static>
+      <pose>-0.89500 0.20500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_200">
+      <static>true</static>
+      <pose>-0.12000 0.20500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_201">
+      <static>true</static>
+      <pose>3.78000 0.20500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_202">
+      <static>true</static>
+      <pose>-0.89500 0.15500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_203">
+      <static>true</static>
+      <pose>-0.12000 0.15500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_204">
+      <static>true</static>
+      <pose>3.78000 0.15500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_205">
+      <static>true</static>
+      <pose>-0.89500 0.10500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_206">
+      <static>true</static>
+      <pose>-0.12000 0.10500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_207">
+      <static>true</static>
+      <pose>3.78000 0.10500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_208">
+      <static>true</static>
+      <pose>-0.89500 0.05500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_209">
+      <static>true</static>
+      <pose>-0.12000 0.05500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_210">
+      <static>true</static>
+      <pose>2.35500 0.05500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_211">
+      <static>true</static>
+      <pose>3.78000 0.05500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_212">
+      <static>true</static>
+      <pose>-0.89500 0.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_213">
+      <static>true</static>
+      <pose>-0.12000 0.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_214">
+      <static>true</static>
+      <pose>2.35500 0.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_215">
+      <static>true</static>
+      <pose>3.78000 0.00500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_216">
+      <static>true</static>
+      <pose>-0.89500 -0.04500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_217">
+      <static>true</static>
+      <pose>-0.12000 -0.04500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_218">
+      <static>true</static>
+      <pose>1.15500 -0.04500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.75000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.75000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_219">
+      <static>true</static>
+      <pose>2.35500 -0.04500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_220">
+      <static>true</static>
+      <pose>3.78000 -0.04500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_221">
+      <static>true</static>
+      <pose>-0.89500 -0.09500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_222">
+      <static>true</static>
+      <pose>0.05500 -0.09500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.45000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.45000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_223">
+      <static>true</static>
+      <pose>1.13000 -0.09500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.80000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.80000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_224">
+      <static>true</static>
+      <pose>2.35500 -0.09500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_225">
+      <static>true</static>
+      <pose>3.78000 -0.09500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_226">
+      <static>true</static>
+      <pose>-0.87000 -0.14500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.20000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_227">
+      <static>true</static>
+      <pose>0.05500 -0.14500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.45000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.45000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_228">
+      <static>true</static>
+      <pose>0.80500 -0.14500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_229">
+      <static>true</static>
+      <pose>1.48000 -0.14500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_230">
+      <static>true</static>
+      <pose>2.35500 -0.14500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_231">
+      <static>true</static>
+      <pose>3.78000 -0.14500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_232">
+      <static>true</static>
+      <pose>-0.84500 -0.19500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_233">
+      <static>true</static>
+      <pose>-0.07000 -0.19500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_234">
+      <static>true</static>
+      <pose>0.23000 -0.19500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_235">
+      <static>true</static>
+      <pose>0.80500 -0.19500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_236">
+      <static>true</static>
+      <pose>1.48000 -0.19500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_237">
+      <static>true</static>
+      <pose>2.38000 -0.19500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_238">
+      <static>true</static>
+      <pose>3.78000 -0.19500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_239">
+      <static>true</static>
+      <pose>-0.82000 -0.24500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_240">
+      <static>true</static>
+      <pose>-0.07000 -0.24500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_241">
+      <static>true</static>
+      <pose>0.23000 -0.24500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_242">
+      <static>true</static>
+      <pose>0.80500 -0.24500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_243">
+      <static>true</static>
+      <pose>1.48000 -0.24500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_244">
+      <static>true</static>
+      <pose>2.38000 -0.24500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_245">
+      <static>true</static>
+      <pose>3.80500 -0.24500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_246">
+      <static>true</static>
+      <pose>-0.94500 -0.29500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_247">
+      <static>true</static>
+      <pose>-0.82000 -0.29500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_248">
+      <static>true</static>
+      <pose>-0.09500 -0.29500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_249">
+      <static>true</static>
+      <pose>0.00500 -0.29500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_250">
+      <static>true</static>
+      <pose>0.23000 -0.29500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_251">
+      <static>true</static>
+      <pose>0.80500 -0.29500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_252">
+      <static>true</static>
+      <pose>1.48000 -0.29500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_253">
+      <static>true</static>
+      <pose>2.38000 -0.29500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_254">
+      <static>true</static>
+      <pose>3.80500 -0.29500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_255">
+      <static>true</static>
+      <pose>-0.94500 -0.34500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_256">
+      <static>true</static>
+      <pose>-0.82000 -0.34500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_257">
+      <static>true</static>
+      <pose>-0.09500 -0.34500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_258">
+      <static>true</static>
+      <pose>0.00500 -0.34500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_259">
+      <static>true</static>
+      <pose>0.23000 -0.34500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_260">
+      <static>true</static>
+      <pose>0.80500 -0.34500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_261">
+      <static>true</static>
+      <pose>1.48000 -0.34500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_262">
+      <static>true</static>
+      <pose>2.38000 -0.34500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_263">
+      <static>true</static>
+      <pose>3.83000 -0.34500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_264">
+      <static>true</static>
+      <pose>-0.94500 -0.39500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_265">
+      <static>true</static>
+      <pose>-0.82000 -0.39500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_266">
+      <static>true</static>
+      <pose>-0.07000 -0.39500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_267">
+      <static>true</static>
+      <pose>0.23000 -0.39500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_268">
+      <static>true</static>
+      <pose>1.13000 -0.39500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.80000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.80000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_269">
+      <static>true</static>
+      <pose>2.38000 -0.39500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_270">
+      <static>true</static>
+      <pose>3.83000 -0.39500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_271">
+      <static>true</static>
+      <pose>-0.82000 -0.44500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_272">
+      <static>true</static>
+      <pose>-0.04500 -0.44500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_273">
+      <static>true</static>
+      <pose>0.20500 -0.44500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_274">
+      <static>true</static>
+      <pose>0.98000 -0.44500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.50000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.50000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_275">
+      <static>true</static>
+      <pose>2.38000 -0.44500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_276">
+      <static>true</static>
+      <pose>3.83000 -0.44500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_277">
+      <static>true</static>
+      <pose>-0.82000 -0.49500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_278">
+      <static>true</static>
+      <pose>0.05500 -0.49500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.35000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.35000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_279">
+      <static>true</static>
+      <pose>2.38000 -0.49500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_280">
+      <static>true</static>
+      <pose>3.83000 -0.49500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_281">
+      <static>true</static>
+      <pose>-0.79500 -0.54500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_282">
+      <static>true</static>
+      <pose>-0.07000 -0.54500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_283">
+      <static>true</static>
+      <pose>2.38000 -0.54500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_284">
+      <static>true</static>
+      <pose>3.75500 -0.54500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_285">
+      <static>true</static>
+      <pose>-0.79500 -0.59500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_286">
+      <static>true</static>
+      <pose>-0.07000 -0.59500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_287">
+      <static>true</static>
+      <pose>2.40500 -0.59500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_288">
+      <static>true</static>
+      <pose>3.45500 -0.59500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.75000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.75000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_289">
+      <static>true</static>
+      <pose>-0.79500 -0.64500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_290">
+      <static>true</static>
+      <pose>-0.07000 -0.64500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_291">
+      <static>true</static>
+      <pose>2.40500 -0.64500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_292">
+      <static>true</static>
+      <pose>3.45500 -0.64500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.75000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.75000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_293">
+      <static>true</static>
+      <pose>-0.79500 -0.69500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_294">
+      <static>true</static>
+      <pose>-0.07000 -0.69500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_295">
+      <static>true</static>
+      <pose>1.65500 -0.69500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_296">
+      <static>true</static>
+      <pose>2.40500 -0.69500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_297">
+      <static>true</static>
+      <pose>3.13000 -0.69500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_298">
+      <static>true</static>
+      <pose>-0.77000 -0.74500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_299">
+      <static>true</static>
+      <pose>-0.07000 -0.74500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_300">
+      <static>true</static>
+      <pose>1.03000 -0.74500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_301">
+      <static>true</static>
+      <pose>1.43000 -0.74500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.60000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.60000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_302">
+      <static>true</static>
+      <pose>2.40500 -0.74500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_303">
+      <static>true</static>
+      <pose>3.13000 -0.74500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_304">
+      <static>true</static>
+      <pose>-0.77000 -0.79500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_305">
+      <static>true</static>
+      <pose>-0.07000 -0.79500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_306">
+      <static>true</static>
+      <pose>1.00500 -0.79500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.85000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.85000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_307">
+      <static>true</static>
+      <pose>1.68000 -0.79500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_308">
+      <static>true</static>
+      <pose>2.43000 -0.79500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_309">
+      <static>true</static>
+      <pose>3.13000 -0.79500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_310">
+      <static>true</static>
+      <pose>-0.77000 -0.84500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_311">
+      <static>true</static>
+      <pose>-0.07000 -0.84500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_312">
+      <static>true</static>
+      <pose>0.65500 -0.84500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_313">
+      <static>true</static>
+      <pose>1.68000 -0.84500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_314">
+      <static>true</static>
+      <pose>2.43000 -0.84500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_315">
+      <static>true</static>
+      <pose>3.13000 -0.84500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_316">
+      <static>true</static>
+      <pose>-0.77000 -0.89500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_317">
+      <static>true</static>
+      <pose>-0.04500 -0.89500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_318">
+      <static>true</static>
+      <pose>0.63000 -0.89500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_319">
+      <static>true</static>
+      <pose>1.70500 -0.89500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_320">
+      <static>true</static>
+      <pose>2.43000 -0.89500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_321">
+      <static>true</static>
+      <pose>3.13000 -0.89500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_322">
+      <static>true</static>
+      <pose>-0.77000 -0.94500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_323">
+      <static>true</static>
+      <pose>-0.04500 -0.94500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_324">
+      <static>true</static>
+      <pose>0.65500 -0.94500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_325">
+      <static>true</static>
+      <pose>1.70500 -0.94500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_326">
+      <static>true</static>
+      <pose>2.43000 -0.94500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_327">
+      <static>true</static>
+      <pose>2.93000 -0.94500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.50000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.50000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_328">
+      <static>true</static>
+      <pose>-0.77000 -0.99500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_329">
+      <static>true</static>
+      <pose>-0.04500 -0.99500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_330">
+      <static>true</static>
+      <pose>0.65500 -0.99500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_331">
+      <static>true</static>
+      <pose>1.70500 -0.99500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_332">
+      <static>true</static>
+      <pose>2.70500 -0.99500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.85000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.85000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_333">
+      <static>true</static>
+      <pose>-0.77000 -1.04500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_334">
+      <static>true</static>
+      <pose>-0.04500 -1.04500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_335">
+      <static>true</static>
+      <pose>0.63000 -1.04500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_336">
+      <static>true</static>
+      <pose>2.08000 -1.04500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.80000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.80000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_337">
+      <static>true</static>
+      <pose>-0.77000 -1.09500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_338">
+      <static>true</static>
+      <pose>-0.04500 -1.09500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_339">
+      <static>true</static>
+      <pose>0.65500 -1.09500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.05000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_340">
+      <static>true</static>
+      <pose>1.85500 -1.09500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.45000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.45000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_341">
+      <static>true</static>
+      <pose>-0.74500 -1.14500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_342">
+      <static>true</static>
+      <pose>-0.04500 -1.14500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_343">
+      <static>true</static>
+      <pose>0.48000 -1.14500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.40000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.40000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_344">
+      <static>true</static>
+      <pose>1.65500 -1.14500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_345">
+      <static>true</static>
+      <pose>-0.74500 -1.19500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_346">
+      <static>true</static>
+      <pose>0.08000 -1.19500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>1.10000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>1.10000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_347">
+      <static>true</static>
+      <pose>-0.54500 -1.24500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.95000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.95000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="occ_wall_348">
+      <static>true</static>
+      <pose>-0.59500 -1.29500 1.200 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.25000 0.05000 2.400</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.25000 0.05000 2.400</size></box></geometry>
+          <material><ambient>0.35 0.35 0.38 1</ambient><diffuse>0.45 0.45 0.48 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+  </world>
+</sdf>
