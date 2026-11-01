@@ -34,6 +34,10 @@ class FullMqttTransport(MqttTransport):
         except queue.Empty:
             return None
 
+    def payload_limit(self, topic):
+        # A WORKFLOW message carries every Robot step of a Mission; each inner COMMAND keeps the 4096-byte bound.
+        return full_protocol.WORKFLOW_MAX_BYTES if topic == self.topics['COMMAND'] else super().payload_limit(topic)
+
     def delivery_permitted(self, msg):
         if msg.topic != self.topics['COMMAND']:
             return True

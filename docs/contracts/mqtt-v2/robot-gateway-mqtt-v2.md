@@ -17,7 +17,7 @@ All topics live under `hsmibot/v2/robots/hsmibot/`:
 
 | Suffix | Direction | Type | QoS | MQTT 5 expiry |
 | --- | --- | --- | --- | --- |
-| `commands` | Backend → Robot | COMMAND | 1 | WAIT: remaining command time; navigation: 1 s on every 50 ms renewal |
+| `commands` | Backend → Robot | WORKFLOW (a Mission's COMMANDs) | 1 | 1 s; resent only until COMMAND_ACK |
 | `command-acks` | Robot → Backend | COMMAND_ACK | 1 | — |
 | `step-results` | Robot → Backend | STEP_RESULT | 1 | — |
 | `result-acks` | Backend → Robot | RESULT_ACK | 1 | 86400 s |
@@ -94,7 +94,13 @@ Success outputs (fixed keys, `null` when not measured):
   refused (`JOURNAL_NAMESPACE_MISMATCH`). Use a new state directory; never erase v1 evidence.
 - WAIT profile (C8 Gateway) accepts only WAIT commands and does not subscribe to `cancels`.
 - FULL profile (the single robot principal): one execution at a time of WAIT, MOVE_TO_POINT or an effect.
-  MOVE_TO_POINT stops 2 s after the last renewal; WAIT runs in the Gateway; READ_ENVIRONMENT, ANALYZE_VISION
+  The Backend sends a Mission's Robot steps together as `{schemaVersion:2,type:"WORKFLOW",robotId,missionId,
+  commands:[COMMAND...]}` (≤32 commands, ≤32768 bytes; each COMMAND unchanged and ≤4096 bytes). The Gateway
+  validates every COMMAND before queuing any, ACKs each, runs them strictly in order and reports one STEP_RESULT
+  per step; after a failed step the rest of that Mission fails with `PREVIOUS_STEP_FAILED` without running.
+  Another Mission is rejected while one is queued or running. MOVE_TO_POINT needs no Backend renewal: it ends at
+  its own `timeout_seconds` (`NAVIGATION_EXECUTION_TIMEOUT`) while the Gateway renews the local motor lease, and
+  its goal only has to be a FREE cell of the official map (Sync Now not required). WAIT runs in the Gateway; READ_ENVIRONMENT, ANALYZE_VISION
   PLAY_AUDIO and CAPTURE_MEDIA run in `robot_agent_effects` over `/full/effect_request` → `/full/effect_result`, admitted only
   when that node is the sole reader/writer and publishes nothing else. Effects need no renewal, fail with
   `EXECUTION_TIMEOUT` after their bound (READ_ENVIRONMENT duration + 5 s, ANALYZE_VISION timeout + 2 s,
@@ -109,10 +115,11 @@ Success outputs (fixed keys, `null` when not measured):
 
 ## Backend behavior
 
-- `POST /api/missions/{id}/start` runs the enabled steps in order (one robot command at a time); navigation needs
-  `MQTT_NAVIGATION_ENABLED=true` plus `MQTT_NAVIGATION_AUTHORITY_UNTIL` ≤24 h ahead.
-- `POST /api/missions/{id}/cancel` on dispatched navigation stops the lease, commits CANCEL_REQUESTED,
-  then publishes CANCEL every 500 ms for at most 10 s. `FAILED / CANCELED_BY_BACKEND` while
+- `POST /api/missions/{id}/start` runs the enabled steps in order; every Robot step up to the next CHECK_IF goes
+  out in one WORKFLOW message; navigation needs `MQTT_NAVIGATION_ENABLED=true` plus
+  `MQTT_NAVIGATION_AUTHORITY_UNTIL` ≤24 h ahead, checked once at start.
+- `POST /api/missions/{id}/cancel` commits CANCEL_REQUESTED, then publishes CANCEL for every sent, unfinished
+  command of the Mission every 500 ms for at most 10 s. `FAILED / CANCELED_BY_BACKEND` while
   CANCEL_REQUESTED becomes CANCELLED; any other failure stays FAILED; SUCCEEDED can win the race.
 - TELEMETRY is accepted only for `MQTT_ROBOT_DATABASE_ID`, monotonic `sequence` within one `bootId`;
   `GET /api/robots/{id}/status` and `GET /api/houses/{houseId}/robots/status` expose it, display-only.

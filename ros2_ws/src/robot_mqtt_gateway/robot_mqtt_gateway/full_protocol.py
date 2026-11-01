@@ -19,6 +19,9 @@ VISION_MODES = ('PERSON_DETECTION', 'FACE_DETECTION', 'FACE_RECOGNITION', 'MOTIO
 CONFIDENCE_MODES = ('PERSON_DETECTION', 'FACE_DETECTION')
 RECOGNITION = ('KNOWN', 'UNKNOWN', 'UNVERIFIED')
 AUDIO_BACKENDS = ('WONDERECHO_PRESET', 'ESPEAK_NG_ALSA')
+# One WORKFLOW message carries the Robot steps of a Mission (up to the next Backend CHECK_IF).
+WORKFLOW_MAX_COMMANDS = 32
+WORKFLOW_MAX_BYTES = 32768
 
 
 def topics(prefix):
@@ -26,6 +29,21 @@ def topics(prefix):
     root = value['COMMAND'].rsplit('/', 1)[0] + '/'
     value.update(CANCEL=root + 'cancels', TELEMETRY=root + 'telemetry', CONFIG_SYNC=root + 'config-sync/requests')
     return value
+
+
+def workflow_commands(value):
+    """The ordered COMMANDs of a WORKFLOW message; each one is validated exactly like a single COMMAND."""
+    if (not isinstance(value, dict) or set(value) != {'schemaVersion', 'type', 'robotId', 'missionId', 'commands'} or
+            value['type'] != 'WORKFLOW' or value['robotId'] != 'hsmibot' or
+            type(value['schemaVersion']) is not int or value['schemaVersion'] != 2 or
+            type(value['missionId']) is not int or not 0 < value['missionId'] <= MAX_ID or
+            not isinstance(value['commands'], list) or not 1 <= len(value['commands']) <= WORKFLOW_MAX_COMMANDS):
+        raise Rejected('INVALID_WORKFLOW')
+    commands = [validate(command, 'COMMAND') for command in value['commands']]
+    ids = [command['commandId'] for command in commands]
+    if any(command['missionId'] != value['missionId'] for command in commands) or ids != sorted(set(ids)):
+        raise Rejected('INVALID_WORKFLOW')
+    return commands
 
 
 def validate_cancel(value):
@@ -221,7 +239,7 @@ def navigation_output(out):
         raise Rejected('INVALID_NAVIGATION_SUCCESS')
 
 
-# kind: 'navigation' needs the Backend lease; 'wait' runs in the Gateway; 'effect' runs in robot_agent_effects.
+# kind: 'navigation' runs through Nav2 until its own timeout; 'wait' runs in the Gateway; 'effect' runs in robot_agent_effects.
 Action = namedtuple('Action', 'kind parameters seconds output')
 ACTIONS = {
     ('NAVIGATE', 'MOVE_TO_POINT'): Action('navigation', parameters, lambda p: p['timeout_seconds'], navigation_output),

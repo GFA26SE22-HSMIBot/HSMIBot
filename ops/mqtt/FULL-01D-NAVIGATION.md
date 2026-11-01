@@ -1,5 +1,10 @@
 # FULL-01D: opt-in Robot navigation profile
 
+> **Superseded in part (2026-11-01, simple dispatch):** the Backend no longer renews MOVE_TO_POINT every 50 ms
+> and the Gateway no longer expires navigation 2 s after the last renewal. The Backend sends a Mission's Robot
+> steps once in a `WORKFLOW` message (MQTT 5 expiry 1 s); the Gateway bounds navigation by `timeout_seconds`
+> and keeps renewing only the local motor lease below. See `docs/contracts/mqtt-v2/robot-gateway-mqtt-v2.md`.
+
 Robot-side implementation only. **No live NAVIGATE E2E has been verified.**
 No containers, ROS nodes, drivers, Gateway, Backend or physical devices were
 started by this change. Motor power remains disconnected. A separate explicit

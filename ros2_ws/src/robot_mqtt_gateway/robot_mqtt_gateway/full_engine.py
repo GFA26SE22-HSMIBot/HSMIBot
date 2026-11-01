@@ -1,16 +1,17 @@
 """FULL profile on the durable MQTT v2 transport/journal machinery.
 
-MOVE_TO_POINT needs the Backend's 50 ms renewal (lost after 2 s); WAIT runs in the Gateway and the
-non-motion effects in robot_agent_effects. One execution at a time, whatever its kind.
+The Backend sends a Mission's Robot steps together in one WORKFLOW message. They are queued in the
+journal and run one at a time in order; each reports its own STEP_RESULT. A failed step stops the rest
+of that Mission. WAIT runs in the Gateway, MOVE_TO_POINT through Nav2 (bounded by its timeout) and the
+non-motion effects in robot_agent_effects. A failed navigation stops its own Mission only: the next Mission
+clears the latch once Nav2 is idle.
 """
 
 import json
 
 from robot_mqtt_gateway import full_protocol
 from robot_mqtt_gateway.engine import Engine
-from robot_mqtt_gateway.protocol import Rejected, decode
-
-BACKEND_LEASE_SECONDS = 2.0
+from robot_mqtt_gateway.protocol import Rejected, canonical, decode
 
 
 class FullEngine(Engine):
@@ -20,7 +21,6 @@ class FullEngine(Engine):
     result_deadline_code = 'EXECUTION_RESULT_DEADLINE_EXCEEDED'
 
     def __init__(self, *args, **kwargs):
-        self.backend_seen = {}
         journal = args[1] if len(args) > 1 else kwargs['journal']
         uncertain = bool(journal.rows('RECEIVED', 'IN_FLIGHT'))
         super().__init__(*args, **kwargs)
@@ -39,6 +39,10 @@ class FullEngine(Engine):
         return full_protocol.action(command).seconds(command['input'])
 
     def dispatchable(self, row=None):
+        # Strict workflow order: only the oldest queued step may start, never a later one that happens to be ready.
+        oldest = self.journal.rows('RECEIVED', limit=1)
+        if row is not None and oldest and oldest[0]['id'] != row['id']:
+            return False
         # A canceled goal's worker must exit before another goal may start.
         if row is None or self.row_kind(row) == 'navigation':
             return self.ros.ready() and self.ros.idle()
@@ -58,8 +62,16 @@ class FullEngine(Engine):
                     type=command['stepType'], action=command['action'], params=params)
 
     def receive(self, topic, raw, qos, retained, epoch):
-        arrived = self.monotonic()
-        # Expiry wins over a delayed duplicate: never resume interrupted motion.
+        if topic == self.topics['COMMAND']:
+            envelope = decode(raw, limit=full_protocol.WORKFLOW_MAX_BYTES)
+            if envelope.get('type') == 'WORKFLOW':
+                # Validate every step before queuing any of them: all or nothing.
+                for command in full_protocol.workflow_commands(envelope):
+                    self.receive_one(topic, canonical(command), qos, retained, epoch)
+                return
+        self.receive_one(topic, raw, qos, retained, epoch)
+
+    def receive_one(self, topic, raw, qos, retained, epoch):
         self.fence_pending()
         if topic == self.topics['CANCEL']:
             self.cancel(raw, qos, retained)
@@ -67,7 +79,12 @@ class FullEngine(Engine):
         if topic == self.topics['COMMAND']:
             value = self.validate(decode(raw), 'COMMAND')
             old = self.journal.get(value['commandId'])
-            if not old and (self.ros.faulted or self.journal.rows('RECEIVED', 'IN_FLIGHT')):
+            # Steps of the same Mission queue behind each other; another Mission must wait for this one.
+            outstanding = self.journal.rows('RECEIVED', 'IN_FLIGHT')
+            busy = any(row['workflow'] != value['missionId'] for row in outstanding)
+            if not old and not outstanding and self.ros.faulted:
+                self.ros.clear_fault()  # the previous Mission already failed; do not block every later demo run
+            if not old and (self.ros.faulted or busy):
                 raise Rejected('FULL_EXECUTION_BUSY_OR_FAULTED')
         super().receive(topic, raw, qos, retained, epoch)
         if topic == self.topics['COMMAND']:
@@ -75,12 +92,9 @@ class FullEngine(Engine):
             if row and row['state'] == 'RECEIVED' and self.journal.canceled(row['id']):
                 # Never dispatched, so there is nothing to revoke.
                 Engine.failure(self, row, full_protocol.CANCELED_BY_BACKEND)
-            elif row and row['state'] in ('RECEIVED', 'IN_FLIGHT'):
-                # Persistence/ACK latency must not manufacture fresher authority.
-                self.backend_seen[row['id']] = arrived
 
     def cancel(self, raw, qos, retained):
-        # Stopping is always permitted: no authority, epoch or renewal check.
+        # Stopping is always permitted: no authority or epoch check.
         if self.closed:
             raise Rejected('GATEWAY_CLOSED')
         if qos != 1 or retained:
@@ -94,26 +108,30 @@ class FullEngine(Engine):
             self.ros.cancel(row['ros_step'])  # revoke motor authority before persistence
             Engine.failure(self, row, full_protocol.CANCELED_BY_BACKEND)
             self.started.pop(row['id'], None)
-            self.backend_seen.pop(row['id'], None)
 
     def failure(self, row, code):
+        current = self.journal.get(row['id'])
+        if current is None or current['state'] not in ('RECEIVED', 'IN_FLIGHT'):
+            return  # already reported
         # Revoke physical authority first, even if durable failure recording fails.
         # FullRos only latches a navigation fault when this row owns the navigation execution.
         self.ros.stop(row['ros_step'], fault=True)
         super().failure(row, code)
+        # The rest of this Mission's workflow never starts after a failed step.
+        reason = code if code == full_protocol.CANCELED_BY_BACKEND else 'PREVIOUS_STEP_FAILED'
+        for queued in self.journal.rows('RECEIVED'):
+            if queued['workflow'] == row['workflow'] and queued['id'] != row['id']:
+                Engine.failure(self, queued, reason)
+                self.started.pop(queued['id'], None)
 
     def fence_pending(self):
         super().fence_pending()
-        for row in self.journal.rows('RECEIVED', 'IN_FLIGHT'):
-            navigation = self.row_kind(row) == 'navigation'
-            seen = self.backend_seen.get(row['id'])
-            if navigation and (seen is None or self.monotonic() - seen >= BACKEND_LEASE_SECONDS):
-                self.failure(row, 'BACKEND_EXECUTION_LEASE_LOST')
-            elif row['state'] == 'IN_FLIGHT':
-                began = self.started.get(row['id'])
-                timeout = self.required_seconds(json.loads(row['command']))
-                if began is None or self.monotonic() - began >= timeout:
-                    self.failure(row, 'NAVIGATION_EXECUTION_TIMEOUT' if navigation else 'EXECUTION_TIMEOUT')
+        for row in self.journal.rows('IN_FLIGHT'):
+            began = self.started.get(row['id'])
+            timeout = self.required_seconds(json.loads(row['command']))
+            if began is None or self.monotonic() - began >= timeout:
+                navigation = self.row_kind(row) == 'navigation'
+                self.failure(row, 'NAVIGATION_EXECUTION_TIMEOUT' if navigation else 'EXECUTION_TIMEOUT')
 
     def success_output(self, row, value):
         command = json.loads(row['command'])
@@ -140,6 +158,9 @@ class FullEngine(Engine):
                                                 status='FAILED', output={}, error='INVALID_EFFECT_RESULT'))
 
     def tick(self):
+        if not self.journal.rows('RECEIVED', 'IN_FLIGHT'):
+            # Clock jumps (e.g. NTP stepping after boot) only matter during an execution: re-anchor while idle.
+            self.clock_origin = (self.clock(), self.monotonic())
         super().tick()
         if self.closed:
             return
@@ -149,11 +170,12 @@ class FullEngine(Engine):
         rows = self.journal.rows('IN_FLIGHT')
         if rows and self.row_kind(rows[0]) == 'navigation':
             row = rows[0]
-            # Recheck after result processing and before issuing any motor lease.
+            # Recheck after result processing and before issuing any motor lease. The Gateway renews the
+            # local motor lease itself until the step's own timeout; the motor bridge stops if this loop dies.
             with self.transport.gate:
                 self.fence_pending()
                 if self.journal.get(row['id'])['state'] == 'IN_FLIGHT':
-                    left = BACKEND_LEASE_SECONDS - (self.monotonic() - self.backend_seen[row['id']])
+                    left = self.required_seconds(json.loads(row['command'])) - (self.monotonic() - self.started[row['id']])
                     self.ros.renew(row['ros_step'], left)
 
     def close(self):

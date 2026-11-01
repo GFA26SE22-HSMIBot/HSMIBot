@@ -1,8 +1,8 @@
-"""Validated manual-sync snapshot consumed by the FULL navigation owner.
+"""Validated manual-sync snapshot (World Model) and the navigation target check.
 
-Backend keeps endpointKey -> pose resolution. This consumer verifies the frozen
-pose belongs to its actual applied World Model; it is not a second resolver and
-does not create a Nav2 goal. Zones are semantic metadata, not Nav2 costmap masks.
+Backend resolves endpointKey -> pose from its database; Sync Now is not required to
+navigate. A goal only needs to be a FREE cell of the pinned official map. Zones are
+semantic metadata, not Nav2 costmap masks.
 """
 
 from datetime import datetime
@@ -20,7 +20,6 @@ from robot_agent.start_pose import (
 )
 from robot_agent.world_model.models import MapModel, EndpointModel, ZoneModel, WorldPoint
 from robot_agent.world_model.store import WorldModelStore
-from robot_agent.world_model.zone_manager import ZoneManager
 
 HASH = re.compile(r'[a-f0-9]{64}\Z')
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z')
@@ -117,6 +116,18 @@ class LocalMap:
             raise ConfigurationError('WAYPOINT_INVALID') from None
 
 
+def target_permitted(local_map, params):
+    """A Backend-resolved goal must be a FREE cell of the pinned official map; never creates a goal itself."""
+    try:
+        if params.get('frame_id', 'map') != 'map' or not all(finite(params.get(k)) for k in ('x', 'y', 'yaw')):
+            return False
+        local_map.refresh()  # A disk/registry change must fence navigation, never silently switch maps.
+        local_map.point(params['x'], params['y'], free=True)
+        return True
+    except (ConfigurationError, ValueError, TypeError, AttributeError):
+        return False
+
+
 def polygon(raw, local_map, convex=False):
     if not isinstance(raw, list) or not 3 <= len(raw) <= 256:
         raise ConfigurationError('ZONE_INVALID')
@@ -211,22 +222,3 @@ class AppliedConfiguration:
                         endpoints.append(EndpointModel(item['id'], document['mapId'], item['name'], item['type'], item['x'], item['y'], yaw, 0.0))
         self.document, self.request, self.raw, self.local_map = document, dict(request), raw, local_map
         self.world_model = WorldModelStore(MapModel(document['mapId'], document['mapName'], str(document['configVersion'])), zones, endpoints, [])
-        self.zones = ZoneManager(self.world_model)
-        self.last_target_zone_id = None
-
-    def permits(self, params):
-        try:
-            self.local_map.compatible(self.document['configuration']['map'])
-            if params.get('frame_id', 'map') != 'map' or not all(finite(params.get(k)) for k in ('x', 'y', 'yaw')):
-                return False
-            x, y, yaw = (params[k] for k in ('x', 'y', 'yaw'))
-            found = any(math.isclose(e.position_x, x, rel_tol=0, abs_tol=1e-8) and
-                        math.isclose(e.position_y, y, rel_tol=0, abs_tol=1e-8) and
-                        abs(math.atan2(math.sin(e.orientation - yaw), math.cos(e.orientation - yaw))) <= 1e-8
-                        for e in self.world_model.endpoints)
-            if found:
-                zone = self.zones.update_pose(x, y)  # Actual semantic consumer uses the synchronized zones.
-                self.last_target_zone_id = None if zone is None else zone.zone_id
-            return found
-        except (ConfigurationError, ValueError, TypeError):
-            return False

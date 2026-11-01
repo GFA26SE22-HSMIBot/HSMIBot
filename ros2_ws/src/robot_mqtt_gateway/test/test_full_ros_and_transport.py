@@ -96,6 +96,12 @@ class FullRosTests(unittest.TestCase):
     def test_exact_owner_graph_admitted(self):
         self.assertTrue(self.ros.ready())
 
+    def test_navigation_readiness_needs_no_sync_now_store(self):
+        self.ros.configuration.world_model = None  # Backend resolved the goal; nothing was synchronized
+        self.assertTrue(self.ros.ready())
+        self.ros.configuration.syncing = True
+        self.assertFalse(self.ros.ready())
+
     def test_unverified_localization_blocks_goal_and_motor_lease_with_valid_graph(self):
         self.localization.ready.return_value = False
         self.assertTrue(self.ros.graph_ready())

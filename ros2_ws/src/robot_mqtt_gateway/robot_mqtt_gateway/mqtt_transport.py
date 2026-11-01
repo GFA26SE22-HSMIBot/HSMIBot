@@ -102,7 +102,7 @@ class MqttTransport:
                 if not self.delivery_permitted(msg):
                     client.ack(msg.mid, msg.qos)
                     return
-                if len(msg.payload) > 4096:
+                if len(msg.payload) > self.payload_limit(msg.topic):
                     client.ack(msg.mid, msg.qos)  # Invalid oversized payload; no application ACK.
                     return
                 self.events.put_nowait(self.delivery_event(msg, epoch))
@@ -113,6 +113,9 @@ class MqttTransport:
 
     def delivery_permitted(self, msg):
         return True
+
+    def payload_limit(self, topic):
+        return 4096
 
     def delivery_event(self, msg, epoch):
         return (msg.topic, bytes(msg.payload), msg.qos, msg.retain, msg.mid, epoch)

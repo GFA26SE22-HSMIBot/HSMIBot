@@ -99,6 +99,8 @@ class Authority:
             raise Rejected('STAGING_DISABLED')
         try:
             record = decode(private_file(cfg.authority_review_file), limit=16384)
+            # Obsolete since the Backend navigation lease was removed; tolerated in existing review files.
+            record.pop('backend_navigation_lease_verified', None)
             expected = dict(broker_host=cfg.broker_host, broker_port=cfg.broker_port,
                 topic_prefix=cfg.topic_prefix, robot_id='hsmibot', robot_username=cfg.username,
                 backend_username='hsmibot-backend-active', single_backend_acl_verified=True,
@@ -106,8 +108,7 @@ class Authority:
                 dds_wait_only_isolation_verified=True)
             if cfg.profile == 'full_navigation':
                 expected.pop('dds_wait_only_isolation_verified')
-                expected.update(dds_full_navigation_isolation_verified=True,
-                                backend_navigation_lease_verified=True)
+                expected.update(dds_full_navigation_isolation_verified=True)
             if set(record) != set(expected) | {'valid_until'}:
                 raise Rejected('AUTHORITY_REVIEW_REQUIRED')
             if any(type(record[key]) is not type(value) or record[key] != value

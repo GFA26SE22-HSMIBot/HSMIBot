@@ -262,42 +262,103 @@ class FullEngineTests(GatewayCase):
         self.assertEqual(len(self.ros.requests), 1)
         self.assertEqual(self.journal.get(1)['state'], 'IN_FLIGHT')
 
-    def test_backend_loss_fences_before_any_late_duplicate(self):
+    def test_navigation_needs_no_backend_renewal_and_ends_at_its_own_timeout(self):
         self.dispatch()
         leases = len(self.ros.leases)
-        self.clock.advance(2.01)
-        self.receive()
+        self.clock.advance(5)
         self.engine.tick()
-        self.assertEqual(len(self.ros.leases), leases)
+        self.assertEqual(self.journal.get(1)['state'], 'IN_FLIGHT')
+        self.assertGreater(len(self.ros.leases), leases, 'the Gateway renews the local motor lease itself')
+        self.assertLessEqual(self.ros.leases[-1][1], 5.0 + 1e-9)
+        self.clock.advance(5.01)
+        self.engine.tick()
+        self.assertEqual(json.loads(self.journal.get(1)['result'])['error'], 'NAVIGATION_EXECUTION_TIMEOUT')
         self.assertEqual(len(self.ros.requests), 1)
-        self.assertEqual(json.loads(self.journal.get(1)['result'])['error'], 'BACKEND_EXECUTION_LEASE_LOST')
 
-    def test_conflicting_duplicate_does_not_renew_backend_authority(self):
+    def test_conflicting_duplicate_is_rejected_and_changes_nothing(self):
         self.dispatch()
         self.clock.advance(1)
         with self.assertRaises(Rejected):
             self.receive(dict(self.cmd, input=dict(self.cmd['input'], x=4.0)))
-        self.clock.advance(1.01)
+        self.engine.tick()
+        self.assertEqual(self.journal.get(1)['state'], 'IN_FLIGHT')
+        self.assertEqual(len(self.ros.requests), 1)
+
+    def test_steps_of_the_same_mission_queue_and_run_in_order(self):
+        self.dispatch()
+        second = dict(self.cmd, commandId=2, missionStepId=4)
+        self.receive(second)
+        self.engine.tick()
+        self.assertEqual(self.journal.get(2)['state'], 'RECEIVED')
+        self.assertEqual(len(self.ros.requests), 1, 'never two executions at once')
+        self.engine.ros_result(canonical(self.success()))
         self.engine.tick()
         self.assertEqual(self.journal.get(1)['state'], 'RESULT')
+        self.assertEqual(len(self.ros.requests), 2)
+        self.assertEqual(self.journal.get(2)['state'], 'IN_FLIGHT')
 
-    def test_second_command_rejected_while_one_execution_owns_motion(self):
+    def test_a_failed_navigation_blocks_only_its_own_mission(self):
         self.dispatch()
-        with self.assertRaises(Rejected):
-            self.receive(dict(self.cmd, commandId=2, missionStepId=4))
-        self.assertIsNone(self.journal.get(2))
+        self.ros.faulted = True  # e.g. Nav2 aborted the goal
+        self.engine.failure(self.journal.get(1), 'NAV2_EXECUTION_FAILED')
+        self.ros.clear_fault = lambda: not setattr(self.ros, 'faulted', False)
+        nxt = dict(self.cmd, commandId=2, missionId=3, missionStepId=4)
+        self.receive(nxt)
+        self.assertEqual(self.journal.get(2)['state'], 'RECEIVED')
+        self.engine.tick()
+        self.assertEqual(len(self.ros.requests), 2)
 
-    def test_slow_durable_receipt_cannot_extend_backend_authority(self):
-        accept = self.journal.accept
-        def delayed(value):
-            row = accept(value)
-            self.clock.advance(2.01)
-            return row
-        self.journal.accept = delayed
+    def test_a_clock_step_while_idle_does_not_block_later_commands(self):
+        self.clock.wall += 3600  # NTP steps the wall clock after the Gateway started
+        self.cmd['expiresAt'] = command(self.clock)['expiresAt']
+        self.engine.tick()
         self.receive()
         self.engine.tick()
-        self.assertFalse(self.ros.requests)
-        self.assertEqual(json.loads(self.journal.get(1)['result'])['error'], 'BACKEND_EXECUTION_LEASE_LOST')
+        self.assertEqual(len(self.ros.requests), 1)
+
+    def test_another_mission_is_rejected_while_one_runs(self):
+        self.dispatch()
+        with self.assertRaises(Rejected):
+            self.receive(dict(self.cmd, commandId=2, missionId=99, missionStepId=4))
+        self.assertIsNone(self.journal.get(2))
+
+    def workflow(self, *commands, **changes):
+        value = dict(schemaVersion=2, type='WORKFLOW', robotId='hsmibot', missionId=commands[0]['missionId'],
+                     commands=list(commands))
+        value.update(changes)
+        return json.dumps(value, separators=(',', ':'))
+
+    def test_workflow_message_queues_every_step_and_acks_each(self):
+        wait = command(self.clock, commandId=2, missionStepId=4)
+        self.receive(raw=self.workflow(self.cmd, wait))
+        self.assertEqual([self.journal.get(i)['state'] for i in (1, 2)], ['RECEIVED', 'RECEIVED'])
+        self.assertEqual([ack['commandId'] for ack in self.published('COMMAND_ACK')], [1, 2])
+        # The Backend resends the same message until it sees the ACKs: no second execution.
+        self.receive(raw=self.workflow(self.cmd, wait))
+        self.engine.tick()
+        self.assertEqual(len(self.ros.requests), 1)
+        self.assertEqual(self.ros.requests[0]['action'], 'MOVE_TO_POINT')
+
+    def test_failed_step_stops_the_rest_of_the_workflow(self):
+        wait = command(self.clock, commandId=2, missionStepId=4)
+        self.receive(raw=self.workflow(self.cmd, wait))
+        self.engine.tick()
+        request = self.ros.requests[-1]
+        self.engine.ros_result(canonical(dict(workflow_id=request['workflow_id'], step_id=request['step_id'],
+            status='FAILED', output={}, error='NAV2_EXECUTION_FAILED')))
+        self.engine.tick()
+        self.assertEqual(json.loads(self.journal.get(1)['result'])['error'], 'NAV2_EXECUTION_FAILED')
+        self.assertEqual(json.loads(self.journal.get(2)['result'])['error'], 'PREVIOUS_STEP_FAILED')
+        self.assertEqual(len(self.ros.requests), 1)
+
+    def test_invalid_workflow_queues_nothing(self):
+        wait = command(self.clock, commandId=2, missionStepId=4)
+        for raw in (self.workflow(self.cmd, dict(wait, missionId=7)), self.workflow(wait, self.cmd),
+                    self.workflow(self.cmd, extra=1), self.workflow(self.cmd, dict(wait, action='PATROL'))):
+            with self.assertRaises(Rejected):
+                self.receive(raw=raw)
+        self.assertIsNone(self.journal.get(1))
+        self.assertFalse(self.transport.publications)
 
     def test_mqtt_disconnect_revokes_and_reconnect_does_not_resume(self):
         self.dispatch()
@@ -405,6 +466,24 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(execution.poll(), (True, None))
         self.assertTrue(execution.faulted)
 
+    def test_fault_clears_only_once_the_worker_has_ended(self):
+        entered, release = threading.Event(), threading.Event()
+        def move(**_kwargs):
+            entered.set()
+            release.wait(1)
+            return SimpleNamespace(success=False)
+        execution = NavigationExecution(SimpleNamespace(move_to_point=move, cancel_current_goal=Mock(), close=Mock()))
+        execution.start({})
+        self.assertTrue(entered.wait(1))
+        execution.cancel()
+        self.assertFalse(execution.clear_fault(), 'a running goal worker keeps the latch')
+        release.set()
+        execution.thread.join(1)
+        execution.poll()
+        self.assertTrue(execution.clear_fault())
+        execution.start({})  # usable again for the next Mission
+        execution.thread.join(1)
+
 
 class ProfileTests(GatewayCase):
     def test_examples_disabled_and_config_inspection_is_offline(self):
@@ -420,19 +499,20 @@ class ProfileTests(GatewayCase):
             with self.assertRaises(Rejected), owner_lock(path):
                 pass
 
-    def test_full_authority_requires_lease_review_and_rechecks_revocation(self):
+    def test_full_authority_review_rechecks_revocation_and_tolerates_the_retired_lease_key(self):
         config = replace(self.config, profile='full_navigation')
         row = json.loads((ROOT / 'ops/mqtt/authority-full-review.json.example').read_text())
+        self.assertNotIn('backend_navigation_lease_verified', row)
         row.update(broker_host=config.broker_host, valid_until=self.cmd['expiresAt'])
         for key in ('single_backend_acl_verified', 'retained_messages_disabled',
-                    'canonical_database_preserved', 'dds_full_navigation_isolation_verified',
-                    'backend_navigation_lease_verified'):
+                    'canonical_database_preserved', 'dds_full_navigation_isolation_verified'):
             row[key] = True
         path = Path(config.authority_review_file)
-        path.write_text(json.dumps(row))
-        path.chmod(0o600)
-        authority = Authority(config, clock=lambda: self.clock.wall).load()
-        self.assertTrue(authority.permits())
+        for record in (row, dict(row, backend_navigation_lease_verified=True)):  # existing Pi files keep working
+            path.write_text(json.dumps(record))
+            path.chmod(0o600)
+            authority = Authority(config, clock=lambda: self.clock.wall).load()
+            self.assertTrue(authority.permits())
         path.unlink()
         self.assertFalse(authority.permits())
 

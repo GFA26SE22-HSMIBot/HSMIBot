@@ -1,6 +1,6 @@
 """Explicit manual requests only: authenticated HTTPS, durable local state and idle apply.
 
-Runs inside the existing FULL Gateway. HTTP work stays off its 50 ms lease loop.
+Runs inside the existing FULL Gateway. HTTP work stays off its 50 ms engine loop.
 No ROS/motor imports, no latest-version polling and no writes to tracked configs.
 """
 
@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 import urllib.error
 import urllib.request
 
-from robot_agent.configuration import AppliedConfiguration, ConfigurationError, LocalMap, HASH, UUID, MAX_BYTES, decode, identifier, keys
+from robot_agent.configuration import AppliedConfiguration, ConfigurationError, LocalMap, HASH, UUID, MAX_BYTES, decode, identifier, keys, target_permitted
 from robot_mqtt_gateway.config import private_file
 
 TERMINAL = ('APPLIED', 'SYNC_FAILED', 'MAP_MISMATCH')
@@ -199,7 +199,13 @@ class RuntimeConfiguration:
         return None if self.active is None else self.active.world_model
 
     def navigation_permitted(self, params):
-        return self.active is not None and not self.syncing and self.active.permits(params)
+        # Sync Now is not required: the target only has to be FREE on the official map. Never during an apply.
+        if self.syncing:
+            return False
+        try:
+            return target_permitted(self.map(), params)
+        except ConfigurationError:
+            return False
 
     def receipt(self, request, status, code=None):
         return dict(robotId=request['robotId'], requestId=request['requestId'], configVersion=request['configVersion'],
@@ -254,12 +260,18 @@ class RuntimeConfiguration:
 
 
 class UnconfiguredRuntime:
-    """Missing configuration blocks navigation, while diagnostics/effects remain available."""
-    def __init__(self):
+    """No Backend config-sync settings: navigation still checks the official map; effects stay available."""
+    def __init__(self, local_map=None):
         self.gate = threading.RLock()
         self.syncing = False
-    def navigation_permitted(self, _params):
-        return False
+        self.local_map = local_map
+    def navigation_permitted(self, params):
+        try:
+            if self.local_map is None:
+                self.local_map = LocalMap()
+            return target_permitted(self.local_map, params)
+        except ConfigurationError:
+            return False
     @property
     def applied_version(self):
         return None

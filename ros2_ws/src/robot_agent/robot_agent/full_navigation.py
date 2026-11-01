@@ -58,6 +58,13 @@ class NavigationExecution:
         with self.lock:
             return self.thread is None and not self.confirming
 
+    def clear_fault(self):
+        """Clears the failure latch only when no goal worker or cancel confirmation is still running."""
+        with self.lock:
+            if self.thread is None and not self.confirming:
+                self.faulted = False
+            return not self.faulted
+
     def stop_cleanly(self):
         """Backend CANCEL after the caller revoked the motor lease.
 
