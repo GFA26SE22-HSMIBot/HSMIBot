@@ -3,8 +3,9 @@
 The Backend sends a Mission's Robot steps together in one WORKFLOW message. They are queued in the
 journal and run one at a time in order; each reports its own STEP_RESULT. A failed step stops the rest
 of that Mission. WAIT runs in the Gateway, MOVE_TO_POINT through Nav2 (bounded by its timeout) and the
-non-motion effects in robot_agent_effects. A failed navigation stops its own Mission only: the next Mission
-clears the latch once Nav2 is idle.
+non-motion effects in robot_agent_effects. PATROL_ZONE is one step that drives each leg through Nav2 and runs
+its stop effects in robot_agent_effects, one at a time. A failed navigation stops its own Mission only: the
+next Mission clears the latch once Nav2 is idle.
 """
 
 import json
@@ -44,15 +45,17 @@ class FullEngine(Engine):
         if row is not None and oldest and oldest[0]['id'] != row['id']:
             return False
         # A canceled goal's worker must exit before another goal may start.
-        if row is None or self.row_kind(row) == 'navigation':
-            return self.ros.ready() and self.ros.idle()
-        return self.ros.local_ready(self.row_kind(row))
+        kind = None if row is None else self.row_kind(row)
+        if kind in (None, 'navigation', 'patrol'):
+            return self.ros.ready() and self.ros.idle() and (kind != 'patrol' or self.ros.effects_ready())
+        return self.ros.local_ready(kind)
 
     def isolation_lost(self, row=None):
         # The execution's own failure latch must not relabel its actual Nav2 result.
-        if row is None or self.row_kind(row) == 'navigation':
-            return not self.ros.graph_ready()
-        return self.row_kind(row) == 'effect' and not self.ros.effects_ready()
+        kind = None if row is None else self.row_kind(row)
+        if kind in (None, 'navigation', 'patrol'):
+            return not self.ros.graph_ready() or (kind == 'patrol' and not self.ros.effects_ready())
+        return kind == 'effect' and not self.ros.effects_ready()
 
     def request(self, row):
         command = json.loads(row['command'])
@@ -130,7 +133,7 @@ class FullEngine(Engine):
             began = self.started.get(row['id'])
             timeout = self.required_seconds(json.loads(row['command']))
             if began is None or self.monotonic() - began >= timeout:
-                navigation = self.row_kind(row) == 'navigation'
+                navigation = self.row_kind(row) in ('navigation', 'patrol')
                 self.failure(row, 'NAVIGATION_EXECUTION_TIMEOUT' if navigation else 'EXECUTION_TIMEOUT')
 
     def success_output(self, row, value):
@@ -152,6 +155,8 @@ class FullEngine(Engine):
                 command = json.loads(rows[0]['command'])
                 if self.kind(command) == 'effect':
                     result = dict(result, output=full_protocol.compact(command, result['output']))
+                elif self.kind(command) == 'patrol':
+                    full_protocol.patrol_output(result['output'])  # built from already compacted stop effects
             return full_protocol.canonical(result)
         except (Rejected, KeyError, TypeError):
             return full_protocol.canonical(dict(workflow_id=result.get('workflow_id'), step_id=result.get('step_id'),
@@ -168,7 +173,7 @@ class FullEngine(Engine):
         if isinstance(result, dict):
             self.ros_result(self.bounded(result))
         rows = self.journal.rows('IN_FLIGHT')
-        if rows and self.row_kind(rows[0]) == 'navigation':
+        if rows and self.row_kind(rows[0]) in ('navigation', 'patrol'):
             row = rows[0]
             # Recheck after result processing and before issuing any motor lease. The Gateway renews the
             # local motor lease itself until the step's own timeout; the motor bridge stops if this loop dies.
