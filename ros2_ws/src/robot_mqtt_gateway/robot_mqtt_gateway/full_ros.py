@@ -10,6 +10,8 @@ import time
 import uuid
 
 from robot_agent.full_navigation import NavigationExecution
+from robot_mqtt_gateway import full_protocol
+from robot_mqtt_gateway.protocol import Rejected
 
 EFFECT_REQUEST = '/full/effect_request'
 EFFECT_RESULT = '/full/effect_result'
@@ -32,12 +34,29 @@ def execution_mode():
     return 'simulation' if value == 'simulation' else 'real'
 
 
+class Patrol:
+    """A PATROL_ZONE step: Nav2 legs and, at each stop, READ_ENVIRONMENT then the person check; one at a time."""
+
+    def __init__(self, value):
+        self.value, self.params = value, value['params']
+        self.route = full_protocol.patrol_route(self.params)
+        self.effect_seconds = full_protocol.patrol_effect_seconds(self.params)
+        self.leg = 0  # the leg in progress, or the stop it reached
+        self.stops, self.environment = [], None
+
+    @property
+    def step(self):
+        return self.value['step_id']
+
+
 class FullRos:
     def __init__(self, node, string_type, adapter, localization=None, configuration=None):
         self.node, self.string_type = node, string_type
         self.execution = NavigationExecution(adapter)
         self.active = None
         self.admitted_model = None
+        # PATROL_ZONE owns the navigation execution and the effects agent until it reports; one stop result waits here.
+        self.patrol = self.patrol_result = None
         self.sequence = 0
         self.session = uuid.uuid4().hex
         self.status = {}
@@ -107,7 +126,8 @@ class FullRos:
             return False
 
     def local_ready(self, kind):
-        if self.faulted or self.configuration.syncing or self.active is not None or self.local is not None or not self.execution.idle():
+        if (self.faulted or self.configuration.syncing or self.active is not None or self.local is not None
+                or self.patrol is not None or not self.execution.idle()):
             return False
         return kind == 'wait' or self.effects_ready()
 
@@ -187,15 +207,117 @@ class FullRos:
             if kind == 'effect':
                 self.effects.publish(self.string_type(data=json.dumps(value, allow_nan=False, separators=(',', ':'))))
             return
-        if not self.ready() or self.active is not None or self.local is not None or not self.configuration.navigation_permitted(value['params']):
+        if value.get('action') == 'PATROL_ZONE':
+            params = value['params']
+            # Every leg is admitted before the robot moves at all; each is checked again when it starts.
+            if (not self.ready() or not self.idle() or self.active is not None or not self.effects_ready() or
+                    not all(self.configuration.navigation_permitted(full_protocol.patrol_leg(params, point))
+                            for point in params['waypoints'])):
+                raise RuntimeError('FULL_ADMISSION_FAILED')
+            self.patrol = Patrol(value)
+            self._start_leg()
+            return
+        if (not self.ready() or self.active is not None or self.local is not None or self.patrol is not None or
+                not self.configuration.navigation_permitted(value['params'])):
             raise RuntimeError('FULL_ADMISSION_FAILED')
         self.active = value
         self.admitted_model = self.configuration.world_model
         self.execution.start(value['params'])
 
+    def _start_leg(self):
+        patrol = self.patrol
+        leg = full_protocol.patrol_leg(patrol.params, patrol.route[patrol.leg])
+        self.active = dict(patrol.value, params=leg)
+        self.admitted_model = self.configuration.world_model
+        self.execution.start(leg)
+
+    def _start_effect(self, action):
+        """A stop effect under its own step_id, so the effects agent and EFFECT_CANCEL address only this read."""
+        patrol = self.patrol
+        point = patrol.params['waypoints'][patrol.leg]
+        params = (full_protocol.patrol_environment(patrol.params) if action == 'READ_ENVIRONMENT'
+                  else full_protocol.patrol_vision(patrol.params, point))
+        value = dict(workflow_id=patrol.value['workflow_id'], step_id='%s:stop%d:%s' % (patrol.step, patrol.leg, action),
+                     type='SENSE_AND_DETECT', action=action, params=params)
+        self.local, self.local_started, self.effect_result = value, time.monotonic(), None
+        self.effects.publish(self.string_type(data=json.dumps(value, allow_nan=False, separators=(',', ':'))))
+
+    @staticmethod
+    def _stop_output(request, result):
+        """The bounded output of a stop effect, or None when it failed, timed out or is unusable."""
+        if not isinstance(result, dict) or result.get('status') != 'SUCCEEDED':
+            return None
+        try:
+            return full_protocol.compact(dict(action=request['action'], input=request['params']), result.get('output'))
+        except Rejected:
+            return None
+
+    def _end_patrol(self, status, output=None, error=None):
+        value, self.patrol = self.patrol.value, None
+        return dict(workflow_id=value['workflow_id'], step_id=value['step_id'], status=status,
+                    output={} if output is None else output, error=error)
+
+    def _next_leg(self):
+        patrol = self.patrol
+        patrol.leg += 1
+        if patrol.leg == len(patrol.route):
+            stops = patrol.stops
+            return self._end_patrol('SUCCEEDED', dict(action='PATROL_ZONE', stops=stops,
+                                                      person_detected=any(bool(stop['person_count']) for stop in stops)))
+        leg = full_protocol.patrol_leg(patrol.params, patrol.route[patrol.leg])
+        with self.configuration.gate:
+            if not self.ready() or not self.execution.idle() or not self.configuration.navigation_permitted(leg):
+                return self._end_patrol('FAILED', error='PATROL_NAVIGATION_NOT_READY')
+            try:
+                self._start_leg()
+            except RuntimeError:
+                self.active = None
+                return self._end_patrol('FAILED', error='PATROL_NAVIGATION_NOT_READY')
+        return None
+
+    def _poll_patrol(self):
+        patrol, local = self.patrol, self.local
+        if local is not None:
+            reading = local['action'] == 'READ_ENVIRONMENT'
+            result = self.effect_result
+            if result is None:
+                # A lost or stuck read only loses that reading; the patrol goes on.
+                if time.monotonic() - self.local_started < patrol.effect_seconds[0 if reading else 1]:
+                    return None
+                self._abandon_local()
+            else:
+                self.local = self.effect_result = None
+            output = self._stop_output(local, result)
+            if reading:
+                patrol.environment = output
+                self._start_effect('ANALYZE_VISION')
+                return None
+            patrol.stops.append(full_protocol.patrol_stop(patrol.environment, output))
+            patrol.environment = None
+            return self._next_leg()
+        done, result = self.execution.poll()
+        if not done or self.active is None:
+            return None
+        if result is None or not result.success:
+            outcome = self._end_patrol('FAILED', error='NAV2_EXECUTION_FAILED')
+            self.stop(fault=True)
+            return outcome
+        # Arrived: no motor authority while the robot stands at an Endpoint.
+        self.lease.publish(self.string_type(data='{}'))
+        self.active = None
+        if patrol.leg < len(patrol.params['waypoints']):
+            self._start_effect('READ_ENVIRONMENT')
+            return None
+        return self._next_leg()  # back at the first Endpoint
+
     def renew(self, step, backend_left):
         # Admission validated the read-only map and frozen target. Idle-only swaps are
         # fenced by pointer identity here: no disk/hash/HTTPS work in the lease loop.
+        if self.patrol is not None and self.patrol.step == step:
+            if self.active is None:
+                return  # standing at an Endpoint: no goal, no motor authority
+            if not self.ready() or self.configuration.world_model is not self.admitted_model:
+                self.patrol_result = self._end_patrol('FAILED', error='PATROL_NAVIGATION_NOT_READY')
         if (self.active is None or self.active['step_id'] != step or not self.ready() or
                 self.configuration.world_model is not self.admitted_model):
             self.stop(step, fault=True)
@@ -216,6 +338,11 @@ class FullRos:
                 dict(workflow_id=local['workflow_id'], step_id=local['step_id']), separators=(',', ':'))))
 
     def stop(self, step=None, fault=False):
+        if self.patrol is not None and (step is None or self.patrol.step == step):
+            # The patrol step is over: its stop effect and its leg end with it.
+            self.patrol = None
+            if self.local is not None:
+                self._abandon_local()
         if self.local is not None and (step is None or self.local['step_id'] == step):
             self._abandon_local()
             if step is not None:
@@ -229,6 +356,11 @@ class FullRos:
 
     def cancel(self, step):
         """Backend CANCEL: zero the motor lease now, then request Nav2 cancellation."""
+        if self.patrol is not None and self.patrol.step == step:
+            self.patrol = None
+            if self.local is not None:
+                self._abandon_local()  # standing at an Endpoint: no goal to stop
+                return
         if self.local is not None and self.local['step_id'] == step:
             # A sensor read or phrase cannot be interrupted; evidence capture stops; late results are unowned.
             self._abandon_local()
@@ -240,13 +372,18 @@ class FullRos:
         self.active = None
 
     def idle(self):
-        return self.execution.idle() and self.local is None
+        return self.execution.idle() and self.local is None and self.patrol is None
 
     def clear_fault(self):
         """A new Mission may run once the previous Nav2 execution has really ended (motor lease already zeroed)."""
-        return self.active is None and self.local is None and self.execution.clear_fault()
+        return self.active is None and self.local is None and self.patrol is None and self.execution.clear_fault()
 
     def poll(self):
+        if self.patrol_result is not None:
+            result, self.patrol_result = self.patrol_result, None
+            return result
+        if self.patrol is not None:
+            return self._poll_patrol()
         local = self.local
         if local is not None:
             if local['type'] == 'CONDITION':

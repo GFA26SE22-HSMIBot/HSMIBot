@@ -4,7 +4,7 @@ Canonical machine schema: [mqtt-v2.schema.json](mqtt-v2.schema.json), byte-ident
 `docs/mqtt-v2.schema.json` (`snapshot.sha256`). v2 replaces v1 entirely: the Backend Mission-only runtime
 no longer has WorkflowRun/StepRun, so v1 messages are invalid on both sides. Scope: one robot, one
 canonical Backend database, sequential multi-step Missions using CONDITION/WAIT (1 s),
-NAVIGATE/MOVE_TO_POINT, READ_ENVIRONMENT, ANALYZE_VISION, PLAY_AUDIO and CAPTURE_MEDIA.
+NAVIGATE/MOVE_TO_POINT, NAVIGATE/PATROL_ZONE, READ_ENVIRONMENT, ANALYZE_VISION, PLAY_AUDIO and CAPTURE_MEDIA.
 
 ## Connection and authority
 
@@ -54,6 +54,7 @@ wrong version/robot/type/topic are invalid. JSON null and a missing field are di
 | --- | --- |
 | COMMAND (WAIT) | `stepType:"CONDITION"`, `action:"WAIT"`, `input:{"duration_seconds":1}`, `expiresAt` RFC3339 UTC |
 | COMMAND (navigation) | `stepType:"NAVIGATE"`, `action:"MOVE_TO_POINT"`, `input:{x,y,yaw,timeout_seconds,frame_id:"map",max_speed}`, `expiresAt` |
+| COMMAND (PATROL_ZONE) | `stepType:"NAVIGATE"`, `input:{waypoints[1..16 of {x,y,yaw,media_id}], leg_timeout_seconds 1..120, max_speed ≤0.2, frame_id:"map", sensors[1..4], person:{timeout_seconds 1..30, min_confidence 0..1, max_age_seconds 1..10, capture_seconds 1..10}}`; media IDs distinct, reserved by the Backend, one per waypoint |
 | COMMAND (READ_ENVIRONMENT) | `stepType:"SENSE_AND_DETECT"`, `input:{sensors[1..4 unique of SMOKE,TEMPERATURE,HUMIDITY,AIR_QUALITY], duration_seconds?1..60, sample_interval_ms 100..10000}` |
 | COMMAND (ANALYZE_VISION) | `stepType:"SENSE_AND_DETECT"`, `input:{mode PERSON_DETECTION\|FACE_DETECTION\|FACE_RECOGNITION\|MOTION, timeout_seconds 1..30, min_confidence? (detection modes), max_age_seconds? 1..10}` |
 | COMMAND (PLAY_AUDIO) | `stepType:"EXECUTE_ACTION"`, `input:{mode:"TTS", content 1..200}` (no verified SIREN sound) |
@@ -80,6 +81,7 @@ Success outputs (fixed keys, `null` when not measured):
 | --- | --- |
 | WAIT | `{"duration_seconds":1}` |
 | MOVE_TO_POINT | `{"action":"MOVE_TO_POINT"}` |
+| PATROL_ZONE | `{action, person_detected, stops}`; `stops` has one `{smoke, temperature, humidity, air_quality_raw, person_count, media_id}` per waypoint in order (`null` where that read failed); `media_id` only where `person_count > 0`, and `person_detected` is true exactly when some stop has a person |
 | READ_ENVIRONMENT | `{action, sensors, sample_count, smoke, temperature, humidity, air_quality_raw}`: raw MQ2/MQ135 ADC and DHT22 maxima, not calibrated units |
 | ANALYZE_VISION | `{action, mode, detected, count, max_confidence, recognition_status, person_id, unknown_person}`; FACE_RECOGNITION is experimental, never liveness-verified |
 | PLAY_AUDIO | `{action, mode:"TTS", backend: WONDERECHO_PRESET\|ESPEAK_NG_ALSA}` |
@@ -100,7 +102,14 @@ Success outputs (fixed keys, `null` when not measured):
   per step; after a failed step the rest of that Mission fails with `PREVIOUS_STEP_FAILED` without running.
   Another Mission is rejected while one is queued or running. MOVE_TO_POINT needs no Backend renewal: it ends at
   its own `timeout_seconds` (`NAVIGATION_EXECUTION_TIMEOUT`) while the Gateway renews the local motor lease, and
-  its goal only has to be a FREE cell of the official map (Sync Now not required). WAIT runs in the Gateway; READ_ENVIRONMENT, ANALYZE_VISION
+  its goal only has to be a FREE cell of the official map (Sync Now not required). PATROL_ZONE is one step: the
+  Gateway drives to every waypoint in order and then back to the first (one waypoint is visited once), each leg a
+  Nav2 goal with `leg_timeout_seconds` admitted again before it starts (`PATROL_NAVIGATION_NOT_READY`). At every
+  waypoint the motor lease is zeroed and two effects run in turn: one READ_ENVIRONMENT sample (5 s) and a
+  PERSON_DETECTION watch that captures one BEST_SHOT JPEG to that waypoint's `media_id` (timeout + 2 + capture + 40 s).
+  A failed or late read only nulls that reading; a failed leg fails the step (`NAV2_EXECUTION_FAILED`, latches like
+  MOVE_TO_POINT). The step bound is legs × `leg_timeout_seconds` + waypoints × both effect bounds
+  (`NAVIGATION_EXECUTION_TIMEOUT`); nothing else runs and Sync Now cannot apply meanwhile. WAIT runs in the Gateway; READ_ENVIRONMENT, ANALYZE_VISION
   PLAY_AUDIO and CAPTURE_MEDIA run in `robot_agent_effects` over `/full/effect_request` → `/full/effect_result`, admitted only
   when that node is the sole reader/writer and publishes nothing else. Effects need no renewal, fail with
   `EXECUTION_TIMEOUT` after their bound (READ_ENVIRONMENT duration + 5 s, ANALYZE_VISION timeout + 2 s,

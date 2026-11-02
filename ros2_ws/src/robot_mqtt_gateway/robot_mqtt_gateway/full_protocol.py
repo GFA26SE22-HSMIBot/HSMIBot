@@ -107,6 +107,10 @@ def environment_parameters(value):
     return dict(value)
 
 
+def environment_seconds(params):
+    return params.get('duration_seconds', 0) + 5
+
+
 EVIDENCE_MODES = ('BEST_SHOT',)
 EVIDENCE_MAX_SECONDS = 10
 EVIDENCE_MAX_IMAGES = 3
@@ -239,14 +243,114 @@ def navigation_output(out):
         raise Rejected('INVALID_NAVIGATION_SUCCESS')
 
 
-# kind: 'navigation' runs through Nav2 until its own timeout; 'wait' runs in the Gateway; 'effect' runs in robot_agent_effects.
+PATROL_MAX_STOPS = 16
+PATROL_STOP = ('smoke', 'temperature', 'humidity', 'air_quality_raw', 'person_count', 'media_id')
+# One environment sample per stop: the interval never applies, the effect budget is 5 s.
+PATROL_SAMPLE_INTERVAL_MS = 500
+
+
+def patrol_leg(params, point):
+    """The MOVE_TO_POINT goal driving to one patrol waypoint."""
+    return parameters(dict(x=point['x'], y=point['y'], yaw=point['yaw'], timeout_seconds=params['leg_timeout_seconds'],
+                           frame_id='map', max_speed=params['max_speed']))
+
+
+def patrol_environment(params):
+    return environment_parameters(dict(sensors=params['sensors'], sample_interval_ms=PATROL_SAMPLE_INTERVAL_MS))
+
+
+def patrol_vision(params, point):
+    """The person check at one stop: a seen person is captured as one BEST_SHOT image to that stop's media_id."""
+    person = params['person']
+    return vision_parameters(dict(
+        mode='PERSON_DETECTION', timeout_seconds=person['timeout_seconds'], min_confidence=person['min_confidence'],
+        max_age_seconds=person['max_age_seconds'],
+        on_detect=dict(capture_mode='BEST_SHOT', duration_seconds=person['capture_seconds'], max_images=1,
+                       media_ids=[point['media_id']])))
+
+
+def patrol_route(params):
+    """Every waypoint in order, then back to the first one; a single waypoint is visited once."""
+    points = params['waypoints']
+    return points + points[:1] if len(points) > 1 else list(points)
+
+
+def patrol_effect_seconds(params):
+    return (environment_seconds(patrol_environment(params)),
+            vision_seconds(patrol_vision(params, params['waypoints'][0])))
+
+
+def patrol_seconds(params):
+    # The Backend uses the same budget: every leg, then the two effects at every stop.
+    return (len(patrol_route(params)) * params['leg_timeout_seconds']
+            + len(params['waypoints']) * sum(patrol_effect_seconds(params)))
+
+
+def patrol_parameters(value):
+    """PATROL_ZONE input: Endpoint poses in patrol order, each with the image the Backend reserved for that stop."""
+    _fields(value, ('waypoints', 'leg_timeout_seconds', 'max_speed', 'frame_id', 'sensors', 'person'), (),
+            'INVALID_PATROL_PARAMETERS')
+    points = value['waypoints']
+    if (not isinstance(points, list) or not 1 <= len(points) <= PATROL_MAX_STOPS or value['frame_id'] != 'map'
+            or not _sensors(value['sensors'])):
+        raise Rejected('INVALID_PATROL_PARAMETERS')
+    _fields(value['person'], ('timeout_seconds', 'min_confidence', 'max_age_seconds', 'capture_seconds'), (),
+            'INVALID_PATROL_PARAMETERS')
+    for point in points:
+        _fields(point, ('x', 'y', 'yaw', 'media_id'), (), 'INVALID_PATROL_PARAMETERS')
+        try:
+            patrol_leg(value, point)
+            patrol_vision(value, point)
+        except Rejected:
+            raise Rejected('INVALID_PATROL_PARAMETERS') from None
+    if len({point['media_id'] for point in points}) != len(points):
+        raise Rejected('INVALID_PATROL_PARAMETERS')
+    return dict(value)
+
+
+def patrol_output(out):
+    _fields(out, ('action', 'person_detected', 'stops'), code='INVALID_PATROL_SUCCESS')
+    stops = out['stops']
+    if (out['action'] != 'PATROL_ZONE' or type(out['person_detected']) is not bool or not isinstance(stops, list)
+            or not 1 <= len(stops) <= PATROL_MAX_STOPS):
+        raise Rejected('INVALID_PATROL_SUCCESS')
+    seen = False
+    for stop in stops:
+        _fields(stop, PATROL_STOP, code='INVALID_PATROL_SUCCESS')
+        persons = stop['person_count']
+        # An image exists only where a person was seen.
+        if not ((stop['smoke'] is None or _integer(stop['smoke'], 0, 65535))
+                and (stop['temperature'] is None or _number(stop['temperature'], -50, 150))
+                and (stop['humidity'] is None or _number(stop['humidity'], 0, 100))
+                and (stop['air_quality_raw'] is None or _integer(stop['air_quality_raw'], 0, 65535))
+                and (persons is None or _integer(persons, 0, 1000))
+                and (stop['media_id'] is None or (_integer(stop['media_id'], 1, MAX_ID) and bool(persons)))):
+            raise Rejected('INVALID_PATROL_SUCCESS')
+        seen = seen or bool(persons)
+    if seen != out['person_detected']:
+        raise Rejected('INVALID_PATROL_SUCCESS')
+
+
+def patrol_stop(environment, vision):
+    """One stop from the compacted READ_ENVIRONMENT and ANALYZE_VISION outputs; None where that read failed."""
+    environment = environment or {}
+    evidence = (vision or {}).get('evidence')
+    return dict(smoke=environment.get('smoke'), temperature=environment.get('temperature'),
+                humidity=environment.get('humidity'), air_quality_raw=environment.get('air_quality_raw'),
+                person_count=None if vision is None else vision['count'],
+                media_id=evidence['media'][0]['media_id'] if evidence else None)
+
+
+# kind: 'navigation' runs through Nav2 until its own timeout; 'wait' runs in the Gateway; 'effect' runs in robot_agent_effects;
+# 'patrol' alternates Nav2 legs and effects at every stop, one at a time, as a single step.
 Action = namedtuple('Action', 'kind parameters seconds output')
 ACTIONS = {
     ('NAVIGATE', 'MOVE_TO_POINT'): Action('navigation', parameters, lambda p: p['timeout_seconds'], navigation_output),
+    ('NAVIGATE', 'PATROL_ZONE'): Action('patrol', patrol_parameters, patrol_seconds, patrol_output),
     # The 1 s WAIT gets 2 s grace so its execution timeout never races its own completion.
     ('CONDITION', 'WAIT'): Action('wait', None, lambda p: 3, None),
-    ('SENSE_AND_DETECT', 'READ_ENVIRONMENT'): Action('effect', environment_parameters,
-                                                     lambda p: p.get('duration_seconds', 0) + 5, environment_output),
+    ('SENSE_AND_DETECT', 'READ_ENVIRONMENT'): Action('effect', environment_parameters, environment_seconds,
+                                                     environment_output),
     ('SENSE_AND_DETECT', 'ANALYZE_VISION'): Action('effect', vision_parameters, vision_seconds, vision_output),
     ('EXECUTE_ACTION', 'PLAY_AUDIO'): Action('effect', audio_parameters, lambda p: 20, audio_output),
     ('EXECUTE_ACTION', 'CAPTURE_MEDIA'): Action('effect', media_parameters, media_seconds, media_output),
