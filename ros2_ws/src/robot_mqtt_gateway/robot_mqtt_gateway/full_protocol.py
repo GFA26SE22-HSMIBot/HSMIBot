@@ -27,8 +27,23 @@ WORKFLOW_MAX_BYTES = 32768
 def topics(prefix):
     value = wait_topics(prefix)
     root = value['COMMAND'].rsplit('/', 1)[0] + '/'
-    value.update(CANCEL=root + 'cancels', TELEMETRY=root + 'telemetry', CONFIG_SYNC=root + 'config-sync/requests')
+    value.update(CANCEL=root + 'cancels', TELEMETRY=root + 'telemetry',
+                 CONFIG_SYNC=root + 'config-sync/requests', TELEOP=root + 'teleop')
     return value
+
+
+def validate_teleop(value):
+    if (not isinstance(value, dict) or
+            value.get('type') != 'TELEOP' or
+            value.get('robotId') != 'hsmibot' or
+            value.get('schemaVersion') != 2 or
+            'linear' not in value or 'angular' not in value):
+        raise Rejected('INVALID_TELEOP')
+    lin_x = float(value['linear'].get('x', 0.0))
+    ang_z = float(value['angular'].get('z', 0.0))
+    if abs(lin_x) > 0.2001 or abs(ang_z) > 0.5001:
+        raise Rejected('TELEOP_VELOCITY_LIMIT_EXCEEDED')
+    return lin_x, ang_z
 
 
 def workflow_commands(value):

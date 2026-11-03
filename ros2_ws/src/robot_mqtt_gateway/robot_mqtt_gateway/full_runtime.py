@@ -33,6 +33,7 @@ def run(config, authority):
     import rclpy
     from rclpy.node import Node
     from std_msgs.msg import String
+    from geometry_msgs.msg import Twist
     from robot_agent.full_navigation import create_nav2_adapter
     from robot_mqtt_gateway.full_engine import FullEngine
     from robot_mqtt_gateway.full_ros import FullRos
@@ -78,10 +79,32 @@ def run(config, authority):
                 client = None
                 print('CONFIG_SYNC_SETTINGS_INVALID; manual sync unavailable', flush=True)
             sync = SyncCoordinator(configuration, client, lambda: ros.active is None and ros.idle(), transport)
+        teleop_pub = node.create_publisher(Twist, '/controller/cmd_vel', 1)
+        last_teleop_time = 0.0
+        teleop_active = False
+
         def tick():
+            nonlocal last_teleop_time, teleop_active
             engine.tick()
             if sync is not None:
                 sync.tick()
+            item = transport.pop_teleop() if hasattr(transport, 'pop_teleop') else None
+            now = time.monotonic()
+            if item is not None:
+                lx, az, _ = item
+                if ros.active is None:
+                    twist = Twist()
+                    twist.linear.x = float(lx)
+                    twist.angular.z = float(az)
+                    teleop_pub.publish(twist)
+                    last_teleop_time = now
+                    teleop_active = (lx != 0.0 or az != 0.0)
+            elif teleop_active and (now - last_teleop_time > 0.5):
+                twist = Twist()
+                twist.linear.x = 0.0
+                twist.angular.z = 0.0
+                teleop_pub.publish(twist)
+                teleop_active = False
         node.create_timer(0.05, tick)
         def report():
             print('FULL_NAVIGATION graph_ready=%s mqtt_ready=%s active=%s faulted=%s localization_ready=%s config_version=%s config_sync_error=%s' %
