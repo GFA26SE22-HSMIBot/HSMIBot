@@ -10,6 +10,7 @@ the session record says it started; robot-status is read-only. --minimal stays t
 """
 
 import argparse
+from datetime import datetime, timezone
 import fcntl
 import json
 import os
@@ -481,8 +482,51 @@ class FullSession:
         return sources[0] if len(sources) == 1 else None
 
     def logs(self, container, since):
+        """Fail closed when Docker's --since silently omits recent, existing log entries.
+
+        Docker 29 on the Pi has returned an empty --since result even while --tail
+        showed fresh lines. The fallback only trusts timestamped lines from the
+        *current* container start, within the requested recency window.
+        """
         code, out, err = self.docker('logs', '--since', since, container, timeout=15)
-        return (out + '\n' + err) if code == 0 else None
+        if code != 0:
+            return None
+        if out.strip() or err.strip():
+            return out + '\n' + err
+
+        if not re.fullmatch(r'[1-9][0-9]*s', since):
+            return None
+        window = int(since[:-1])
+        code, out, err = self.docker('logs', '--timestamps', '--tail', '200', container, timeout=15)
+        if code != 0:
+            return None
+        code, started, _ = self.docker('inspect', '-f', '{{.State.StartedAt}}', container, timeout=15)
+        if code != 0:
+            return None
+        try:
+            start = datetime.fromisoformat(started.strip().replace('Z', '+00:00'))
+            if start.tzinfo is None:
+                return None
+        except ValueError:
+            return None
+        now = datetime.now(timezone.utc)
+        if (start - now).total_seconds() > 2:
+            return None
+        fresh = []
+        for line in (out + '\n' + err).splitlines():
+            stamp, sep, message = line.partition(' ')
+            if not sep:
+                continue
+            try:
+                when = datetime.fromisoformat(stamp.replace('Z', '+00:00'))
+                if when.tzinfo is None:
+                    continue
+            except ValueError:
+                continue
+            age = (now - when).total_seconds()
+            if -2 <= age <= window and when >= start:
+                fresh.append(message)
+        return '\n'.join(fresh)
 
     def gateway_report(self):
         text = self.logs(GATEWAY, '20s')

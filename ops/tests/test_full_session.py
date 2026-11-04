@@ -1,6 +1,7 @@
 """FULL robot-up/status/down offline tests: a fake Docker host only; no Docker, ROS, MQTT or devices."""
 
 import ast
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import io
 import json
@@ -85,6 +86,11 @@ class FakeHost:
         self.stubborn, self.unstoppable, self.launch_args, self.fail_processes = set(), set(), None, 0
         self.setsid, self.ps_fails, self.logs_fail, self.after_launch = True, False, False, None
         self.wrapper_only, self.exec_d_rc = False, 0
+        self.since_empty = False
+        self.tail_logs = {}
+        self.start_times = {name: (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+                            for name in self.containers}
+        self.start_inspect_fail = False
 
     def by_id(self, ident):
         for name, item in self.containers.items():
@@ -116,6 +122,10 @@ class FakeHost:
                 return 1, '', 'Cannot connect to the Docker daemon'
             return 0, ''.join('%s\t%s\t%s\n' % (c['id'], n, c['state']) for n, c in self.containers.items()), ''
         if command == 'inspect':
+            if argv[3] == '{{.State.StartedAt}}':
+                if self.start_inspect_fail:
+                    return 1, '', 'inspect failed'
+                return 0, self.start_times[argv[4]] + '\n', ''
             if argv[3] == '{{json .Mounts}}':
                 return 0, json.dumps(self.mounts.get(argv[4], [])), ''
             _, item = self.by_id(argv[4])
@@ -131,7 +141,13 @@ class FakeHost:
                     self.procs = []
             return 0, '', ''
         if command == 'logs':
-            return (1, '', 'error') if self.logs_fail else (0, self.logs.get(argv[-1], ''), '')
+            if self.logs_fail:
+                return 1, '', 'error'
+            if '--timestamps' in argv:
+                return 0, self.tail_logs.get(argv[-1], ''), ''
+            if self.since_empty:
+                return 0, '', ''
+            return 0, self.logs.get(argv[-1], ''), ''
         assert self.containers[fs.CONTAINER]['state'] == 'running', argv
         assert fs.CONTAINER in argv and 'pkill' not in argv and 'rm' not in argv
         if '-d' in argv:
@@ -215,6 +231,92 @@ class FullSessionTestCase(unittest.TestCase):
         self.assertEqual(report['exit_code'], code)
         self.assertFalse(report['control_authorized'])
         return report
+
+
+class DockerLogFallbackTests(FullSessionTestCase):
+    """The Pi Docker CLI can return no lines for --since despite fresh --tail logs."""
+
+    @staticmethod
+    def timestamped(message, when):
+        return when.isoformat().replace('+00:00', 'Z') + ' ' + message + '\n'
+
+    def test_recent_gateway_and_telemetry_logs_are_accepted(self):
+        host = FakeHost()
+        host.since_empty = True
+        now = datetime.now(timezone.utc)
+        host.tail_logs = {
+            fs.GATEWAY: self.timestamped(READY_GATEWAY.strip(), now - timedelta(seconds=2)),
+            fs.TELEMETRY: self.timestamped('TELEMETRY connected=True published=760 dropped=0',
+                                            now - timedelta(seconds=5)),
+        }
+        session = self.make(host)
+        gateway = session.gateway_report()
+        telemetry = session.telemetry_report()
+        self.assertTrue(gateway['fresh'])
+        self.assertEqual((gateway['graph_ready'], gateway['mqtt_ready']), ('True', 'True'))
+        self.assertEqual(telemetry['connected'], 'True')
+        self.assertTrue(any(c[:3] == ('docker', 'logs', '--timestamps') for c in host.calls))
+        self.assertTrue(any(c[:4] == ('docker', 'inspect', '-f', '{{.State.StartedAt}}') for c in host.calls))
+
+    def test_full_status_uses_fresh_fallback_not_false_degraded(self):
+        host = FakeHost()
+        self.assertEqual(self.up(host), 0)
+        host.since_empty = True
+        now = datetime.now(timezone.utc)
+        host.tail_logs = {
+            fs.GATEWAY: self.timestamped(READY_GATEWAY.strip(), now - timedelta(seconds=2)),
+            fs.TELEMETRY: self.timestamped('TELEMETRY connected=True published=760 dropped=0',
+                                            now - timedelta(seconds=3)),
+        }
+        report = self.status(host)
+        self.assertEqual(report['state'], 'MOTION_BLOCKED')
+        rows = {row['name']: row for row in report['rows']}
+        self.assertEqual(rows['gateway']['status'], 'OK')
+        self.assertEqual(rows['telemetry']['status'], 'OK')
+
+    def test_old_logs_cannot_claim_readiness(self):
+        host = FakeHost()
+        host.since_empty = True
+        old = datetime.now(timezone.utc) - timedelta(minutes=2)
+        host.tail_logs = {
+            fs.GATEWAY: self.timestamped(READY_GATEWAY.strip(), old),
+            fs.TELEMETRY: self.timestamped('TELEMETRY connected=True published=1 dropped=0', old),
+        }
+        session = self.make(host)
+        self.assertFalse(session.gateway_report()['fresh'])
+        self.assertEqual(session.telemetry_report(), {})
+
+    def test_previous_container_start_logs_cannot_claim_readiness(self):
+        host = FakeHost()
+        host.since_empty = True
+        now = datetime.now(timezone.utc)
+        # Fresh relative to the wall clock, but older than the current container instance.
+        before_start = now - timedelta(seconds=10)
+        host.start_times[fs.GATEWAY] = (now - timedelta(seconds=2)).isoformat()
+        host.tail_logs[fs.GATEWAY] = self.timestamped(READY_GATEWAY.strip(), before_start)
+        self.assertFalse(self.make(host).gateway_report()['fresh'])
+
+    def test_invalid_timestamp_or_future_or_unverifiable_start_fails_closed(self):
+        host = FakeHost()
+        host.since_empty = True
+        now = datetime.now(timezone.utc)
+        host.tail_logs[fs.GATEWAY] = ('NOT_A_DATE ' + READY_GATEWAY +
+                                      self.timestamped(READY_GATEWAY.strip(), now + timedelta(minutes=1)))
+        self.assertFalse(self.make(host).gateway_report()['fresh'])
+        host.tail_logs[fs.GATEWAY] = self.timestamped(READY_GATEWAY.strip(), now)
+        host.start_inspect_fail = True
+        self.assertTrue(self.make(host).gateway_report().get('unavailable'))
+
+    def test_tail_docker_failure_fails_closed(self):
+        host = FakeHost()
+        host.since_empty = True
+        original_run = host.run
+        def run(argv, timeout, stdin=None):
+            if tuple(argv[:3]) == ('docker', 'logs', '--timestamps'):
+                return 1, '', 'timeout'
+            return original_run(argv, timeout, stdin)
+        session = fs.FullSession(run=run, state_dir=self.tmp / 'state', out=self.out)
+        self.assertTrue(session.gateway_report().get('unavailable'))
 
 
 class PreflightTests(FullSessionTestCase):
