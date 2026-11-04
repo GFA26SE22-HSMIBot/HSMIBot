@@ -304,3 +304,48 @@ velocity_smoother:
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]
     velocity_timeout: 1.0
+
+# FULL-only component. navigation_base.launch.py does not construct this node for
+# MINIMAL/default navigation. Robot footprint is 0.30 x 0.25 m (half extents
+# x=0.15, y=0.125). Both rectangles cover all four sides for holonomic XY and yaw.
+collision_monitor:
+  ros__parameters:
+    use_sim_time: False
+    base_frame_id: "base_footprint"
+    odom_frame_id: "odom"
+    cmd_vel_in_topic: "/full/cmd_vel_smoothed"
+    cmd_vel_out_topic: "/full/cmd_vel_safe"
+    transform_tolerance: 0.2
+    # LiDAR is about 6.8 Hz (0.147 s/frame): tolerate one missed frame, stop before three.
+    # The motor bridge independently enforces the same timeout and TF freshness because
+    # upstream Humble Collision Monitor does not fail closed on an invalid source.
+    source_timeout: 0.35
+    base_shift_correction: True
+    stop_pub_timeout: 1.0
+    polygons: ["stop_zone", "slowdown_zone"]
+    stop_zone:
+      type: "polygon"
+      # 0.20 m beyond each footprint edge. This is an engineering reserve for scan,
+      # processing, command and braking delay; it is not a measured 0.10 m guarantee.
+      points: [0.35, 0.325, 0.35, -0.325, -0.35, -0.325, -0.35, 0.325]
+      action_type: "stop"
+      # ROS 2 Humble name/semantics: trigger when points_inside > max_points.
+      max_points: 0
+      visualize: True
+      polygon_pub_topic: "/full/collision_stop_polygon"
+      enabled: True
+    slowdown_zone:
+      type: "polygon"
+      # Slowdown begins 0.33 m beyond each footprint edge.
+      points: [0.48, 0.455, 0.48, -0.455, -0.48, -0.455, -0.48, 0.455]
+      action_type: "slowdown"
+      max_points: 0
+      slowdown_ratio: 0.4
+      visualize: True
+      polygon_pub_topic: "/full/collision_slowdown_polygon"
+      enabled: True
+    observation_sources: ["scan"]
+    scan:
+      type: "scan"
+      topic: "/scan_raw"
+      enabled: True

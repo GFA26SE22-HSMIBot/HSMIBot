@@ -36,7 +36,7 @@ if [ "$(docker inspect -f '{{.State.Running}}' "$ROS_CONTAINER" 2>/dev/null)" = 
         for node in hsmibot_sllidar hsmibot_rf2o ekf_filter_node ros_robot_controller minimal_motor_bridge robot_agent_effects; do
             echo "$nodes" | grep -qx "/$node" && echo "node:$node OK" || echo "node:$node FAIL"
         done
-        for node in map_server amcl planner_server controller_server bt_navigator velocity_smoother; do
+        for node in map_server amcl planner_server controller_server bt_navigator velocity_smoother collision_monitor; do
             s=$(timeout 5 ros2 lifecycle get /$node 2>/dev/null | head -1)
             case "$s" in active*) echo "lifecycle:$node OK $s $([ "$node" = amcl ] && echo AMCL_ACTIVE)";; *) echo "lifecycle:$node FAIL ${s:-unreachable}";; esac
         done

@@ -27,6 +27,7 @@ Backend-owned MQTT COMMAND (durable IDs, QoS 1, TLS, retain false)
   -> existing Nav2NavigationAdapter /full/navigate_to_pose
   -> controller_server + behavior_server /full/cmd_vel_nav
   -> velocity_smoother /full/cmd_vel_smoothed
+  -> collision_monitor /full/cmd_vel_safe
   -> standalone minimal_motor_bridge -> MecanumChassis
   -> MotorsState /full/set_motor -> existing RRC ~/set_motor remapped
   -> four motors
@@ -35,7 +36,7 @@ Backend-owned MQTT COMMAND (durable IDs, QoS 1, TLS, retain false)
 The bridge publishes no odometry or TF. The source-based helpers launch no
 legacy `odom_publisher`, EKF, RF2O, base graph or sensor bringup. Retain the one
 existing RF2O + EKF `odom -> base_footprint` chain. No map registry or map asset
-changes: `map_classroom_3_20261023` remains the default.
+changes: `map_apartment_20261104` remains the default.
 
 The Agent execution owner is deliberately in the Gateway process, with no ROS
 step-request subscription. It uses the existing adapter, not the normal Agent's
@@ -55,7 +56,10 @@ one credential holder and one Backend principal, as in C8.
   valid for at most 250 ms. The bridge rejects stale/replayed leases and retires
   completed execution tokens. Queue depth is one. Both processes run on this
   Pi's shared monotonic clock, including its retained container.
-- The bridge independently times out smoothed commands after 250 ms. It caps
+- The bridge accepts only Collision Monitor output on `/full/cmd_vel_safe` and
+  independently times out safe commands after 250 ms. It also requires fresh
+  `/scan_raw` data and fresh LiDAR/base/odom TF evidence; Humble Collision Monitor
+  alone is not treated as fail-closed for stale or untransformable sources. It caps
   the **XY vector magnitude** at 0.2 m/s and angular Z at 0.5 rad/s. All six
   Twist values must be finite; unused Z/roll/pitch axes must be zero. Invalid
   commands stop and latch a fault. Chassis geometry uses the existing
@@ -77,7 +81,7 @@ one credential holder and one Backend principal, as in C8.
   subscriber. The serial SDK serializes frames and bounds serial writes at
   200 ms, so the watchdog cannot interleave a stop frame with another write.
 - Default `/cmd_vel` publishers and default RViz navigation goals have no FULL
-  actuator path. While disarmed even valid smoothed output produces only zero.
+  actuator path. While disarmed even valid safe output produces only zero.
   Additional FULL velocity/motor writers, FULL action clients (including RViz),
   duplicate Gateway/Agent nodes or a stale/faulted bridge block admission.
 
@@ -223,7 +227,7 @@ each node, activate only this owned Nav2 graph in the retained container:
 ```bash
 source /opt/ros/humble/setup.bash
 source /home/ubuntu/ros2_ws/install/setup.bash
-for node in map_server amcl planner_server controller_server smoother_server velocity_smoother behavior_server bt_navigator; do
+for node in map_server amcl planner_server controller_server smoother_server velocity_smoother collision_monitor behavior_server bt_navigator; do
   ros2 lifecycle set "/$node" configure || break
   ros2 lifecycle set "/$node" activate || break
 done
@@ -231,6 +235,8 @@ ros2 lifecycle get /bt_navigator
 ros2 run tf2_ros tf2_echo map base_footprint
 ros2 topic info /odom --verbose
 ros2 topic info /full/cmd_vel_nav --verbose
+ros2 topic info /full/cmd_vel_smoothed --verbose
+ros2 topic info /full/cmd_vel_safe --verbose
 ros2 topic info /full/set_motor --verbose
 ros2 topic echo /full/motor_status --once
 ```

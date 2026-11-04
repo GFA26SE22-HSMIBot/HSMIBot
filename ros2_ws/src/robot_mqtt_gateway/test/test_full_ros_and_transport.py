@@ -15,6 +15,7 @@ for relative in ('robot_agent', 'driver/controller', 'driver/ros_robot_controlle
     sys.path.insert(0, str(ROOT / 'ros2_ws/src' / relative))
 
 from controller.navigation_gate import NavigationGate
+from controller.scan_safety import ScanSafety
 from robot_mqtt_gateway.full_ros import FullRos
 from robot_mqtt_gateway.full_transport import FullMqttTransport
 from ros_robot_controller.motor_watchdog import MotorWatchdog, ZERO
@@ -59,24 +60,55 @@ class FullTransportTests(unittest.TestCase):
         self.assertIsNotNone(self.transport.pop())
 
 
+class ScanSafetyTests(unittest.TestCase):
+    @staticmethod
+    def scan(stamp=99.8, ranges=(0.5, float('inf'))):
+        seconds = int(stamp)
+        header = SimpleNamespace(frame_id='lidar_frame', stamp=SimpleNamespace(
+            sec=seconds, nanosec=int(round((stamp - seconds) * 1e9))))
+        return SimpleNamespace(header=header, range_min=0.15, range_max=12.0, ranges=ranges)
+
+    def test_fresh_scan_window_matches_6_8_hz_fail_closed_budget(self):
+        guard = ScanSafety()
+        self.assertTrue(guard.observe(self.scan(), 10.0))
+        self.assertTrue(guard.fresh(10.2, 100.0))
+        self.assertFalse(guard.fresh(10.351, 100.0))
+        self.assertGreater(guard.SOURCE_TIMEOUT, 2 / 6.8)
+        self.assertLess(guard.SOURCE_TIMEOUT, 3 / 6.8)
+
+    def test_stale_future_or_malformed_scan_cannot_retain_prior_evidence(self):
+        guard = ScanSafety()
+        guard.observe(self.scan(stamp=99.6), 10.0)
+        self.assertFalse(guard.fresh(10.0, 100.0))
+        guard.observe(self.scan(stamp=100.2), 10.0)
+        self.assertFalse(guard.fresh(10.0, 100.0))
+        guard.observe(self.scan(), 10.0)
+        self.assertFalse(guard.observe(self.scan(ranges=(float('inf'), float('nan'))), 10.1))
+        self.assertFalse(guard.fresh(10.1, 100.0))
+
+
 class FullRosTests(unittest.TestCase):
     def setUp(self):
         self.node = Mock()
         self.nodes = [(name, '/') for name in ('robot_mqtt_gateway_full',
             'robot_agent_nav2_adapter', 'minimal_motor_bridge', 'ros_robot_controller',
-            'velocity_smoother', 'bt_navigator', 'controller_server', 'behavior_server')]
+            'velocity_smoother', 'collision_monitor', 'bt_navigator',
+            'controller_server', 'behavior_server')]
         self.node.get_node_names_and_namespaces.side_effect = lambda: self.nodes
         def info(name):
             return SimpleNamespace(node_name=name, node_namespace='/')
         self.pubs = {topic: [info(name)] for topic, name in (
             ('/full/execution_lease', 'robot_mqtt_gateway_full'),
             ('/full/cmd_vel_smoothed', 'velocity_smoother'),
+            ('/full/cmd_vel_safe', 'collision_monitor'),
             ('/full/set_motor', 'minimal_motor_bridge'),
             ('/full/motor_status', 'minimal_motor_bridge'),
             ('/full/navigate_to_pose/_action/status', 'bt_navigator'))}
         self.pubs['/full/cmd_vel_nav'] = [info('controller_server'), info('behavior_server')]
         self.subs = {topic: [info(name)] for topic, name in (
             ('/full/execution_lease', 'minimal_motor_bridge'),
+            ('/full/cmd_vel_smoothed', 'collision_monitor'),
+            ('/full/cmd_vel_safe', 'minimal_motor_bridge'),
             ('/full/set_motor', 'ros_robot_controller'),
             ('/full/cmd_vel_nav', 'velocity_smoother'))}
         self.node.get_publishers_info_by_topic.side_effect = lambda topic: self.pubs.get(topic, [])
@@ -148,10 +180,29 @@ class FullRosTests(unittest.TestCase):
         self.assertFalse(self.ros.ready())
 
     def test_unrelated_velocity_or_motor_writer_blocks(self):
-        for topic in ('/full/cmd_vel_smoothed', '/full/set_motor', '/full/cmd_vel_nav'):
+        for topic in ('/full/cmd_vel_smoothed', '/full/cmd_vel_safe',
+                      '/full/set_motor', '/full/cmd_vel_nav'):
             self.pubs[topic].append(SimpleNamespace(node_name='terminal', node_namespace='/'))
             self.assertFalse(self.ros.ready())
             self.pubs[topic].pop()
+
+    def test_no_velocity_bypass_subscriber_is_allowed(self):
+        info = SimpleNamespace(node_name='bypass', node_namespace='/')
+        for topic in ('/full/cmd_vel_smoothed', '/full/cmd_vel_safe'):
+            self.subs[topic].append(info)
+            with self.subTest(topic=topic):
+                self.assertFalse(self.ros.graph_ready())
+            self.subs[topic].pop()
+
+    def test_monitor_loss_duplicate_or_restart_without_output_blocks(self):
+        self.nodes.remove(('collision_monitor', '/'))
+        self.assertFalse(self.ros.graph_ready())
+        self.nodes.append(('collision_monitor', '/'))
+        self.nodes.append(('collision_monitor', '/'))
+        self.assertFalse(self.ros.graph_ready())
+        self.nodes.pop()
+        self.pubs['/full/cmd_vel_safe'].clear()
+        self.assertFalse(self.ros.graph_ready())
 
     def test_execution_fault_blocks_admission_but_not_graph_observation(self):
         self.ros.execution.faulted = True
@@ -195,8 +246,10 @@ class FullRosTests(unittest.TestCase):
     def test_simulation_graph_requires_sim_motor_nodes(self):
         self.nodes = [(name, '/') for name in (
             'robot_mqtt_gateway_full', 'robot_agent_nav2_adapter', 'sim_motor_bridge', 'sim_rrc',
-            'velocity_smoother', 'bt_navigator', 'controller_server', 'behavior_server')]
+            'velocity_smoother', 'collision_monitor', 'bt_navigator',
+            'controller_server', 'behavior_server')]
         info = lambda name: SimpleNamespace(node_name=name, node_namespace='/')
+        self.subs['/full/cmd_vel_safe'] = [info('sim_motor_bridge')]
         self.pubs['/full/set_motor'] = [info('sim_motor_bridge')]
         self.pubs['/full/motor_status'] = [info('sim_motor_bridge')]
         self.subs['/full/execution_lease'] = [info('sim_motor_bridge')]

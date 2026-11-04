@@ -1,4 +1,4 @@
-"""Standalone FULL motor bridge. No odometry, TF or legacy controller imports."""
+"""Standalone FULL motor bridge with safety-only TF reads and no odometry publisher."""
 
 import json
 import signal
@@ -6,6 +6,7 @@ import time
 
 from controller.mecanum import MecanumChassis
 from controller.navigation_gate import NavigationGate
+from controller.scan_safety import ScanSafety
 
 
 def one_owner(node, topic, name, subscriptions=False):
@@ -19,8 +20,12 @@ def main(args=None):
     import rclpy
     from rclpy.node import Node
     from geometry_msgs.msg import Twist
+    from rclpy.qos import qos_profile_sensor_data
+    from rclpy.time import Time
     from ros_robot_controller_msgs.msg import MotorsState
+    from sensor_msgs.msg import LaserScan
     from std_msgs.msg import String
+    from tf2_ros import Buffer, TransformListener
 
     def terminate(_signum, _frame):
         raise KeyboardInterrupt
@@ -32,11 +37,36 @@ def main(args=None):
     status = node.create_publisher(String, '/full/motor_status', 1)
     chassis = MecanumChassis()
     gate = NavigationGate(lambda x, y, z: motors.publish(chassis.set_velocity(x, y, z)))
+    scan = ScanSafety()
+    tf_buffer = Buffer()
+    tf_listener = TransformListener(tf_buffer, node, spin_thread=False)
+
+    def ros_seconds():
+        return node.get_clock().now().nanoseconds / 1e9
+
+    def transforms_ready():
+        try:
+            # The first lookup fences the LiDAR mounting/static chain at this scan stamp.
+            tf_buffer.lookup_transform('base_footprint', scan.frame, Time.from_msg(scan.stamp))
+            # Humble's base_shift_correction also needs a live odom chain. A cached but
+            # abandoned transform must not keep motion authorized after its publisher dies.
+            odom = tf_buffer.lookup_transform('odom', 'base_footprint', Time())
+            return scan.stamp_fresh(odom.header.stamp, ros_seconds())
+        except Exception:
+            return False
+
+    def scan_ready():
+        return scan.fresh(time.monotonic(), ros_seconds()) and transforms_ready()
 
     def ready():
         try:
-            return (one_owner(node, '/full/execution_lease', 'robot_mqtt_gateway_full') and
+            nodes = node.get_node_names_and_namespaces()
+            return (nodes.count(('collision_monitor', '/')) == 1 and scan_ready() and
+                    one_owner(node, '/full/execution_lease', 'robot_mqtt_gateway_full') and
                     one_owner(node, '/full/cmd_vel_smoothed', 'velocity_smoother') and
+                    one_owner(node, '/full/cmd_vel_smoothed', 'collision_monitor', True) and
+                    one_owner(node, '/full/cmd_vel_safe', 'collision_monitor') and
+                    one_owner(node, '/full/cmd_vel_safe', 'minimal_motor_bridge', True) and
                     one_owner(node, '/full/set_motor', 'minimal_motor_bridge') and
                     one_owner(node, '/full/set_motor', 'ros_robot_controller', True))
         except Exception:
@@ -65,8 +95,10 @@ def main(args=None):
         status.publish(String(data=json.dumps(dict(deadline=time.monotonic() + 0.3,
             execution=gate.execution, faulted=gate.faulted, graph_ready=ready()))))
 
+    node.create_subscription(LaserScan, '/scan_raw',
+                             lambda msg: scan.observe(msg, time.monotonic()), qos_profile_sensor_data)
     node.create_subscription(String, '/full/execution_lease', lease, 1)
-    node.create_subscription(Twist, '/full/cmd_vel_smoothed', velocity, 1)
+    node.create_subscription(Twist, '/full/cmd_vel_safe', velocity, 1)
     node.create_timer(0.05, tick)
     try:
         while rclpy.ok():
@@ -75,6 +107,7 @@ def main(args=None):
         pass
     finally:
         gate.disarm()
+        tf_listener.unregister()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

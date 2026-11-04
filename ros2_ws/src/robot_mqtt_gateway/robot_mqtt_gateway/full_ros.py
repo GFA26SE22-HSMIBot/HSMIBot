@@ -135,14 +135,14 @@ class FullRos:
         mode = execution_mode()
         if mode == 'simulation':
             required = ('robot_mqtt_gateway_full', 'robot_agent_nav2_adapter',
-                        'sim_motor_bridge', 'sim_rrc')
+                        'sim_motor_bridge', 'sim_rrc', 'collision_monitor')
             motor_bridge, motor_sink = 'sim_motor_bridge', 'sim_rrc'
             forbidden = {'robot_mqtt_gateway', 'robot_agent', 'robot_agent_node',
                          'robot_agent_wait_only_test', 'odom_publisher', 'controller',
                          'minimal_motor_bridge', 'ros_robot_controller'}
         else:
             required = ('robot_mqtt_gateway_full', 'robot_agent_nav2_adapter',
-                        'minimal_motor_bridge', 'ros_robot_controller')
+                        'minimal_motor_bridge', 'ros_robot_controller', 'collision_monitor')
             motor_bridge, motor_sink = 'minimal_motor_bridge', 'ros_robot_controller'
             forbidden = {'robot_mqtt_gateway', 'robot_agent', 'robot_agent_node',
                          'robot_agent_wait_only_test', 'odom_publisher', 'controller',
@@ -161,6 +161,9 @@ class FullRos:
                 ('/full/execution_lease', 'robot_mqtt_gateway_full', False),
                 ('/full/execution_lease', motor_bridge, True),
                 ('/full/cmd_vel_smoothed', 'velocity_smoother', False),
+                ('/full/cmd_vel_smoothed', 'collision_monitor', True),
+                ('/full/cmd_vel_safe', 'collision_monitor', False),
+                ('/full/cmd_vel_safe', motor_bridge, True),
                 ('/full/set_motor', motor_bridge, False),
                 ('/full/set_motor', motor_sink, True),
                 ('/full/motor_status', motor_bridge, False),
