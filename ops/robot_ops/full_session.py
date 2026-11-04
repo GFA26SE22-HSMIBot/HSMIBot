@@ -194,6 +194,21 @@ def _motor_status(runtime):
         return None
 
 
+def _docker_time(stamp):
+    """Docker RFC3339Nano stamp (up to 9 fractional digits) as an aware datetime, else None.
+
+    Python 3.10's fromisoformat takes only 0, 3 or 6 digits; truncating to 6 keeps the ordering."""
+    match = re.fullmatch(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)', stamp.strip())
+    if not match:
+        return None
+    base, fraction, zone = match.groups()
+    try:
+        return datetime.fromisoformat(base + ('.' + fraction.ljust(6, '0')[:6] if fraction else '') +
+                                      ('+00:00' if zone == 'Z' else zone))
+    except ValueError:
+        return None
+
+
 def ownership_problems(ownership):
     """Topics whose endpoints differ from the exact single-owner chain; anything unobserved fails closed."""
     problems = []
@@ -300,6 +315,9 @@ def evaluate(obs, phase='full'):
             check('motor_chain', 'core', False, 'MOTOR_STATUS_SILENT')
         elif motor.get('faulted') is not False:
             check('motor_chain', 'core', False, 'MOTOR_BRIDGE_FAULTED')
+        elif motor.get('execution') is not None and not gateway_active and report and not report.get('fresh'):
+            # The Gateway container is up but its log is unreadable or silent: a log gap is not proof.
+            row('motor_chain', 'core', 'UNKNOWN', 'MOTOR_ARMED_GATEWAY_EXECUTION_UNVERIFIED: no fresh Gateway report')
         elif motor.get('execution') is not None and not gateway_active:
             check('motor_chain', 'core', False, 'MOTOR_ARMED_WITHOUT_GATEWAY_EXECUTION')
         else:
@@ -503,11 +521,8 @@ class FullSession:
         code, started, _ = self.docker('inspect', '-f', '{{.State.StartedAt}}', container, timeout=15)
         if code != 0:
             return None
-        try:
-            start = datetime.fromisoformat(started.strip().replace('Z', '+00:00'))
-            if start.tzinfo is None:
-                return None
-        except ValueError:
+        start = _docker_time(started)
+        if start is None:
             return None
         now = datetime.now(timezone.utc)
         if (start - now).total_seconds() > 2:
@@ -517,11 +532,8 @@ class FullSession:
             stamp, sep, message = line.partition(' ')
             if not sep:
                 continue
-            try:
-                when = datetime.fromisoformat(stamp.replace('Z', '+00:00'))
-                if when.tzinfo is None:
-                    continue
-            except ValueError:
+            when = _docker_time(stamp)
+            if when is None:
                 continue
             age = (now - when).total_seconds()
             if -2 <= age <= window and when >= start:

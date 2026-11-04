@@ -25,7 +25,7 @@ graph:
   `/full/cmd_vel_safe`;
 - no duplicate publisher or subscriber on either topic.
 
-The bridge also requires a valid `/scan_raw` received within 0.35 s, a scan header
+The bridge also requires `hsmibot_sllidar` as the only `/scan_raw` publisher, a valid `/scan_raw` received within 0.35 s, a scan header
 stamp within 0.35 s of ROS time, the LiDAR-to-`base_footprint` transform at that
 stamp, and a current `odom`-to-`base_footprint` transform. A stale/malformed scan,
 missing TF, monitor disappearance, ownership change, or safe-command timeout

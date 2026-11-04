@@ -109,6 +109,13 @@ class FullNavigationLaunchTests(unittest.TestCase):
                 self.assertIn("lookup_transform('odom', 'base_footprint'", source)
                 self.assertIn('scan.fresh(', source)
 
+    def test_real_bridge_requires_the_launched_lidar_as_sole_scan_publisher(self):
+        bridge = (NAV.parent / 'driver/controller/controller/minimal_motor_bridge.py').read_text()
+        lidar = (NAV.parent / 'bringup/launch/hsmibot_stationary.launch.py').read_text()
+        self.assertIn("one_owner(node, '/scan_raw', 'hsmibot_sllidar')", bridge)
+        self.assertIn("name='hsmibot_sllidar'", lidar)
+        self.assertIn("remappings=[('scan', '/scan_raw')]", lidar)
+
     def test_invalid_full_flag_rejected(self):
         with self.assertRaisesRegex(RuntimeError, 'INVALID_FULL_NAVIGATION_FLAG'):
             self.components('yes')

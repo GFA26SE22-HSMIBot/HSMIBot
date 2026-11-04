@@ -274,6 +274,22 @@ class DockerLogFallbackTests(FullSessionTestCase):
         self.assertEqual(rows['gateway']['status'], 'OK')
         self.assertEqual(rows['telemetry']['status'], 'OK')
 
+    def test_docker_nanosecond_timestamps_are_accepted_on_python_3_10(self):
+        def nano(when, digits):  # RFC3339Nano: --timestamps prints 9 digits, StartedAt trims trailing zeros
+            return when.strftime('%Y-%m-%dT%H:%M:%S.') + ('%06d987' % when.microsecond)[:digits] + 'Z'
+        now = datetime.now(timezone.utc)
+        for digits in (9, 8, 5):
+            with self.subTest(digits=digits):
+                host = FakeHost()
+                host.since_empty = True
+                host.start_times[fs.GATEWAY] = nano(now - timedelta(minutes=1), digits)
+                host.tail_logs[fs.GATEWAY] = nano(now - timedelta(seconds=2), 9) + ' ' + READY_GATEWAY.strip() + '\n'
+                self.assertTrue(self.make(host).gateway_report()['fresh'])
+        self.assertEqual(fs._docker_time('2026-11-04T12:44:24.123456789Z'),
+                         fs._docker_time('2026-11-04T12:44:24.123456+00:00'))
+        for invalid in ('2026-11-04T12:44:24.1234567890Z', '2026-11-04T12:44:24', '2026-11-04 12:44:24Z'):
+            self.assertIsNone(fs._docker_time(invalid))
+
     def test_old_logs_cannot_claim_readiness(self):
         host = FakeHost()
         host.since_empty = True
@@ -790,6 +806,23 @@ class StatusTests(FullSessionTestCase):
         report = self.status(host)
         self.assertEqual(report['state'], 'FAILED')
         self.assertIn('MOTOR_ARMED_WITHOUT_GATEWAY_EXECUTION', json.dumps(report['rows']))
+
+    def test_armed_bridge_with_an_unreadable_or_silent_gateway_log_is_unverified(self):
+        for gap in ('unreadable', 'silent'):
+            with self.subTest(gap):
+                host = self.started()
+                host.runtime = lambda _host: healthy_runtime(confirmed=True, execution='exec-7')
+                if gap == 'unreadable':
+                    host.logs_fail = True
+                else:
+                    host.logs[fs.GATEWAY] = ''
+                report = self.status(host)
+                rows = {r['name']: r for r in report['rows']}
+                self.assertEqual(report['state'], 'UNVERIFIED')
+                self.assertEqual(rows['motor_chain']['status'], 'UNKNOWN')
+                self.assertIn('MOTOR_ARMED_GATEWAY_EXECUTION_UNVERIFIED', rows['motor_chain']['detail'])
+        host.containers[fs.GATEWAY]['state'] = 'exited'  # no Gateway at all: a foreign lease, not a log gap
+        self.assertEqual(self.status(host)['state'], 'FAILED')
 
     def test_status_is_read_only(self):
         host = self.started()

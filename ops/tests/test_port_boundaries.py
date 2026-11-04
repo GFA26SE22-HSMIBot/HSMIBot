@@ -99,9 +99,9 @@ class PortBoundaryTests(unittest.TestCase):
 
     def test_canonical_and_backup_map_yaml_resolve_to_separate_pgm_files(self):
         canonical = active_map.inspect(ROOT)
-        self.assertEqual(canonical['map_name'], 'map_classroom_3_20261023.yaml')
+        self.assertEqual(canonical['map_name'], 'map_apartment_20261104.yaml')
         self.assertEqual(canonical['status'], 'REGISTERED')
-        for name in ('map_classroom_3_20261023', 'map_classroom_2'):
+        for name in ('map_apartment_20261104', 'map_classroom_3_20261023', 'map_classroom_2'):
             measured = active_map.fingerprint(ROOT, name + '.yaml')
             self.assertEqual(measured['image_name'], name + '.pgm')
             self.assertTrue((ROOT / active_map.MAPS_REL / measured['image_name']).read_bytes().startswith(b'P5'))

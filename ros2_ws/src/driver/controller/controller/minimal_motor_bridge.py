@@ -61,7 +61,9 @@ def main(args=None):
     def ready():
         try:
             nodes = node.get_node_names_and_namespaces()
+            # A second /scan_raw publisher could feed obstacle-free scans to this check and the Collision Monitor.
             return (nodes.count(('collision_monitor', '/')) == 1 and scan_ready() and
+                    one_owner(node, '/scan_raw', 'hsmibot_sllidar') and
                     one_owner(node, '/full/execution_lease', 'robot_mqtt_gateway_full') and
                     one_owner(node, '/full/cmd_vel_smoothed', 'velocity_smoother') and
                     one_owner(node, '/full/cmd_vel_smoothed', 'collision_monitor', True) and
