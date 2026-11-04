@@ -231,7 +231,7 @@ def runtime(window):
         publishers=sorted(full_name(i.node_name, i.node_namespace) for i in node.get_publishers_info_by_topic(topic)),
         subscribers=sorted(full_name(i.node_name, i.node_namespace) for i in node.get_subscriptions_info_by_topic(topic)))
         for topic in OWNERSHIP}
-    transforms = {pair: tf.can_transform(pair.split('>')[0], pair.split('>')[1], Time())
+    transforms = {pair: bool(tf.can_transform(pair.split('>')[0], pair.split('>')[1], Time()))
                   for pair in ('map>base_footprint', 'odom>base_footprint')}
     topics = {topic: dict(count=len(times), age=None if not times else round(end - times[-1], 3))
               for topic, times in arrivals.items()}
