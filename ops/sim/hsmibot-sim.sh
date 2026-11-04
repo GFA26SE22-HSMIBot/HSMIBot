@@ -11,7 +11,7 @@ PROCESS_LIST="$ROOT/ops/sim/sim_processes.py"
 
 usage() {
   echo "usage: hsmibot-sim.sh check | start | stop | status" >&2
-  echo "  HSMIBOT_FULL_CONFIG  regular FULL gateway JSON (enabled:true, TLS 8883, authority ≤24h)" >&2
+  echo "  HSMIBOT_FULL_CONFIG  regular FULL gateway JSON (enabled:true, TLS 8883)" >&2
   echo "  HSMIBOT_TELEMETRY_CONFIG  optional telemetry JSON for Web robot status" >&2
   echo "  HSMIBOT_SIM_MQTT_LOOPBACK=1  offline only; do not set with the VPS broker" >&2
   exit 2
@@ -62,7 +62,7 @@ if cfg.get('enabled') is not True:
     sys.exit('enabled must be true for Backend Missions')
 if cfg.get('username') != 'hsmibot-robot' or cfg.get('client_id') != 'hsmibot-robot':
     sys.exit('SIM must use the existing robot MQTT principal; do not invent Gazebo topics')
-for key in ('ca_file', 'password_file', 'authority_review_file', 'state_dir'):
+for key in ('ca_file', 'password_file', 'state_dir'):
     p = Path(cfg[key])
     if not p.is_absolute() or p.is_symlink():
         sys.exit(key + ' must be an absolute regular path')

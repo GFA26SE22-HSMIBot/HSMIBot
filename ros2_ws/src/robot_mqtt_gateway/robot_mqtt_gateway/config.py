@@ -39,7 +39,9 @@ class Config:
     client_id: str
     topic_prefix: str
     state_dir: str
-    authority_review_file: str
+    # Wait-only staging/C8 still reviews its expiring evidence file. FULL navigation does not:
+    # an existing Pi config may still carry the field, and a new one may omit it.
+    authority_review_file: str = None
     transit_margin_seconds: int = 1
     max_records: int = 10000
     max_state_bytes: int = 67108864
@@ -51,6 +53,8 @@ class Config:
             raise Rejected('INVALID_PROFILE')
         if self.profile == 'full_navigation' and self.expected_command_ids is not None:
             raise Rejected('C8_SCOPE_NOT_FULL_NAVIGATION')
+        if self.profile == 'wait_only' and self.authority_review_file is None:
+            raise Rejected('AUTHORITY_REVIEW_FILE_REQUIRED')
         if type(self.enabled) is not bool or self.broker_port != 8883 or type(self.broker_port) is not int:
             raise Rejected('TLS_PORT_8883_REQUIRED')
         if not isinstance(self.broker_host, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.:-]{0,252}', self.broker_host):
@@ -58,7 +62,10 @@ class Config:
         for value in (self.client_id, self.username):
             if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', value):
                 raise Rejected('INVALID_CLIENT_IDENTITY')
-        for value in (self.ca_file, self.password_file, self.state_dir, self.authority_review_file):
+        paths = [self.ca_file, self.password_file, self.state_dir]
+        if self.authority_review_file is not None:
+            paths.append(self.authority_review_file)
+        for value in paths:
             if not isinstance(value, str) or not Path(value).is_absolute() or '..' in Path(value).parts:
                 raise Rejected('ABSOLUTE_PATH_REQUIRED')
         for value, lower, upper in ((self.transit_margin_seconds, 1, 30),
@@ -87,7 +94,7 @@ class Config:
 
 
 class Authority:
-    """Expiring evidence of the contract's external ACL/Backend/DDS preconditions."""
+    """Expiring evidence of the wait-only contract's external ACL/Backend/DDS preconditions."""
 
     def __init__(self, config, clock=time.time):
         self.config, self.clock = config, clock
@@ -97,6 +104,8 @@ class Authority:
         cfg = self.config
         if not cfg.enabled:
             raise Rejected('STAGING_DISABLED')
+        if cfg.authority_review_file is None:
+            raise Rejected('AUTHORITY_REVIEW_REQUIRED')
         try:
             record = decode(private_file(cfg.authority_review_file), limit=16384)
             # Obsolete since the Backend navigation lease was removed; tolerated in existing review files.
@@ -106,9 +115,6 @@ class Authority:
                 backend_username='hsmibot-backend-active', single_backend_acl_verified=True,
                 retained_messages_disabled=True, canonical_database_preserved=True,
                 dds_wait_only_isolation_verified=True)
-            if cfg.profile == 'full_navigation':
-                expected.pop('dds_wait_only_isolation_verified')
-                expected.update(dds_full_navigation_isolation_verified=True)
             if set(record) != set(expected) | {'valid_until'}:
                 raise Rejected('AUTHORITY_REVIEW_REQUIRED')
             if any(type(record[key]) is not type(value) or record[key] != value
@@ -123,9 +129,26 @@ class Authority:
         return self
 
     def permits(self):
-        if self.config.profile == 'full_navigation':
-            try:
-                self.load()  # Removing/revoking the review fences an active execution.
-            except (Rejected, OSError, ValueError):
-                return False
         return self.config.enabled and Decimal(str(self.clock())) < self.expiry
+
+
+class FullAuthority:
+    """FULL navigation admission policy: the deployed config itself, with no deadline to renew.
+
+    Every real precondition still applies elsewhere and none is granted here: broker TLS/ACL with a
+    single Backend principal, the journal's idempotency, verified localization, the ROS graph checks
+    and the motor execution lease. Only an operator-deployed, enabled FULL config is asserted.
+    """
+
+    def __init__(self, config):
+        self.config = config
+
+    def load(self):
+        if self.config.profile != 'full_navigation':
+            raise Rejected('FULL_NAVIGATION_PROFILE_REQUIRED')
+        if not self.config.enabled:
+            raise Rejected('STAGING_DISABLED')
+        return self
+
+    def permits(self):
+        return self.config.enabled
