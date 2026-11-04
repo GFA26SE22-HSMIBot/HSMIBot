@@ -38,8 +38,11 @@ The live `ops/bringup/robot-up` (also installed as `/usr/local/bin/robot-up`) ac
 Any argument, including `--minimal` or `--help`, is rejected on stderr with exit **64** before any
 bringup command runs. Calling it without arguments keeps the existing FULL startup sequence.
 The separate `scripts/robot-up --minimal` remains an **offline plan only**; it never starts runtime.
-The repository CLI `scripts/robot-up --approve-live` (FULL default) is the attended alternative to this boot
-service; the two refuse each other (shared launch PID file, `hsmibot-robot.service` check). See
+The repository CLI `scripts/robot-up --approve-live` (FULL default) is the attended MVP path used instead of
+Auto-Boot; the two refuse each other (shared launch PID file, `hsmibot-robot.service` check). That single
+command treats `--approve-live` as the operator's assertion that the robot is physically on the measured
+START mark/heading, waits for the live AMCL/LiDAR/TF evidence below, and invokes the session-local confirmation.
+It does not create a lease or send a goal. See
 [docs/full-bringup.md](../../docs/full-bringup.md).
 
 ## Install on the Pi (once)
@@ -96,6 +99,8 @@ Gateway restart, AMCL publisher restart, `/initialpose`, a START/map change, or 
 Freshness is bounded at 3 seconds (TF may be forward-dated by the configured AMCL transform tolerance).
 Recovery alone never restores confirmation. Use trusted DDS participants, as required by the existing
 Gateway graph admission; the service is an operator assertion, not automatic scan-matching certification.
+The attended repository CLI performs this service call for the operator after its checks; the legacy
+Auto-Boot path described in this file does not.
 
 ## Later physical measurement and acceptance (NOT yet performed)
 

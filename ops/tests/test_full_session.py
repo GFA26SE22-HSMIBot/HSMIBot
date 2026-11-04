@@ -75,17 +75,33 @@ class FakeHost:
         self.containers = {fs.CONTAINER: dict(id=ROS_ID, state=ros_state),
                            fs.GATEWAY: dict(id=GW_ID, state='exited'), fs.TELEMETRY: dict(id=TM_ID, state='exited')}
         self.procs = [proc(1, ['sleep', 'infinity']), proc(7, ['bash'])] if ros_state == 'running' else []
-        self.runtime = lambda host: healthy_runtime()
+        self.confirmed = False
+        self.runtime = lambda host: healthy_runtime(confirmed=host.confirmed)
         self.checks = [dict(code=code, ok=True, detail='ok') for code in full_probe.PREFLIGHT_CHECKS]
         self.logs = {fs.GATEWAY: READY_GATEWAY, fs.TELEMETRY: 'TELEMETRY connected=True published=3 dropped=0\n'}
-        self.mounts = {fs.CONTAINER: [dict(Source='/srv/repo/ros2_ws', Destination=fs.WS)],
-                       fs.GATEWAY: [dict(Source='/srv/repo/ros2_ws/src/robot_mqtt_gateway',
-                                         Destination='/opt/full-src/robot_mqtt_gateway')]}
+        self.mounts = {fs.CONTAINER: [dict(Source='/srv/repo/ros2_ws', Destination=fs.WS, RW=True)],
+                       fs.GATEWAY: [
+                           dict(Source='/srv/repo/ros2_ws/src/robot_mqtt_gateway',
+                                Destination='/opt/full-src/robot_mqtt_gateway', RW=False),
+                           dict(Source='/srv/repo/ros2_ws/src/robot_agent',
+                                Destination='/opt/full-src/robot_agent', RW=False),
+                           dict(Source='/srv/repo/ros2_ws/src/navigation/config',
+                                Destination=fs.WS + '/src/navigation/config', RW=False),
+                           dict(Source='/srv/repo/ros2_ws/src/slam/maps',
+                                Destination=fs.WS + '/src/slam/maps', RW=False),
+                           *[dict(Source='/private/' + destination.rsplit('/', 1)[-1],
+                                  Destination=destination, RW=False) for destination in (
+                                      '/run/mqtt/gateway.full.json', '/run/mqtt/authority-full-review.json',
+                                      '/run/mqtt/robot-password', '/run/mqtt/fastdds-udp-only.xml',
+                                      '/run/mqtt/broker-ca.pem')],
+                           dict(Source='/var/lib/hsmibot-mqtt', Destination='/var/lib/hsmibot-mqtt', RW=True),
+                       ]}
         self.systemd, self.stationary = 'inactive', None
         self.calls, self.next_pid, self.start_script_rc = [], 100, 0
         self.stubborn, self.unstoppable, self.launch_args, self.fail_processes = set(), set(), None, 0
         self.setsid, self.ps_fails, self.logs_fail, self.after_launch = True, False, False, None
         self.wrapper_only, self.exec_d_rc = False, 0
+        self.confirm_success = True
         self.since_empty = False
         self.tail_logs = {}
         self.start_times = {name: (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
@@ -169,6 +185,13 @@ class FakeHost:
             index = argv.index('kill')
             self.kill(argv[index + 1], [int(pid) for pid in argv[index + 2:]])
             return 0, '', ''
+        if ' confirm-localization' in argv[-1]:
+            if self.confirm_success:
+                self.confirmed = True
+                self.logs[fs.GATEWAY] = self.logs[fs.GATEWAY].replace(
+                    'localization_ready=False', 'localization_ready=True')
+                return 0, json.dumps(dict(success=True, message=' '.join(fs.LOCALIZATION_READY))), ''
+            return 2, json.dumps(dict(success=False, message='LOCALIZATION_UNVERIFIED')), ''
         if argv[-1] == 'processes':
             if self.fail_processes:
                 self.fail_processes -= 1
@@ -435,7 +458,37 @@ class PreflightTests(FullSessionTestCase):
         host.mounts[fs.GATEWAY][0]['Source'] = '/home/other/checkout/ros2_ws/src/robot_mqtt_gateway'
         with self.assertRaises(fs.Refused):
             self.up(host)
-        self.assertIn('SOURCE_MOUNT_MISMATCH', self.out.getvalue())
+        self.assertIn('GATEWAY_MOUNT_MISMATCH', self.out.getvalue())
+
+    def test_missing_telemetry_container_blocks_full_start(self):
+        host = FakeHost()
+        del host.containers[fs.TELEMETRY]
+        with self.assertRaisesRegex(fs.Refused, 'PREFLIGHT_FAILED'):
+            self.up(host)
+        self.assertIn('TELEMETRY_CONTAINER_MISSING', self.out.getvalue())
+        self.assertEqual(host.mutations(), [])
+
+    def test_gateway_start_map_and_secret_mounts_are_exact_and_fail_closed(self):
+        destinations = (fs.WS + '/src/navigation/config', fs.WS + '/src/slam/maps',
+                        '/run/mqtt/gateway.full.json', '/run/mqtt/authority-full-review.json',
+                        '/run/mqtt/robot-password', '/run/mqtt/fastdds-udp-only.xml',
+                        '/run/mqtt/broker-ca.pem', '/var/lib/hsmibot-mqtt')
+        for destination in destinations:
+            with self.subTest(destination=destination):
+                host = FakeHost()
+                host.mounts[fs.GATEWAY] = [m for m in host.mounts[fs.GATEWAY]
+                                           if m['Destination'] != destination]
+                self.out = io.StringIO()
+                with self.assertRaisesRegex(fs.Refused, 'PREFLIGHT_FAILED'):
+                    self.up(host)
+                self.assertIn('GATEWAY_', self.out.getvalue())
+                self.assertEqual(host.mutations(), [])
+        host = FakeHost()
+        next(m for m in host.mounts[fs.GATEWAY]
+             if m['Destination'] == fs.WS + '/src/navigation/config')['RW'] = True
+        with self.assertRaisesRegex(fs.Refused, 'PREFLIGHT_FAILED'):
+            self.up(host)
+        self.assertIn('GATEWAY_MOUNT_MISMATCH', self.out.getvalue())
 
     def test_existing_session_is_never_duplicated(self):
         host = FakeHost()
@@ -479,17 +532,29 @@ class StartupTests(FullSessionTestCase):
         self.assertEqual(record['launch']['pid'], host.launch_leader()['pid'])
         self.assertEqual(record['containers'], {fs.GATEWAY: GW_ID, fs.TELEMETRY: TM_ID})
         self.assertFalse(record['ros_container']['started_by_session'])
-        self.assertIn('FULL state: MOTION_BLOCKED', self.out.getvalue())
-        self.assertIn('/full/verify_localization', self.out.getvalue())
+        self.assertIn('LOCALIZATION_CONFIRM_ACCEPTED', self.out.getvalue())
+        self.assertIn('FULL state: WAITING_BACKEND', self.out.getvalue())
+        self.assertIn('READY_IDLE at zero', self.out.getvalue())
 
-    def test_startup_never_creates_containers_publishes_or_grants_authority(self):
+    def test_startup_never_creates_containers_publishes_goals_or_grants_motor_authority(self):
         host = FakeHost()
         self.up(host)
         for call in host.calls:
             text = ' '.join(call)
-            for forbidden in (' create ', ' run ', ' rm ', 'compose', ' update ', 'verify_localization',
+            for forbidden in (' create ', ' run ', ' rm ', 'compose', ' update ',
                               'lifecycle set', 'topic pub', 'initialpose', 'authority', 'robot-password'):
                 self.assertNotIn(forbidden, ' %s ' % text)
+        confirmations = [call for call in host.calls if ' confirm-localization' in call[-1]]
+        self.assertEqual(len(confirmations), 1)
+        self.assertFalse(any('/full/execution_lease' in ' '.join(call) for call in host.calls))
+
+    def test_localization_confirmation_failure_keeps_stack_motion_blocked(self):
+        host = FakeHost()
+        host.confirm_success = False
+        self.assertEqual(self.up(host), 0)
+        self.assertIn('LOCALIZATION_NOT_VERIFIED', self.out.getvalue())
+        self.assertIn('FULL state: MOTION_BLOCKED', self.out.getvalue())
+        self.assertIsNotNone(self.record())
 
     def test_stopped_container_is_started_checked_inside_then_owned(self):
         host = FakeHost(ros_state='exited')
@@ -695,7 +760,7 @@ class RollbackTests(FullSessionTestCase):
         self.assertEqual(host.containers[fs.TELEMETRY]['state'], 'exited')
         self.assertIsNone(host.launch_leader())
         self.assertIsNone(self.record())
-        self.assertEqual(sum(' runtime ' in call[-1] for call in host.calls), 1 + fs.FINAL_ATTEMPTS)
+        self.assertEqual(sum(' runtime ' in call[-1] for call in host.calls), 1 + 2 * fs.FINAL_ATTEMPTS)
 
     def test_single_failed_probe_after_gateway_start_is_retried(self):
         host = FakeHost()
@@ -769,9 +834,11 @@ class StatusTests(FullSessionTestCase):
     def test_states(self):
         self.assertEqual(self.status(FakeHost())['state'], 'STOPPED')
         host = self.started()
+        self.assertEqual(self.status(host)['state'], 'WAITING_BACKEND')
+        host.runtime = lambda _host: healthy_runtime(confirmed=False)
+        host.logs[fs.GATEWAY] = READY_GATEWAY
         self.assertEqual(self.status(host)['state'], 'MOTION_BLOCKED')
         self.confirmed(host)
-        self.assertEqual(self.status(host)['state'], 'WAITING_BACKEND')
         host.logs[fs.GATEWAY] = CONFIRMED_GATEWAY.replace('mqtt_ready=True', 'mqtt_ready=False')
         self.assertEqual(self.status(host)['state'], 'LOCAL_READY')
         host.logs[fs.GATEWAY] = CONFIRMED_GATEWAY
@@ -922,6 +989,8 @@ class StatusTests(FullSessionTestCase):
                 report, rows = self.mutated(host, change)
                 self.assertEqual(report['state'], 'MOTION_BLOCKED')
                 self.assertEqual(rows['localization']['status'], 'FAIL')
+                if name == 'start invalid':
+                    self.assertEqual(rows['start_config']['detail'], 'START_POSE_INVALID')
         host.logs[fs.GATEWAY] = READY_GATEWAY  # Gateway's own ready() says False
         host.runtime = lambda _host: healthy_runtime(confirmed=True)
         rows = {r['name']: r for r in self.status(host)['rows']}
@@ -935,11 +1004,11 @@ class StatusTests(FullSessionTestCase):
         report = self.status(host)
         rows = {r['name']: r for r in report['rows']}
         self.assertEqual((report['state'], report['exit_code']), ('EXECUTING', 0))
-        self.assertIn('ARMED: executing a Backend Mission under the Gateway lease', rows['motor_chain']['detail'])
+        self.assertIn('ACTIVE: executing a Backend Mission under the Gateway lease', rows['motor_chain']['detail'])
         self.assertNotIn('DISARMED', rows['motor_chain']['detail'])
         host.runtime = lambda _host: healthy_runtime(confirmed=True)
         rows = {r['name']: r for r in self.status(host)['rows']}
-        self.assertIn('DISARMED; Gateway executing, no lease yet', rows['motor_chain']['detail'])
+        self.assertIn('READY_IDLE; zero output, Gateway execution has no lease yet', rows['motor_chain']['detail'])
         host.logs[fs.GATEWAY] = CONFIRMED_GATEWAY
         host.runtime = lambda _host: healthy_runtime(confirmed=True, execution='exec-7')
         self.assertEqual(self.status(host)['state'], 'FAILED')
@@ -1017,7 +1086,7 @@ class StatusTests(FullSessionTestCase):
     def test_human_output_states_no_control_authority(self):
         host = self.started()
         session = self.make(host)
-        self.assertEqual(session.status(), 1)
+        self.assertEqual(session.status(), 0)
         self.assertIn('control_authorized=false', self.out.getvalue())
 
 
@@ -1145,8 +1214,15 @@ class RoutingTests(unittest.TestCase):
 
 class ProbeTests(unittest.TestCase):
     def test_sources_parse_on_container_python310(self):
-        for path in (full_probe.__file__, fs.__file__):
+        for path in (full_probe.__file__, fs.__file__, fs.LOCALIZATION_CONFIRM):
             ast.parse(Path(path).read_text(), feature_version=(3, 10))
+
+    def test_attended_localization_client_cannot_publish_pose_goal_velocity_or_lease(self):
+        source = fs.LOCALIZATION_CONFIRM.read_text()
+        self.assertIn("create_client(SetBool, '/full/verify_localization')", source)
+        for forbidden in ('create_publisher', '/initialpose', 'NavigateToPose', '/full/execution_lease',
+                          '/full/cmd_vel', '/full/set_motor'):
+            self.assertNotIn(forbidden, source)
 
     def test_runtime_probe_never_touches_motion_or_effect_topics(self):
         forbidden = ('/full/set_motor', '/full/cmd_vel_nav', '/full/cmd_vel_smoothed', '/full/cmd_vel_safe',

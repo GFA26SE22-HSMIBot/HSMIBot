@@ -3,8 +3,9 @@
 robot-up, only with --approve-live and a passing preflight, starts one managed session: the retained
 ROS container (only if it was stopped), hsmibot_full.launch.py inside it, then the existing FULL
 Gateway and telemetry containers. It never creates containers, a Broker or credentials, never edits
-authority/START/map files, never confirms localization or sends a goal: the motor bridge starts
-DISARMED and only a Backend Mission through the Gateway lease can arm it. Any robot runtime not
+authority/START/map files or sends a goal. The attended --approve-live invocation also confirms the
+already measured START only after the Gateway proves fresh AMCL/LiDAR/TF evidence. The motor bridge is
+idle at zero and only a Backend Mission through the Gateway lease can drive it. Any robot runtime not
 started by this session is a conflict and nothing is started on top of it. robot-down stops only what
 the session record says it started; robot-status is read-only. --minimal stays the SB-01 offline plan.
 """
@@ -42,6 +43,7 @@ EFFECTS_ENV = Path('/etc/hsmibot-full/effects.env')
 STATE_DIR = Path('/tmp') / ('hsmibot-full-%d' % os.getuid())
 REPO = Path(__file__).resolve().parents[2]
 PROBE = Path(__file__).with_name('full_probe.py')
+LOCALIZATION_CONFIRM = Path(__file__).with_name('localization_confirm.py')
 # Only the base install, the workspace install and the Aurora overlay: never a /tmp build overlay.
 SOURCE_ROS = ('source /opt/ros/humble/setup.bash && source %s/install/setup.bash && '
               '{ [ ! -f /home/ubuntu/deptrum_ws/install/setup.bash ] || '
@@ -52,6 +54,7 @@ LAUNCH_SCRIPT = ('set +u; (umask 077; mkdir -p /tmp/hsmibot-full; : > %s) && %s 
 PROBE_WINDOW = 6.0
 POLL_SECONDS = 5.0
 GATEWAY_WAIT_SECONDS = 60.0
+LOCALIZATION_WAIT_SECONDS = 45.0
 FINAL_ATTEMPTS = 3  # re-observations before unverifiable core evidence after the Gateway start rolls back
 NAV2 = ('map_server', 'amcl', 'controller_server', 'smoother_server', 'planner_server', 'behavior_server',
         'bt_navigator', 'waypoint_follower', 'velocity_smoother', 'collision_monitor')
@@ -97,10 +100,10 @@ HINTS = {
     'DEGRADED': 'navigation core is up, a FULL capability is not; inspect: docker exec %s tail -n 100 %s'
                 % (CONTAINER, LAUNCH_LOG),
     'LOCAL_READY': 'local robot ready; Backend link not ready: docker logs --tail 50 ' + GATEWAY,
-    'MOTION_BLOCKED': 'non-motion Missions can run; navigation stays blocked until the operator checks the '
-                      'robot at START and confirms: ros2 service call /full/verify_localization '
-                      'std_srvs/srv/SetBool "{data: true}"',
-    'WAITING_BACKEND': 'stationary, motors DISARMED, waiting for Backend Missions',
+    'MOTION_BLOCKED': 'navigation is blocked: inspect the start_config/localization rows, place the robot at '
+                      'the measured START, then restart the attended session with robot-down followed by '
+                      './scripts/robot-up --approve-live',
+    'WAITING_BACKEND': 'stationary, motor path READY_IDLE at zero, waiting for Backend Missions',
     'EXECUTING': 'a Backend Mission is running; motion only under the Gateway lease (robot-down stops the Gateway '
                  'first, which revokes it and cancels Nav2)',
     'UNVERIFIED': 'evidence missing (Docker, process scan, ROS graph or logs failed); nothing is claimed '
@@ -322,9 +325,10 @@ def evaluate(obs, phase='full'):
             check('motor_chain', 'core', False, 'MOTOR_ARMED_WITHOUT_GATEWAY_EXECUTION')
         else:
             executing = motor.get('execution') is not None
-            check('motor_chain', 'core', True, 'RRC watchdog + bridge ' + (
-                'ARMED: executing a Backend Mission under the Gateway lease' if executing else
-                'DISARMED; Gateway executing, no lease yet' if gateway_active else 'DISARMED'))
+            check('motor_chain', 'core', True, 'RRC Lite watchdog + bridge ' + (
+                'ACTIVE: executing a Backend Mission under the Gateway lease' if executing else
+                'READY_IDLE; zero output, Gateway execution has no lease yet' if gateway_active else
+                'READY_IDLE; zero output, awaiting Backend Mission lease'))
         # Concurrent status probes and DDS participants without node info are not robot nodes.
         duplicates = sorted(name for name, count in nodes.items() if count > 1 and
                             name != '/hsmibot_robot_status' and '_NODE_NAME_UNKNOWN_' not in name)
@@ -380,6 +384,9 @@ def evaluate(obs, phase='full'):
         # Exact Gateway LocalizationState.status() tokens, fresh, plus the Gateway's own ready() and map TF.
         text = (runtime or {}).get('text', {}).get('/full/localization_status')
         status = text if isinstance(text, str) and text else 'NO_LOCALIZATION_STATUS'
+        tokens = status.split()
+        start = tokens[0] if tokens else 'START_CONFIG_STATUS_MISSING'
+        check('start_config', 'motion', start == 'START_POSE_CONFIGURED', start)
         missing = [name for name, ok in (
             ('status ' + status, status.split() == LOCALIZATION_READY),
             ('status stale', _fresh(runtime, '/full/localization_status', 3.0)),
@@ -491,13 +498,52 @@ class FullSession:
         return 'ACTIVE' if stationary_runtime.matches_owner(stationary_runtime.owner()) else 'STALE'
 
     def mount_source(self, container, destination):
+        mounts = self.mounts(container)
+        if mounts is None:
+            return None
+        sources = [m.get('Source') for m in mounts if m.get('Destination') == destination]
+        return sources[0] if len(sources) == 1 else None
+
+    def mounts(self, container):
         code, out, _ = self.docker('inspect', '-f', '{{json .Mounts}}', container)
         try:
             mounts = json.loads(out) if code == 0 else []
         except ValueError:
-            mounts = []
-        sources = [m.get('Source') for m in mounts if isinstance(m, dict) and m.get('Destination') == destination]
-        return sources[0] if len(sources) == 1 else None
+            return None
+        return mounts if isinstance(mounts, list) and all(isinstance(m, dict) for m in mounts) else None
+
+    def gateway_mount_problems(self):
+        """Require the Gateway to read START/map/code from the ROS container's exact checkout."""
+        ros_source = self.mount_source(CONTAINER, WS)
+        mounts = self.mounts(GATEWAY)
+        if not ros_source or mounts is None:
+            return ['GATEWAY_MOUNTS_UNVERIFIED']
+        by_destination = {}
+        for mount in mounts:
+            destination = mount.get('Destination')
+            if isinstance(destination, str):
+                by_destination.setdefault(destination, []).append(mount)
+        expected_sources = {
+            '/opt/full-src/robot_mqtt_gateway': ros_source.rstrip('/') + '/src/robot_mqtt_gateway',
+            '/opt/full-src/robot_agent': ros_source.rstrip('/') + '/src/robot_agent',
+            WS + '/src/navigation/config': ros_source.rstrip('/') + '/src/navigation/config',
+            WS + '/src/slam/maps': ros_source.rstrip('/') + '/src/slam/maps',
+        }
+        problems = []
+        for destination, source in expected_sources.items():
+            found = by_destination.get(destination, [])
+            if len(found) != 1 or found[0].get('Source') != source or found[0].get('RW') is not False:
+                problems.append('GATEWAY_MOUNT_MISMATCH: %s' % destination)
+        for destination in ('/run/mqtt/gateway.full.json', '/run/mqtt/authority-full-review.json',
+                            '/run/mqtt/robot-password', '/run/mqtt/fastdds-udp-only.xml',
+                            '/run/mqtt/broker-ca.pem'):
+            found = by_destination.get(destination, [])
+            if len(found) != 1 or found[0].get('RW') is not False:
+                problems.append('GATEWAY_MOUNT_MISSING_OR_WRITABLE: %s' % destination)
+        journal = by_destination.get('/var/lib/hsmibot-mqtt', [])
+        if len(journal) != 1 or journal[0].get('RW') is not True:
+            problems.append('GATEWAY_JOURNAL_MOUNT_MISSING_OR_READ_ONLY')
+        return problems
 
     def logs(self, container, since):
         """Fail closed when Docker's --since silently omits recent, existing log entries.
@@ -653,7 +699,8 @@ class FullSession:
         if GATEWAY not in inventory:
             blockers.append('GATEWAY_CONTAINER_MISSING: create it once with ops/bringup/hsmibot-containers.sh create')
         if TELEMETRY not in inventory:
-            notes.append('TELEMETRY_CONTAINER_MISSING: telemetry will be DEGRADED')
+            blockers.append('TELEMETRY_CONTAINER_MISSING: create it once with '
+                            'ops/bringup/hsmibot-containers.sh create')
         for name in container_conflicts(inventory, None):
             # Gateway/telemetry use restart unless-stopped: after a reboot Docker restarts them unmanaged.
             blockers.append('UNMANAGED_CONTAINER_RUNNING: %s (if Docker restarted it after a reboot: docker stop %s)'
@@ -671,12 +718,7 @@ class FullSession:
         except Refused as exc:
             blockers.append(str(exc))
         if ros is not None and GATEWAY in inventory:
-            ros_source = self.mount_source(CONTAINER, WS)
-            gateway_source = self.mount_source(GATEWAY, '/opt/full-src/robot_mqtt_gateway')
-            if ros_source and gateway_source and gateway_source != ros_source.rstrip('/') + '/src/robot_mqtt_gateway':
-                blockers.append('SOURCE_MOUNT_MISMATCH: Gateway and ROS container use different checkouts')
-            elif not (ros_source and gateway_source):
-                notes.append('source mount consistency unverified')
+            blockers += self.gateway_mount_problems()
         running = bool(ros and ros['state'] == 'running')
         if running:
             blockers += self.container_preflight()
@@ -725,8 +767,8 @@ class FullSession:
             self.say('PREFLIGHT_PASS: map %s, START, footprint 0.30x0.25, RF2O Robust, Humble Collision Monitor'
                      % EXPECTED_MAP if running else 'PREFLIGHT_PASS (host); container checks follow its start')
             if not approved:
-                self.say('Would start: %s%s (sensors, camera+vision, Nav2, RRC watchdog, DISARMED bridge, '
-                         'effects), then containers %s, %s.'
+                self.say('Would start: %s%s (sensors, camera+vision, Nav2, RRC watchdog, READY_IDLE bridge, '
+                         'effects), then containers %s, %s and confirm measured START from live evidence.'
                          % ('' if running else 'ROS container, ', LAUNCH_FILE, GATEWAY, TELEMETRY))
                 raise Refused('OPERATOR_APPROVAL_REQUIRED: rerun with --approve-live')
             session = dict(schema_version='1.0', profile='full', created_at_utc=_utc_now(),
@@ -757,6 +799,7 @@ class FullSession:
             self._start_launch(session)
             local = self._wait_local(session, self.clock() + timeout)
             self._start_containers(session)
+            self._confirm_approved_localization(session)
             final = self._wait_backend(session)
             if final['state'] == 'CONFLICT':
                 raise Failed('CONFLICT_DURING_STARTUP: ' + next(
@@ -840,7 +883,7 @@ class FullSession:
             if names.get('singletons', {}).get('status') == 'FAIL':
                 raise Failed('SINGLETON_VIOLATION: ' + names['singletons']['detail'])
             if result['state'] == 'LOCAL_READY':
-                self.say('LOCAL_READY: sensors, Nav2, RRC watchdog, DISARMED bridge, camera, vision, effects')
+                self.say('LOCAL_READY: sensors, Nav2, RRC Lite watchdog, READY_IDLE bridge, camera, vision, effects')
                 return result
             if self.clock() >= deadline:
                 if result['state'] == 'DEGRADED':
@@ -865,6 +908,73 @@ class FullSession:
             self.say('STARTING container ' + name)
             if self.docker('start', item['id'], timeout=60)[0] != 0:
                 self.say('  warning: docker start %s failed; robot stays LOCAL_READY/DEGRADED' % name)
+
+    def localization_confirmation(self):
+        """Confirm only the Gateway's current, live START evidence; this never grants a motor lease."""
+        argv = ['exec', '-i', '-u', 'ubuntu', '-w', WS]
+        for item in DDS_ENV:
+            argv += ['-e', item]
+        argv += [CONTAINER, 'bash', '-c',
+                 'set +u; ' + SOURCE_ROS + ' && exec python3 -B - confirm-localization']
+        code, out, _ = self.docker(*argv, timeout=20, stdin=LOCALIZATION_CONFIRM.read_bytes())
+        lines = [line for line in out.splitlines() if line.strip()]
+        if code not in (0, 2) or not lines:
+            return None
+        try:
+            value = json.loads(lines[-1])
+        except ValueError:
+            return None
+        if (not isinstance(value, dict) or set(value) != {'success', 'message'} or
+                type(value['success']) is not bool or not isinstance(value['message'], str)):
+            return None
+        return value
+
+    def _confirm_approved_localization(self, session):
+        """Use --approve-live as the attended physical-START assertion, after all live evidence exists."""
+        if GATEWAY not in session['containers']:
+            self.say('LOCALIZATION_NOT_VERIFIED: Gateway container is unavailable; navigation remains blocked')
+            return False
+        deadline = self.clock() + LOCALIZATION_WAIT_SECONDS
+        last = 'waiting for Gateway localization evidence'
+        missing_runtime = 0
+        while self.clock() < deadline:
+            obs = self.observe(session)
+            runtime, report = obs.get('runtime') or {}, obs.get('gateway') or {}
+            gateway = (obs.get('inventory') or {}).get(GATEWAY) or {}
+            if gateway.get('state') != 'running':
+                last = 'Gateway container is not running'
+                break
+            if report.get('blocked'):
+                last = 'Gateway blocked: ' + report['blocked']
+                break
+            missing_runtime = missing_runtime + 1 if not runtime else 0
+            if missing_runtime >= FINAL_ATTEMPTS:
+                last = 'ROS graph unavailable during localization verification'
+                break
+            status = (runtime.get('text') or {}).get('/full/localization_status')
+            fresh = _fresh(runtime, '/full/localization_status', 3.0)
+            map_tf = (runtime.get('transforms') or {}).get('map>base_footprint') is True
+            if (status == 'START_POSE_CONFIGURED AMCL_ACTIVE LOCALIZATION_READY' and fresh and map_tf and
+                    report.get('localization_ready') == 'True'):
+                self.say('LOCALIZATION_READY: measured START confirmed from fresh AMCL/LiDAR/TF evidence')
+                return True
+            if isinstance(status, str) and status.startswith(('START_POSE_INVALID', 'START_POSE_UNCONFIGURED')):
+                last = status
+                break
+            if (status == 'START_POSE_CONFIGURED AMCL_ACTIVE LOCALIZATION_UNVERIFIED' and fresh and map_tf and
+                    report.get('fresh')):
+                result = self.localization_confirmation()
+                if result and result['success'] and result['message'] == ' '.join(LOCALIZATION_READY):
+                    self.say('LOCALIZATION_CONFIRM_ACCEPTED: live Gateway session accepted measured START')
+                    last = 'confirmation accepted; waiting for READY report'
+                else:
+                    last = 'confirmation rejected or service unavailable' + (
+                        ': ' + result['message'] if result else '')
+            elif isinstance(status, str):
+                last = status + ('; map TF missing' if not map_tf else '')
+            self.sleep(POLL_SECONDS)
+        self.say('LOCALIZATION_NOT_VERIFIED: %s; navigation remains blocked' % last)
+        return False
 
     def _wait_backend(self, session):
         deadline = self.clock() + GATEWAY_WAIT_SECONDS
@@ -1040,7 +1150,8 @@ class FullSession:
         for row in result['rows']:
             self.say('  %-13s %-4s %s' % (row['name'], row['status'], row['detail']))
         self.say('next: ' + HINTS[result['state']])
-        self.say('control_authorized=false (robot-up/status never arm motors, confirm localization or send goals)')
+        self.say('control_authorized=false (robot-up/status never arm motors or send goals; only an approved '
+                 'robot-up may confirm its current measured START evidence)')
 
 
 def main(argv=None, session=None):
@@ -1048,7 +1159,8 @@ def main(argv=None, session=None):
     sub = parser.add_subparsers(dest='command', required=True)
     up = sub.add_parser('up', help='Preflight; with --approve-live start the managed FULL session.')
     up.add_argument('--approve-live', action='store_true',
-                    help='Operator approval: real LiDAR/camera/RRC (motors DISARMED), Nav2, existing Gateway/telemetry')
+                    help='Attended approval: robot is at measured START; start real devices, READY_IDLE motor path, '
+                         'Nav2 and existing Gateway/telemetry')
     up.add_argument('--timeout', type=float, default=180.0, help='Local readiness deadline in seconds (default 180)')
     status = sub.add_parser('status', help='Read-only runtime state.')
     status.add_argument('--json', action='store_true')

@@ -144,11 +144,20 @@ def preflight(expected_map):
     def map_and_start():
         sys.path.insert(0, WS + '/src/robot_agent')
         from robot_agent import start_pose
-        with open(WS + '/src/navigation/config/active-map.json') as handle:
-            name = json.load(handle)['active_map']['map_name']
+        try:
+            state, _ = start_pose.configured_start()
+        except Exception as exc:
+            message = '%s: %s' % (type(exc).__name__, str(exc)[:140])
+            map_error = any(token in str(exc).lower() for token in
+                            ('active map', 'map hash', 'map filename', 'map metadata', 'pgm'))
+            return False, ('ACTIVE_MAP_INVALID ' if map_error else 'START_POSE_INVALID ') + message
+        try:
+            with open(WS + '/src/navigation/config/active-map.json') as handle:
+                name = json.load(handle)['active_map']['map_name']
+        except Exception as exc:
+            return False, 'ACTIVE_MAP_INVALID %s: %s' % (type(exc).__name__, str(exc)[:140])
         if name != expected_map or start_pose.OFFICIAL_MAP != expected_map:
-            return False, 'active map ' + str(name)
-        state, _ = start_pose.configured_start()
+            return False, 'ACTIVE_MAP_INVALID expected %s got %s' % (expected_map, name)
         return state == 'START_POSE_CONFIGURED', name + ' ' + state
 
     def vision():
