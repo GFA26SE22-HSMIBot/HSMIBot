@@ -3,7 +3,7 @@
 robot-up, only with --approve-live and a passing preflight, starts one managed session: the retained
 ROS container (only if it was stopped), hsmibot_full.launch.py inside it, then the existing FULL
 Gateway and telemetry containers. It never creates containers, a Broker or credentials, never edits
-authority/START/map files or sends a goal. The attended --approve-live invocation also confirms the
+START/map files or sends a goal. The attended --approve-live invocation also confirms the
 already measured START only after the Gateway proves fresh AMCL/LiDAR/TF evidence. The motor bridge is
 idle at zero and only a Backend Mission through the Gateway lease can drive it. Any robot runtime not
 started by this session is a conflict and nothing is started on top of it. robot-down stops only what
@@ -534,9 +534,8 @@ class FullSession:
             found = by_destination.get(destination, [])
             if len(found) != 1 or found[0].get('Source') != source or found[0].get('RW') is not False:
                 problems.append('GATEWAY_MOUNT_MISMATCH: %s' % destination)
-        for destination in ('/run/mqtt/gateway.full.json', '/run/mqtt/authority-full-review.json',
-                            '/run/mqtt/robot-password', '/run/mqtt/fastdds-udp-only.xml',
-                            '/run/mqtt/broker-ca.pem'):
+        for destination in ('/run/mqtt/gateway.full.json', '/run/mqtt/robot-password',
+                            '/run/mqtt/fastdds-udp-only.xml', '/run/mqtt/broker-ca.pem'):
             found = by_destination.get(destination, [])
             if len(found) != 1 or found[0].get('RW') is not False:
                 problems.append('GATEWAY_MOUNT_MISSING_OR_WRITABLE: %s' % destination)

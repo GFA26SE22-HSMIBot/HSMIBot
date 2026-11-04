@@ -13,8 +13,9 @@ approval is required before running any live commands below.
 The C8 WAIT entrypoint, canonical v2 schema, examples, tests and evidence remain
 in place. `python -m robot_mqtt_gateway` still accepts only WAIT. The separate
 `python -m robot_mqtt_gateway.full_runtime` requires `profile: full_navigation`
-and an explicitly enabled private configuration. The example is disabled and
-its authority review is expired, with every verification flag false.
+and an explicitly enabled private configuration; the example is disabled.
+FULL navigation no longer reads an expiring authority review file (the wait-only
+C8/staging profile still does), so nothing here has to be renewed every 24 h.
 The general `robot-up --execute` operations interface remains blocked; it does
 not silently select this attended manual profile.
 

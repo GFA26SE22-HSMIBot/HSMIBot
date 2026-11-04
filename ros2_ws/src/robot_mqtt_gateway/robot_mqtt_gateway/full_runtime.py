@@ -8,7 +8,7 @@ import signal
 import stat
 import sys
 
-from robot_mqtt_gateway.config import Authority, Config
+from robot_mqtt_gateway.config import Config, FullAuthority
 from robot_mqtt_gateway.protocol import Rejected
 
 
@@ -134,7 +134,7 @@ def main(argv=None):
         if args.check_config:
             print('FULL_CONFIG_SHAPE_VALID; LIVE_NAVIGATION_UNVERIFIED')
             return 0
-        authority = Authority(config).load()
+        authority = FullAuthority(config).load()
         os.umask(0o077)
         with owner_lock():
             run(config, authority)

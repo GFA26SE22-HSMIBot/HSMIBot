@@ -292,6 +292,15 @@ class HostScriptTests(unittest.TestCase):
                      'User=@USER@', 'Restart=always', 'Requires=docker.service', 'WantedBy=multi-user.target'):
             self.assertIn(line, unit)
 
+    def test_containers_neither_require_nor_mount_an_expiring_authority_review(self):
+        text = (BRINGUP / 'hsmibot-containers.sh').read_text()
+        self.assertNotIn('authority-full-review.json', text)
+        self.assertNotIn('authority-full-review.json', (BRINGUP / 'bringup.env.example').read_text())
+        self.assertIn('gateway.full.json:/run/mqtt/gateway.full.json:ro', text)
+        example = json.loads((ROOT / 'ops/mqtt/gateway.full.json.example').read_bytes())
+        self.assertNotIn('authority_review_file', example)
+        self.assertEqual(example['profile'], 'full_navigation')
+
     def test_containers_restart_unless_stopped_with_a_new_v2_journal(self):
         text = (BRINGUP / 'hsmibot-containers.sh').read_text()
         self.assertIn('--restart unless-stopped', text)

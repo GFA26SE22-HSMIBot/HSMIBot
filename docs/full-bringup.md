@@ -55,7 +55,7 @@ Host: Docker reachable; ROS container, Gateway container and telemetry container
 `hsmibot-robot.service` not active; no live `robot-stationary` owner; effects env private if present; the
 Gateway mounts the same checkout as the ROS container. Preflight requires exact read-only mounts for the
 Gateway and Agent sources, `navigation/config` (including `active-map.json` and the site
-`start-pose.json`), the registered maps, Gateway config, authority review, password, Fast DDS profile and
+`start-pose.json`), the registered maps, Gateway config, password, Fast DDS profile and
 Broker CA; the persistent journal must be the sole read-write mount at `/var/lib/hsmibot-mqtt`.
 Inside the ROS container: **no robot runtime process at all** (any `ros2 launch`, Foxglove/rosbridge, LiDAR,
 RF2O, EKF, Nav2, camera, vision, RRC, bridge, Gateway, Agent or other `--ros-args` node);

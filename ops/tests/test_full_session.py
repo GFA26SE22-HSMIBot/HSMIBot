@@ -91,9 +91,8 @@ class FakeHost:
                                 Destination=fs.WS + '/src/slam/maps', RW=False),
                            *[dict(Source='/private/' + destination.rsplit('/', 1)[-1],
                                   Destination=destination, RW=False) for destination in (
-                                      '/run/mqtt/gateway.full.json', '/run/mqtt/authority-full-review.json',
-                                      '/run/mqtt/robot-password', '/run/mqtt/fastdds-udp-only.xml',
-                                      '/run/mqtt/broker-ca.pem')],
+                                      '/run/mqtt/gateway.full.json', '/run/mqtt/robot-password',
+                                      '/run/mqtt/fastdds-udp-only.xml', '/run/mqtt/broker-ca.pem')],
                            dict(Source='/var/lib/hsmibot-mqtt', Destination='/var/lib/hsmibot-mqtt', RW=True),
                        ]}
         self.systemd, self.stationary = 'inactive', None
@@ -470,9 +469,9 @@ class PreflightTests(FullSessionTestCase):
 
     def test_gateway_start_map_and_secret_mounts_are_exact_and_fail_closed(self):
         destinations = (fs.WS + '/src/navigation/config', fs.WS + '/src/slam/maps',
-                        '/run/mqtt/gateway.full.json', '/run/mqtt/authority-full-review.json',
-                        '/run/mqtt/robot-password', '/run/mqtt/fastdds-udp-only.xml',
-                        '/run/mqtt/broker-ca.pem', '/var/lib/hsmibot-mqtt')
+                        '/run/mqtt/gateway.full.json', '/run/mqtt/robot-password',
+                        '/run/mqtt/fastdds-udp-only.xml', '/run/mqtt/broker-ca.pem',
+                        '/var/lib/hsmibot-mqtt')
         for destination in destinations:
             with self.subTest(destination=destination):
                 host = FakeHost()
@@ -614,9 +613,9 @@ class StartupTests(FullSessionTestCase):
 
     def test_blocked_gateway_reports_its_code(self):
         host = FakeHost()
-        host.logs[fs.GATEWAY] = 'FULL_NAVIGATION_BLOCKED: AUTHORITY_REVIEW_EXPIRED_OR_TOO_LONG\n'
+        host.logs[fs.GATEWAY] = 'FULL_NAVIGATION_BLOCKED: FULL_OWNER_ALREADY_RUNNING\n'
         self.assertEqual(self.up(host), 1)
-        self.assertIn('GATEWAY_NOT_REPORTING AUTHORITY_REVIEW_EXPIRED_OR_TOO_LONG', self.out.getvalue())
+        self.assertIn('GATEWAY_NOT_REPORTING FULL_OWNER_ALREADY_RUNNING', self.out.getvalue())
 
 
 class RollbackTests(FullSessionTestCase):
