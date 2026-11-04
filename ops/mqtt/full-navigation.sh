@@ -31,6 +31,8 @@ case "$action" in
     ros2 node list
     ros2 topic info /full/set_motor --verbose
     ros2 topic info /full/cmd_vel_smoothed --verbose
+    ros2 topic info /full/cmd_vel_safe --verbose
+    ros2 lifecycle get /collision_monitor
     ros2 topic echo /full/motor_status --once
     ;;
   *) echo 'Unknown action; stop each owned foreground component with Ctrl-C (Gateway first)' >&2; exit 2 ;;

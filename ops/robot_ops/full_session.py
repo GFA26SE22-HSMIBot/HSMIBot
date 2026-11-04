@@ -1,0 +1,1095 @@
+"""FULL bringup behind scripts/robot-up, robot-status and robot-down (default profile).
+
+robot-up, only with --approve-live and a passing preflight, starts one managed session: the retained
+ROS container (only if it was stopped), hsmibot_full.launch.py inside it, then the existing FULL
+Gateway and telemetry containers. It never creates containers, a Broker or credentials, never edits
+authority/START/map files, never confirms localization or sends a goal: the motor bridge starts
+DISARMED and only a Backend Mission through the Gateway lease can arm it. Any robot runtime not
+started by this session is a conflict and nothing is started on top of it. robot-down stops only what
+the session record says it started; robot-status is read-only. --minimal stays the SB-01 offline plan.
+"""
+
+import argparse
+from datetime import datetime, timezone
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+from robot_ops.full_probe import PREFLIGHT_CHECKS
+from robot_ops.inspection import _utc_now
+
+CONTAINER = 'gfa26se22-hsmibot-ros'
+GATEWAY = 'hsmibot-full-gateway'
+TELEMETRY = 'hsmibot-robot-telemetry'
+SYSTEMD_UNIT = 'hsmibot-robot.service'
+EXPECTED_MAP = 'map_apartment_20261104.yaml'
+WS = '/home/ubuntu/ros2_ws'
+LAUNCH_FILE = 'hsmibot_full.launch.py'
+LAUNCH = WS + '/src/bringup/launch/' + LAUNCH_FILE
+# Same PID file as ops/bringup/hsmibot-launch.sh, so the systemd path and this CLI refuse each other.
+LAUNCH_PID = '/tmp/hsmibot-full-launch.pid'
+LAUNCH_LOG = '/tmp/hsmibot-full/launch.log'
+# DDS settings of the FULL Gateway/telemetry containers (ops/bringup/hsmibot-containers.sh).
+DDS_ENV = ('ROS_DOMAIN_ID=0', 'ROS_LOCALHOST_ONLY=0', 'RMW_IMPLEMENTATION=rmw_fastrtps_cpp')
+EFFECTS_ENV = Path('/etc/hsmibot-full/effects.env')
+STATE_DIR = Path('/tmp') / ('hsmibot-full-%d' % os.getuid())
+REPO = Path(__file__).resolve().parents[2]
+PROBE = Path(__file__).with_name('full_probe.py')
+# Only the base install, the workspace install and the Aurora overlay: never a /tmp build overlay.
+SOURCE_ROS = ('source /opt/ros/humble/setup.bash && source %s/install/setup.bash && '
+              '{ [ ! -f /home/ubuntu/deptrum_ws/install/setup.bash ] || '
+              'source /home/ubuntu/deptrum_ws/install/setup.bash; }' % WS)
+LAUNCH_SCRIPT = ('set +u; (umask 077; mkdir -p /tmp/hsmibot-full; : > %s) && %s && echo $$ > %s && '
+                 'exec ros2 launch %s camera:=true vision:=true >> %s 2>&1'
+                 % (LAUNCH_LOG, SOURCE_ROS, LAUNCH_PID, LAUNCH, LAUNCH_LOG))
+PROBE_WINDOW = 6.0
+POLL_SECONDS = 5.0
+GATEWAY_WAIT_SECONDS = 60.0
+FINAL_ATTEMPTS = 3  # re-observations before unverifiable core evidence after the Gateway start rolls back
+NAV2 = ('map_server', 'amcl', 'controller_server', 'smoother_server', 'planner_server', 'behavior_server',
+        'bt_navigator', 'waypoint_follower', 'velocity_smoother', 'collision_monitor')
+# Exact endpoint ownership the Gateway graph_ready() and motor bridge ready() enforce:
+# (publishers, subscribers) as namespace-qualified node names; None = readers not checked.
+OWNERS = {
+    '/full/cmd_vel_nav': (['/behavior_server', '/controller_server'], ['/velocity_smoother']),
+    '/full/cmd_vel_smoothed': (['/velocity_smoother'], ['/collision_monitor']),
+    '/full/cmd_vel_safe': (['/collision_monitor'], ['/minimal_motor_bridge']),
+    '/full/set_motor': (['/minimal_motor_bridge'], ['/ros_robot_controller']),
+    '/full/execution_lease': (['/robot_mqtt_gateway_full'], ['/minimal_motor_bridge']),
+    '/full/motor_status': (['/minimal_motor_bridge'], None),
+    '/full/disabled_goal_pose': ([], None),
+}
+VISION = (('/robot_agent/vision/person_detections', 'infer_person_server.py'),
+          ('/robot_agent/vision/face_detections', 'infer_face_server.py'),
+          ('/robot_agent/vision/face_recognition', 'infer_recognition_server.py'))
+# robot_mqtt_gateway/localization.py LocalizationState.status() when ready().
+LOCALIZATION_READY = ['START_POSE_CONFIGURED', 'AMCL_ACTIVE', 'LOCALIZATION_READY']
+FORBIDDEN_NODES = ('/robot_agent', '/robot_agent_node', '/robot_agent_wait_only_test', '/robot_mqtt_gateway',
+                   '/odom_publisher', '/controller', '/sim_motor_bridge', '/sim_rrc')
+# First match wins; argv is classified here and never printed.
+ROLE_PATTERNS = (
+    ('foxglove_bridge', 'foxglove_bridge'), ('rosbridge', 'rosbridge'), ('rviz', 'rviz2'),
+    ('simulation', 'gzserver'), ('simulation', 'sim_motor_bridge'), ('simulation', 'sim_rrc'),
+    ('lidar', 'sllidar_node'), ('rf2o', 'rf2o_laser_odometry_node'), ('ekf', 'ekf_node'),
+    ('static_tf', 'static_transform_publisher'), ('camera', 'aurora930_node'),
+    ('nav2', 'component_container'), ('nav2', '/lib/nav2_'), ('vision', '/vision/scripts/'),
+    ('rrc', 'ros_robot_controller'), ('motor_bridge', 'minimal_motor_bridge'),
+    ('legacy_controller', 'odom_publisher'), ('effects_agent', 'effects_agent'),
+    ('effects_agent', 'robot_agent_effects'), ('gateway', 'robot_mqtt_gateway'), ('agent', 'robot_agent'))
+REPORT = re.compile(r'FULL_NAVIGATION graph_ready=(\S+) mqtt_ready=(\S+) active=(\S+) faulted=(\S+) '
+                    r'localization_ready=(\S+)')
+BLOCKED = re.compile(r'FULL_NAVIGATION_BLOCKED: ([A-Z0-9_]+)')
+TELEMETRY_LINE = re.compile(r'TELEMETRY connected=(\S+)')
+EXIT = {'WAITING_BACKEND': 0, 'EXECUTING': 0, 'MOTION_BLOCKED': 1, 'LOCAL_READY': 1, 'DEGRADED': 2,
+        'FAILED': 3, 'CONFLICT': 3, 'UNVERIFIED': 3, 'STOPPED': 4}
+HINTS = {
+    'STOPPED': 'nothing running; start with ./scripts/robot-up --approve-live',
+    'CONFLICT': 'robot runtime not started by robot-up is present; stop it with its own owner '
+                '(robot-stationary down, its Ctrl-C terminal, docker stop NAME); robot-up/down never touch it',
+    'FAILED': 'inspect: docker exec %s tail -n 100 %s; then ./scripts/robot-down' % (CONTAINER, LAUNCH_LOG),
+    'DEGRADED': 'navigation core is up, a FULL capability is not; inspect: docker exec %s tail -n 100 %s'
+                % (CONTAINER, LAUNCH_LOG),
+    'LOCAL_READY': 'local robot ready; Backend link not ready: docker logs --tail 50 ' + GATEWAY,
+    'MOTION_BLOCKED': 'non-motion Missions can run; navigation stays blocked until the operator checks the '
+                      'robot at START and confirms: ros2 service call /full/verify_localization '
+                      'std_srvs/srv/SetBool "{data: true}"',
+    'WAITING_BACKEND': 'stationary, motors DISARMED, waiting for Backend Missions',
+    'EXECUTING': 'a Backend Mission is running; motion only under the Gateway lease (robot-down stops the Gateway '
+                 'first, which revokes it and cancels Nav2)',
+    'UNVERIFIED': 'evidence missing (Docker, process scan, ROS graph or logs failed); nothing is claimed '
+                  'stopped or ready; rerun ./scripts/robot-status',
+}
+
+
+class Refused(Exception):
+    """Nothing was started (or stopped)."""
+
+
+class Failed(Exception):
+    """A started session failed; owned components are rolled back."""
+
+
+def _run(argv, timeout, stdin=None):
+    try:
+        result = subprocess.run(list(argv), input=stdin, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 124, '', ''
+    except OSError:
+        return 127, '', ''
+    return (result.returncode, result.stdout.decode('utf-8', 'replace'),
+            result.stderr.decode('utf-8', 'replace'))
+
+
+def process_role(argv):
+    """Robot runtime role of an in-container process, or None for shells/tools/probes."""
+    for index, arg in enumerate(argv[:-1]):
+        if os.path.basename(arg) == 'ros2' and argv[index + 1] == 'launch':
+            target = [os.path.basename(a) for a in argv[index + 2:index + 4]
+                      if ':=' not in a and not a.startswith('-')]
+            return 'launch:' + ' '.join(target)
+    text = ' '.join(argv)
+    for role, needle in ROLE_PATTERNS:
+        if needle in text:
+            return role
+    if '--ros-args' in argv:
+        return 'ros_node:' + os.path.basename(argv[0])
+    return None
+
+
+def split_processes(processes, session, ros_id):
+    """(managed, unmanaged runtime) processes; managed means the session launch's own process group."""
+    launch = session.get('launch') if session else None
+    group = launch['pid'] if launch and session['ros_container']['id'] == ros_id else None
+    managed, unmanaged = [], []
+    for row in processes or ():
+        if group is not None and row['pgid'] == group:
+            managed.append(row)
+        elif process_role(row['argv']):
+            unmanaged.append(row)
+    return managed, unmanaged
+
+
+def launch_alive(session, processes, ros_id):
+    launch = session.get('launch') if session else None
+    return bool(launch and session['ros_container']['id'] == ros_id and any(
+        row['pid'] == launch['pid'] and row['ticks'] == launch['ticks'] for row in processes or ()))
+
+
+def roles(rows):
+    found = {}
+    for row in rows:
+        found.setdefault(process_role(row['argv']), []).append(row['pid'])
+    return ', '.join('%s(pid %s)' % (role, ','.join(map(str, sorted(pids)))) for role, pids in sorted(found.items()))
+
+
+def container_conflicts(inventory, session):
+    owned = set(session['containers'].values()) if session else set()
+    found = []
+    for name, item in sorted(inventory.items()):
+        lowered = name.lower()
+        if (item['state'] in ('running', 'restarting') and name != CONTAINER and item['id'] not in owned and
+                (name in (GATEWAY, TELEMETRY) or lowered.startswith(('hsmibot-ros', 'hsmibot-c8', 'hsmibot-sim')) or
+                 any(word in lowered for word in ('gateway', 'telemetry', 'foxglove', 'mock')))):
+            found.append(name)
+    return found
+
+
+def _fresh(runtime, topic, age):
+    row = (runtime or {}).get('topics', {}).get(topic) or {}
+    return bool(row.get('count')) and row.get('age') is not None and row['age'] <= age
+
+
+def _motor_status(runtime):
+    try:
+        value = json.loads(runtime['text']['/full/motor_status'])
+        return value if isinstance(value, dict) else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _docker_time(stamp):
+    """Docker RFC3339Nano stamp (up to 9 fractional digits) as an aware datetime, else None.
+
+    Python 3.10's fromisoformat takes only 0, 3 or 6 digits; truncating to 6 keeps the ordering."""
+    match = re.fullmatch(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)', stamp.strip())
+    if not match:
+        return None
+    base, fraction, zone = match.groups()
+    try:
+        return datetime.fromisoformat(base + ('.' + fraction.ljust(6, '0')[:6] if fraction else '') +
+                                      ('+00:00' if zone == 'Z' else zone))
+    except ValueError:
+        return None
+
+
+def ownership_problems(ownership):
+    """Topics whose endpoints differ from the exact single-owner chain; anything unobserved fails closed."""
+    problems = []
+    for topic, (publishers, subscribers) in OWNERS.items():
+        entry = ownership.get(topic) if isinstance(ownership, dict) else None
+        if (not isinstance(entry, dict) or not isinstance(entry.get('publishers'), list) or
+                not isinstance(entry.get('subscribers'), list)):
+            problems.append(topic + ' unobserved')
+            continue
+        found = sorted(entry['publishers'])
+        # Humble's behavior_server has one publisher per behavior plugin: identity matters, not count.
+        publishers_ok = set(found) == set(publishers) if topic == '/full/cmd_vel_nav' else found == publishers
+        if not publishers_ok or (subscribers is not None and sorted(entry['subscribers']) != subscribers):
+            problems.append(topic)
+    return problems
+
+
+def core_unverified(result):
+    """Core/runtime rows whose evidence is missing (not Backend or log-only gaps)."""
+    return ['%s(%s)' % (r['name'], r['detail']) for r in result['rows']
+            if r['status'] == 'UNKNOWN' and r['group'] in ('core', 'evidence')]
+
+
+def _failing(rows):
+    return {group: [r['name'] for r in rows if r['group'] == group and r['status'] == 'FAIL']
+            for group in ('core', 'extra', 'backend', 'motion')}
+
+
+def evaluate(obs, phase='full'):
+    """Pure readiness decision from one observation; phase 'local' ignores Gateway/telemetry/motion.
+
+    Missing evidence is UNKNOWN (state UNVERIFIED), never absence or readiness; a conflict always blocks."""
+    rows = []
+
+    def row(name, group, status, detail):
+        rows.append(dict(name=name, group=group, status=status, detail=detail))
+
+    def check(name, group, ok, detail):
+        row(name, group, 'OK' if ok else 'FAIL', detail)
+
+    session, inventory = obs['session'], obs['inventory']
+    if inventory is None:
+        row('docker', 'evidence', 'UNKNOWN', 'DOCKER_UNAVAILABLE: no container or process evidence')
+        return dict(state='UNVERIFIED', rows=rows, failing=_failing(rows))
+    ros = inventory.get(CONTAINER)
+    ros_id = ros['id'] if ros else None
+    running = bool(ros and ros['state'] == 'running')
+    processes = obs.get('processes') if running else None
+    scanned = not running or processes is not None
+    runtime = obs.get('runtime') if running else None
+    nodes = (runtime or {}).get('nodes', {})
+    managed, unmanaged = split_processes(processes, session, ros_id)
+    conflicts = []
+    if unmanaged:
+        conflicts.append('processes: ' + roles(unmanaged))
+    conflicts += ['container ' + name for name in container_conflicts(inventory, session)]
+    if obs.get('systemd') in ('active', 'activating', 'reloading'):
+        conflicts.append('systemd ' + SYSTEMD_UNIT)
+    if obs.get('stationary') == 'ACTIVE':
+        conflicts.append('robot-stationary session')
+    row('session', 'session', 'OK' if session else 'WARN',
+        'managed since %s' % session['created_at_utc'] if session else 'NO_MANAGED_SESSION')
+    if not scanned:
+        row('process_scan', 'evidence', 'UNKNOWN', 'PROCESS_SCAN_FAILED: conflicts and launch unverified')
+    if obs.get('systemd') == 'QUERY_FAILED':
+        row('systemd', 'evidence', 'UNKNOWN', 'SYSTEMD_STATE_UNAVAILABLE: ' + SYSTEMD_UNIT)
+    check('conflicts', 'conflict', not conflicts, '; '.join(conflicts) or 'none')
+    check('ros_container', 'core', running,
+          'running' if running else 'ROS_CONTAINER_' + (ros['state'].upper() if ros else 'MISSING'))
+    if not scanned:
+        row('launch', 'core', 'UNKNOWN', 'PROCESS_SCAN_FAILED')
+    else:
+        alive = launch_alive(session, processes, ros_id)
+        check('launch', 'core', alive,
+              '%s pid=%d group=%d processes' % (LAUNCH_FILE, session['launch']['pid'], len(managed)) if alive
+              else 'LAUNCH_NOT_RUNNING' if session else 'NO_MANAGED_LAUNCH')
+    if running and runtime is None and session is not None:
+        row('ros_graph', 'evidence', 'UNKNOWN', 'RUNTIME_PROBE_FAILED')
+    report = obs.get('gateway') or {}
+    gateway_active = report.get('active') == 'True'
+    executing = False
+    if runtime is not None:
+        def once(*names):
+            return [name for name in names if nodes.get(name, 0) != 1]
+        missing = once('/hsmibot_sllidar')
+        scan = _fresh(runtime, '/scan_raw', 1.0)
+        check('lidar', 'core', not missing and scan,
+              'missing ' + ','.join(missing) if missing else '/scan_raw ' + ('fresh' if scan else 'STALE'))
+        missing = once('/hsmibot_rf2o', '/ekf_filter_node')
+        odom = _fresh(runtime, '/odom_rf2o', 1.0) and _fresh(runtime, '/odom', 1.0)
+        tf_odom = runtime.get('transforms', {}).get('odom>base_footprint') is True
+        check('odometry', 'core', not missing and odom and tf_odom,
+              'missing ' + ','.join(missing) if missing else 'RF2O/EKF %s, odom->base_footprint %s'
+              % ('fresh' if odom else 'STALE', 'present' if tf_odom else 'MISSING'))
+        inactive = [name for name in NAV2
+                    if runtime.get('lifecycle', {}).get(name) != 'active' or nodes.get('/' + name, 0) != 1]
+        check('nav2', 'core', not inactive,
+              'not active: ' + ','.join(inactive) if inactive else '%d lifecycle nodes active' % len(NAV2))
+        motor = _motor_status(runtime)
+        missing = once('/ros_robot_controller', '/minimal_motor_bridge')
+        if missing:
+            check('motor_chain', 'core', False, 'missing ' + ','.join(missing))
+        elif motor is None or not _fresh(runtime, '/full/motor_status', 1.0):
+            check('motor_chain', 'core', False, 'MOTOR_STATUS_SILENT')
+        elif motor.get('faulted') is not False:
+            check('motor_chain', 'core', False, 'MOTOR_BRIDGE_FAULTED')
+        elif motor.get('execution') is not None and not gateway_active and report and not report.get('fresh'):
+            # The Gateway container is up but its log is unreadable or silent: a log gap is not proof.
+            row('motor_chain', 'core', 'UNKNOWN', 'MOTOR_ARMED_GATEWAY_EXECUTION_UNVERIFIED: no fresh Gateway report')
+        elif motor.get('execution') is not None and not gateway_active:
+            check('motor_chain', 'core', False, 'MOTOR_ARMED_WITHOUT_GATEWAY_EXECUTION')
+        else:
+            executing = motor.get('execution') is not None
+            check('motor_chain', 'core', True, 'RRC watchdog + bridge ' + (
+                'ARMED: executing a Backend Mission under the Gateway lease' if executing else
+                'DISARMED; Gateway executing, no lease yet' if gateway_active else 'DISARMED'))
+        # Concurrent status probes and DDS participants without node info are not robot nodes.
+        duplicates = sorted(name for name, count in nodes.items() if count > 1 and
+                            name != '/hsmibot_robot_status' and '_NODE_NAME_UNKNOWN_' not in name)
+        forbidden = sorted(name for name in FORBIDDEN_NODES if nodes.get(name))
+        problems = (['duplicate ' + ','.join(duplicates)] if duplicates else []) + (
+            ['forbidden ' + ','.join(forbidden)] if forbidden else [])
+        check('singletons', 'core', not problems, '; '.join(problems) or 'no duplicate or legacy nodes')
+        camera = _fresh(runtime, '/aurora/rgb/image_raw', 2.0) and _fresh(runtime, '/aurora/depth/image_raw', 2.0)
+        check('camera', 'extra', camera, 'Aurora930 RGB/depth ' + ('fresh' if camera else 'STALE_OR_MISSING'))
+        # Liveness, not detections: an empty room produces no person/face/identity and is not degraded.
+        problems = ['missing /hsmibot_vision_worker'] if once('/hsmibot_vision_worker') else []
+        ownership = runtime.get('ownership') or {}
+        for topic, server in VISION:
+            short = topic.rsplit('/', 1)[1]
+            if (ownership.get(topic) or {}).get('publishers') != ['/hsmibot_vision_worker']:
+                problems.append(short + ' has no single worker publisher')
+            status = (runtime.get('vision') or {}).get(topic)
+            if status in ('FAILED', 'INVALID'):
+                problems.append('%s last result %s' % (short, status))
+            if scanned and not any(server in ' '.join(r['argv']) for r in managed):
+                problems.append(short + ' inference process absent')
+        results = sum(((runtime.get('topics') or {}).get(topic) or {}).get('count', 0) for topic, _ in VISION)
+        check('vision', 'extra', not problems, '; '.join(problems) or
+              'worker and 3 inference processes alive; %d results in window (none needed when no one is present)'
+              % results)
+        check('effects', 'extra', not once('/robot_agent_effects'), '/robot_agent_effects ' + (
+            'running' if not once('/robot_agent_effects') else 'NOT_SINGLE'))
+    if phase == 'full':
+        telemetry = inventory.get(TELEMETRY)
+        telemetry_report = obs.get('telemetry') or {}
+        if telemetry is None or telemetry['state'] != 'running':
+            check('telemetry', 'extra', False,
+                  'TELEMETRY_CONTAINER_MISSING' if telemetry is None else 'container ' + telemetry['state'])
+        elif telemetry_report.get('unavailable'):
+            row('telemetry', 'extra', 'UNKNOWN', 'TELEMETRY_LOGS_UNAVAILABLE')
+        else:
+            connected = telemetry_report.get('connected') == 'True'
+            check('telemetry', 'extra', connected,
+                  'container running, ' + ('broker connected' if connected else 'NOT_CONNECTED_OR_SILENT'))
+        gateway = inventory.get(GATEWAY)
+        blocked = (' ' + report['blocked']) if report.get('blocked') else ''
+        if gateway is None:
+            check('gateway', 'backend', False, 'GATEWAY_CONTAINER_MISSING')
+        elif gateway['state'] != 'running':
+            check('gateway', 'backend', False, 'container ' + gateway['state'] + blocked)
+        elif report.get('unavailable'):
+            row('gateway', 'backend', 'UNKNOWN', 'GATEWAY_LOGS_UNAVAILABLE')
+        elif not report.get('fresh'):
+            check('gateway', 'backend', False, 'GATEWAY_NOT_REPORTING' + blocked)
+        else:
+            check('gateway', 'backend', report['mqtt_ready'] == 'True',
+                  'MQTT connected' if report['mqtt_ready'] == 'True' else 'MQTT_NOT_CONNECTED')
+        # Exact Gateway LocalizationState.status() tokens, fresh, plus the Gateway's own ready() and map TF.
+        text = (runtime or {}).get('text', {}).get('/full/localization_status')
+        status = text if isinstance(text, str) and text else 'NO_LOCALIZATION_STATUS'
+        missing = [name for name, ok in (
+            ('status ' + status, status.split() == LOCALIZATION_READY),
+            ('status stale', _fresh(runtime, '/full/localization_status', 3.0)),
+            ('Gateway localization_ready=%s' % report.get('localization_ready'),
+             report.get('localization_ready') == 'True'),
+            ('map->base_footprint MISSING', (runtime or {}).get('transforms', {}).get('map>base_footprint') is True))
+            if not ok]
+        check('localization', 'motion', not missing, '; '.join(missing) or status)
+        motor = _motor_status(runtime) or {}
+        foreign = ownership_problems((runtime or {}).get('ownership'))
+        gate = (report.get('graph_ready') == 'True' and report.get('faulted') == 'False' and
+                motor.get('graph_ready') is True and not foreign)
+        check('motion_gate', 'motion', gate, 'Gateway graph_ready=%s faulted=%s; bridge graph_ready=%s%s' % (
+            report.get('graph_ready'), report.get('faulted'), motor.get('graph_ready'),
+            '; endpoint mismatch: ' + ', '.join(foreign) if foreign else '; exact endpoint ownership'))
+    failing = _failing(rows)
+    unknown = [r['name'] for r in rows if r['status'] == 'UNKNOWN']
+    if conflicts:
+        state = 'CONFLICT'
+    elif session is None and not unknown:
+        # Nothing runs: component rows would only list expected absences.
+        rows = [r for r in rows if r['group'] in ('session', 'conflict')]
+        rows[0]['detail'] += '; ROS container ' + (ros['state'] if ros else 'missing')
+        return dict(state='STOPPED', rows=rows, failing=failing)
+    elif session is None:
+        state = 'UNVERIFIED'
+    elif failing['core']:
+        state = 'FAILED'
+    elif unknown:
+        state = 'UNVERIFIED'
+    elif failing['extra']:
+        state = 'DEGRADED'
+    elif phase == 'local' or failing['backend']:
+        state = 'LOCAL_READY'
+    elif failing['motion']:
+        state = 'MOTION_BLOCKED'
+    elif executing or gateway_active:
+        state = 'EXECUTING'
+    else:
+        state = 'WAITING_BACKEND'
+    return dict(state=state, rows=rows, failing=failing)
+
+
+class FullSession:
+    """All external effects pass through run(argv, timeout, stdin); tests substitute a fake host."""
+
+    def __init__(self, run=_run, state_dir=STATE_DIR, effects_env=EFFECTS_ENV, repo=REPO,
+                 clock=time.monotonic, sleep=time.sleep, out=None):
+        self.run = run
+        self.state_dir = Path(state_dir)
+        self.session_file = self.state_dir / 'session.json'
+        self.effects_env_path = Path(effects_env)
+        self.repo = Path(repo)
+        self.clock = clock
+        self.sleep = sleep
+        self.out = out if out is not None else sys.stdout
+
+    def say(self, text):
+        print(text, file=self.out, flush=True)
+
+    # ---- host observations -------------------------------------------------------------------------
+    def docker(self, *args, timeout=20, stdin=None):
+        return self.run(('docker',) + args, timeout, stdin)
+
+    def inventory(self):
+        code, out, _ = self.docker('ps', '-a', '--no-trunc', '--format', '{{.ID}}\t{{.Names}}\t{{.State}}')
+        if code != 0:
+            raise Refused('DOCKER_UNAVAILABLE')
+        found = {}
+        for line in out.splitlines():
+            parts = line.split('\t')
+            if len(parts) == 3:
+                found[parts[1]] = dict(id=parts[0], state=parts[2])
+        return found
+
+    def probe(self, mode, *args, ros=True, timeout=60):
+        if ros:
+            argv = ['exec', '-i', '-u', 'ubuntu', '-w', WS]
+            for item in DDS_ENV:
+                argv += ['-e', item]
+            argv += [CONTAINER, 'bash', '-c',
+                     'set +u; ' + SOURCE_ROS + ' && exec python3 -B - ' + ' '.join((mode,) + args)]
+        else:
+            argv = ['exec', '-i', '-u', 'ubuntu', CONTAINER, 'python3', '-B', '-', mode]
+        code, out, _ = self.docker(*argv, timeout=timeout, stdin=PROBE.read_bytes())
+        lines = [line for line in out.splitlines() if line.strip()]
+        if code != 0 or not lines:
+            return None
+        try:
+            value = json.loads(lines[-1])
+        except ValueError:
+            return None
+        return value if isinstance(value, dict) else None
+
+    def processes(self):
+        value = self.probe('processes', ros=False, timeout=20)
+        return value.get('processes') if value else None
+
+    def systemd(self):
+        code, out, _ = self.run(('systemctl', 'is-active', SYSTEMD_UNIT), 10, None)
+        if code == 127:
+            return None  # No systemd on this host: the boot service cannot exist.
+        return 'QUERY_FAILED' if code == 124 or not out.strip() else out.strip()
+
+    def stationary(self):
+        from robot_ops import stationary_runtime
+        if not stationary_runtime.STATE.exists():
+            return None
+        return 'ACTIVE' if stationary_runtime.matches_owner(stationary_runtime.owner()) else 'STALE'
+
+    def mount_source(self, container, destination):
+        code, out, _ = self.docker('inspect', '-f', '{{json .Mounts}}', container)
+        try:
+            mounts = json.loads(out) if code == 0 else []
+        except ValueError:
+            mounts = []
+        sources = [m.get('Source') for m in mounts if isinstance(m, dict) and m.get('Destination') == destination]
+        return sources[0] if len(sources) == 1 else None
+
+    def logs(self, container, since):
+        """Fail closed when Docker's --since silently omits recent, existing log entries.
+
+        Docker 29 on the Pi has returned an empty --since result even while --tail
+        showed fresh lines. The fallback only trusts timestamped lines from the
+        *current* container start, within the requested recency window.
+        """
+        code, out, err = self.docker('logs', '--since', since, container, timeout=15)
+        if code != 0:
+            return None
+        if out.strip() or err.strip():
+            return out + '\n' + err
+
+        if not re.fullmatch(r'[1-9][0-9]*s', since):
+            return None
+        window = int(since[:-1])
+        code, out, err = self.docker('logs', '--timestamps', '--tail', '200', container, timeout=15)
+        if code != 0:
+            return None
+        code, started, _ = self.docker('inspect', '-f', '{{.State.StartedAt}}', container, timeout=15)
+        if code != 0:
+            return None
+        start = _docker_time(started)
+        if start is None:
+            return None
+        now = datetime.now(timezone.utc)
+        if (start - now).total_seconds() > 2:
+            return None
+        fresh = []
+        for line in (out + '\n' + err).splitlines():
+            stamp, sep, message = line.partition(' ')
+            if not sep:
+                continue
+            when = _docker_time(stamp)
+            if when is None:
+                continue
+            age = (now - when).total_seconds()
+            if -2 <= age <= window and when >= start:
+                fresh.append(message)
+        return '\n'.join(fresh)
+
+    def gateway_report(self):
+        text = self.logs(GATEWAY, '20s')
+        if text is None:
+            return dict(fresh=False, blocked=None, unavailable=True)
+        found = REPORT.findall(text)
+        blocked = BLOCKED.findall(text)
+        report = dict(fresh=bool(found), blocked=blocked[-1] if blocked else None)
+        if found:
+            report.update(zip(('graph_ready', 'mqtt_ready', 'active', 'faulted', 'localization_ready'), found[-1]))
+        return report
+
+    def telemetry_report(self):
+        text = self.logs(TELEMETRY, '30s')
+        if text is None:
+            return dict(unavailable=True)
+        found = TELEMETRY_LINE.findall(text)
+        return dict(connected=found[-1]) if found else {}
+
+    def effects_env(self):
+        """Optional private env for media upload/live stream; Docker reads it, this CLI never does."""
+        try:
+            info = os.lstat(self.effects_env_path)
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or not os.access(self.effects_env_path, os.R_OK):
+            raise Refused('EFFECTS_ENV_MUST_BE_PRIVATE_REGULAR_READABLE_FILE')
+        return str(self.effects_env_path)
+
+    def observe(self, session, phase='full'):
+        try:
+            inventory = self.inventory()
+        except Refused:
+            return dict(session=session, inventory=None)
+        ros = inventory.get(CONTAINER)
+        running = bool(ros and ros['state'] == 'running')
+        processes = self.processes() if running else None
+        # No ROS graph participant is created when nothing robot-related runs.
+        sample = running and (session is not None or (
+            processes is not None and bool(split_processes(processes, None, None)[1])))
+        obs = dict(session=session, inventory=inventory, systemd=self.systemd(), stationary=self.stationary(),
+                   processes=processes,
+                   runtime=self.probe('runtime', str(PROBE_WINDOW), timeout=60) if sample else None)
+        if phase == 'full':
+            gateway, telemetry = inventory.get(GATEWAY), inventory.get(TELEMETRY)
+            gateway_up = bool(gateway and gateway['state'] in ('running', 'restarting'))
+            obs['gateway'] = self.gateway_report() if gateway_up else None
+            obs['telemetry'] = self.telemetry_report() if telemetry and telemetry['state'] == 'running' else None
+        return obs
+
+    # ---- session record ----------------------------------------------------------------------------
+    def check_state_dir(self, create=False):
+        if self.state_dir.is_symlink():
+            raise Refused('UNSAFE_STATE_DIRECTORY')
+        if create:
+            self.state_dir.mkdir(mode=0o700, exist_ok=True)
+        if self.state_dir.exists():
+            info = self.state_dir.stat()
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise Refused('UNSAFE_STATE_DIRECTORY')
+
+    def load(self):
+        self.check_state_dir()
+        try:
+            value = json.loads(self.session_file.read_text())
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            raise Refused('SESSION_RECORD_INVALID') from None
+        try:
+            launch = value['launch']
+            valid = (value['schema_version'] == '1.0' and value['profile'] == 'full' and
+                     isinstance(value['created_at_utc'], str) and
+                     isinstance(value['ros_container']['id'], str) and
+                     type(value['ros_container']['started_by_session']) is bool and
+                     type(value['launch_requested']) is bool and
+                     (launch is None or (type(launch['pid']) is int and type(launch['ticks']) is int)) and
+                     all(isinstance(k, str) and isinstance(v, str) for k, v in value['containers'].items()))
+        except (KeyError, TypeError, AttributeError):
+            valid = False
+        if not valid:
+            raise Refused('SESSION_RECORD_INVALID')
+        return value
+
+    def save(self, session):
+        temporary = self.state_dir / ('session.%d.tmp' % os.getpid())
+        with temporary.open('w') as handle:
+            json.dump(session, handle, sort_keys=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        temporary.replace(self.session_file)
+
+    def locked(self):
+        self.check_state_dir(create=True)
+        handle = (self.state_dir / 'session.lock').open('a+')
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            handle.close()
+            raise Refused('ANOTHER_ROBOT_UP_OR_DOWN_RUNNING') from None
+        return handle
+
+    # ---- preflight ---------------------------------------------------------------------------------
+    def preflight(self, inventory):
+        """Read-only checks; returns (blockers, notes, ros_running)."""
+        blockers, notes = [], []
+        ros = inventory.get(CONTAINER)
+        if ros is None:
+            blockers.append('ROS_CONTAINER_MISSING')
+        elif ros['state'] not in ('running', 'exited', 'created'):
+            blockers.append('ROS_CONTAINER_' + ros['state'].upper())
+        if GATEWAY not in inventory:
+            blockers.append('GATEWAY_CONTAINER_MISSING: create it once with ops/bringup/hsmibot-containers.sh create')
+        if TELEMETRY not in inventory:
+            notes.append('TELEMETRY_CONTAINER_MISSING: telemetry will be DEGRADED')
+        for name in container_conflicts(inventory, None):
+            # Gateway/telemetry use restart unless-stopped: after a reboot Docker restarts them unmanaged.
+            blockers.append('UNMANAGED_CONTAINER_RUNNING: %s (if Docker restarted it after a reboot: docker stop %s)'
+                            % (name, name))
+        if self.systemd() in ('active', 'activating', 'reloading'):
+            blockers.append('SYSTEMD_FULL_SERVICE_ACTIVE: ' + SYSTEMD_UNIT)
+        stationary = self.stationary()
+        if stationary == 'ACTIVE':
+            blockers.append('ROBOT_STATIONARY_SESSION_ACTIVE: ./scripts/robot-stationary down')
+        elif stationary == 'STALE':
+            notes.append('STALE_ROBOT_STATIONARY_RECORD (no live owner)')
+        try:
+            env = self.effects_env()
+            notes.append('effects env: ' + (env or 'absent (CAPTURE_MEDIA upload and live stream off)'))
+        except Refused as exc:
+            blockers.append(str(exc))
+        if ros is not None and GATEWAY in inventory:
+            ros_source = self.mount_source(CONTAINER, WS)
+            gateway_source = self.mount_source(GATEWAY, '/opt/full-src/robot_mqtt_gateway')
+            if ros_source and gateway_source and gateway_source != ros_source.rstrip('/') + '/src/robot_mqtt_gateway':
+                blockers.append('SOURCE_MOUNT_MISMATCH: Gateway and ROS container use different checkouts')
+            elif not (ros_source and gateway_source):
+                notes.append('source mount consistency unverified')
+        running = bool(ros and ros['state'] == 'running')
+        if running:
+            blockers += self.container_preflight()
+        elif ros is not None:
+            notes.append('in-container checks run after the stopped ROS container is started')
+        return blockers, notes, running
+
+    def container_preflight(self):
+        blockers = []
+        processes = self.processes()
+        if processes is None:
+            return ['PROCESS_SCAN_FAILED']
+        _, unmanaged = split_processes(processes, None, None)
+        if unmanaged:
+            blockers.append('UNMANAGED_RUNTIME_IN_ROS_CONTAINER: ' + roles(unmanaged))
+        result = self.probe('preflight', EXPECTED_MAP, timeout=60)
+        checks = result.get('checks') if result else None
+        if not isinstance(checks, list) or not all(
+                isinstance(c, dict) and set(c) == {'code', 'ok', 'detail'} and isinstance(c['code'], str) and
+                type(c['ok']) is bool and isinstance(c['detail'], str) for c in checks):
+            return blockers + ['IN_CONTAINER_PREFLIGHT_INVALID: missing or malformed result']
+        codes = [c['code'] for c in checks]
+        problems = [label + ' ' + ','.join(items) for label, items in (
+            ('missing', [code for code in PREFLIGHT_CHECKS if code not in codes]),
+            ('duplicate', sorted({code for code in codes if codes.count(code) > 1})),
+            ('unexpected', sorted(set(codes) - set(PREFLIGHT_CHECKS)))) if items]
+        if problems:
+            blockers.append('IN_CONTAINER_PREFLIGHT_INCOMPLETE: ' + '; '.join(problems))
+        blockers += ['%s: %s' % (c['code'], c['detail']) for c in checks if not c['ok']]
+        return blockers
+
+    # ---- robot-up ----------------------------------------------------------------------------------
+    def up(self, approved, timeout):
+        lock = self.locked()
+        try:
+            if self.load() is not None:
+                raise Refused('MANAGED_SESSION_EXISTS: run ./scripts/robot-status or ./scripts/robot-down first')
+            inventory = self.inventory()
+            blockers, notes, running = self.preflight(inventory)
+            for note in notes:
+                self.say('  note: ' + note)
+            for blocker in blockers:
+                self.say('  blocker: ' + blocker)
+            if blockers:
+                raise Refused('PREFLIGHT_FAILED; nothing started')
+            self.say('PREFLIGHT_PASS: map %s, START, footprint 0.30x0.25, RF2O Robust, Humble Collision Monitor'
+                     % EXPECTED_MAP if running else 'PREFLIGHT_PASS (host); container checks follow its start')
+            if not approved:
+                self.say('Would start: %s%s (sensors, camera+vision, Nav2, RRC watchdog, DISARMED bridge, '
+                         'effects), then containers %s, %s.'
+                         % ('' if running else 'ROS container, ', LAUNCH_FILE, GATEWAY, TELEMETRY))
+                raise Refused('OPERATOR_APPROVAL_REQUIRED: rerun with --approve-live')
+            session = dict(schema_version='1.0', profile='full', created_at_utc=_utc_now(),
+                           ros_container=dict(id=inventory[CONTAINER]['id'], started_by_session=not running),
+                           launch_requested=False, launch=None, containers={})
+            self.save(session)
+            return self._start(session, inventory, running, timeout)
+        finally:
+            lock.close()
+
+    def _start(self, session, inventory, running, timeout):
+        def interrupted(_signum, _frame):
+            raise Failed('OPERATOR_INTERRUPTED')
+        previous = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+        try:
+            if not running:
+                self.say('STARTING ROS container via start_hsmibot.sh (device aliases)')
+                code, _, _ = self.run((str(self.repo / 'start_hsmibot.sh'),), 90, None)
+                current = self.inventory().get(CONTAINER)
+                if (code != 0 or not current or current['state'] != 'running' or
+                        current['id'] != session['ros_container']['id']):
+                    raise Failed('ROS_CONTAINER_START_FAILED')
+                blockers = self.container_preflight()
+                if blockers:
+                    for blocker in blockers:
+                        self.say('  blocker: ' + blocker)
+                    raise Failed('IN_CONTAINER_PREFLIGHT_FAILED')
+            self._start_launch(session)
+            local = self._wait_local(session, self.clock() + timeout)
+            self._start_containers(session)
+            final = self._wait_backend(session)
+            if final['state'] == 'CONFLICT':
+                raise Failed('CONFLICT_DURING_STARTUP: ' + next(
+                    r['detail'] for r in final['rows'] if r['name'] == 'conflicts'))
+            if final['state'] == 'FAILED':
+                raise Failed('CORE_FAILED_AFTER_GATEWAY_START: ' + ', '.join(final['failing']['core']))
+            # Backend not (yet) connected stays LOCAL_READY; an unverifiable ROS core does not.
+            if core_unverified(final):
+                raise Failed('CORE_UNVERIFIED_AFTER_GATEWAY_START: ' + ', '.join(core_unverified(final)))
+        except Exception as exc:
+            for sig in previous:
+                signal.signal(sig, signal.SIG_IGN)
+            code = str(exc) if isinstance(exc, (Failed, Refused)) else 'INTERNAL_ERROR ' + type(exc).__name__
+            self.say('ROBOT_UP_FAILED: %s; rolling back only what this session started' % code)
+            if self.stop_session(session):
+                self.session_file.unlink()
+                self.say('ROLLBACK_COMPLETE')
+            else:
+                self.say('ROLLBACK_INCOMPLETE: session record kept; inspect, then ./scripts/robot-down')
+            return 3
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+        self.render(final)
+        if local['state'] == 'DEGRADED':
+            self.say('note: FULL capability missing at startup; navigation core is running')
+        return {'WAITING_BACKEND': 0, 'MOTION_BLOCKED': 0, 'EXECUTING': 0}.get(final['state'], 1)
+
+    def _start_launch(self, session):
+        argv = ['exec', '-d', '-u', 'ubuntu', '-w', WS, '-e', 'need_compile=False']
+        for item in DDS_ENV:
+            argv += ['-e', item]
+        env = self.effects_env()
+        if env:
+            argv += ['--env-file', env]
+        # setsid: the launch leads its own process group, so robot-down can find every child it spawned.
+        argv += [CONTAINER, 'setsid', 'bash', '-c', LAUNCH_SCRIPT]
+        session['launch_requested'] = True
+        self.save(session)
+        self.say('STARTING %s (log inside container: %s)' % (LAUNCH_FILE, LAUNCH_LOG))
+        if self.docker(*argv, timeout=30)[0] != 0:
+            raise Failed('LAUNCH_START_FAILED')
+        deadline = self.clock() + 20
+        while self.clock() < deadline:
+            # Identity needs the exec'd ros2 launch itself; a failed scan is simply retried.
+            launches = [row for row in self._launch_processes() or ()
+                        if process_role(row['argv']) == 'launch:' + LAUNCH_FILE]
+            if len(launches) > 1:
+                raise Failed('DUPLICATE_FULL_LAUNCH')
+            if launches:
+                # Recorded first, so rollback can stop it even when it does not lead its own group.
+                session['launch'] = dict(pid=launches[0]['pid'], ticks=launches[0]['ticks'])
+                self.save(session)
+                if not launches[0]['pid'] == launches[0]['pgid'] == launches[0]['sid']:
+                    raise Failed('LAUNCH_NOT_ISOLATED_IN_OWN_PROCESS_GROUP')
+                return
+            self.sleep(1)
+        raise Failed('LAUNCH_IDENTITY_UNVERIFIED')
+
+    def _launch_processes(self):
+        """The FULL launch, also as its setsid/bash wrapper before exec; None when the scan failed.
+
+        Preflight proved no FULL launch existed, so any one seen after the start is this session's."""
+        processes = self.processes()
+        if processes is None:
+            return None
+        wrapper = LAUNCH_SCRIPT[:200]  # the probe truncates each argv element to 200 characters
+        return [row for row in processes
+                if process_role(row['argv']) == 'launch:' + LAUNCH_FILE or wrapper in row['argv']]
+
+    def _wait_local(self, session, deadline):
+        while True:
+            obs = self.observe(session, phase='local')
+            result = evaluate(obs, phase='local')
+            names = {r['name']: r for r in result['rows']}
+            if names.get('conflicts', {}).get('status') == 'FAIL':
+                raise Failed('CONFLICT_DURING_STARTUP: ' + names['conflicts']['detail'])
+            # UNKNOWN (failed scan) is not an exit; it simply is not ready yet.
+            if names.get('launch', {}).get('status') == 'FAIL':
+                raise Failed('LAUNCH_EXITED')
+            if names.get('singletons', {}).get('status') == 'FAIL':
+                raise Failed('SINGLETON_VIOLATION: ' + names['singletons']['detail'])
+            if result['state'] == 'LOCAL_READY':
+                self.say('LOCAL_READY: sensors, Nav2, RRC watchdog, DISARMED bridge, camera, vision, effects')
+                return result
+            if self.clock() >= deadline:
+                if result['state'] == 'DEGRADED':
+                    self.say('DEGRADED at timeout: ' + ', '.join(result['failing']['extra']))
+                    return result
+                raise Failed('LOCAL_READINESS_TIMEOUT: ' + ', '.join(
+                    '%s(%s)' % (r['name'], r['detail']) for r in result['rows']
+                    if r['group'] in ('core', 'evidence') and r['status'] in ('FAIL', 'UNKNOWN')))
+            self.say('  waiting: ' + ', '.join(result['failing']['core'] + result['failing']['extra']))
+            self.sleep(POLL_SECONDS)
+
+    def _start_containers(self, session):
+        inventory = self.inventory()
+        for name in (GATEWAY, TELEMETRY):
+            item = inventory.get(name)
+            if item is None:
+                continue
+            if item['state'] in ('running', 'restarting'):
+                raise Failed('UNMANAGED_CONTAINER_STARTED_MEANWHILE: ' + name)
+            session['containers'][name] = item['id']
+            self.save(session)
+            self.say('STARTING container ' + name)
+            if self.docker('start', item['id'], timeout=60)[0] != 0:
+                self.say('  warning: docker start %s failed; robot stays LOCAL_READY/DEGRADED' % name)
+
+    def _wait_backend(self, session):
+        deadline = self.clock() + GATEWAY_WAIT_SECONDS
+        while GATEWAY in session['containers']:
+            report = self.gateway_report()
+            if report.get('mqtt_ready') == 'True' or report.get('blocked') or self.clock() >= deadline:
+                break
+            self.sleep(POLL_SECONDS)
+        final = evaluate(self.observe(session), phase='full')
+        for _ in range(FINAL_ATTEMPTS - 1):
+            if not core_unverified(final):
+                break
+            self.sleep(POLL_SECONDS)  # one failed probe is retried before the whole session is rolled back
+            final = evaluate(self.observe(session), phase='full')
+        return final
+
+    # ---- robot-down --------------------------------------------------------------------------------
+    def down(self):
+        lock = self.locked()
+        try:
+            session = self.load()
+            if session is None:
+                try:
+                    inventory = self.inventory()
+                except Refused:
+                    inventory = None
+                running = (inventory or {}).get(CONTAINER, {}).get('state') == 'running'
+                obs = dict(session=None, inventory=inventory, systemd=self.systemd(), stationary=self.stationary(),
+                           processes=self.processes() if running else None)
+                result = evaluate(obs, phase='local')
+                if result['state'] == 'CONFLICT':
+                    self.say('NO_MANAGED_SESSION; nothing stopped. Unmanaged runtime left running: ' +
+                             next(r['detail'] for r in result['rows'] if r['name'] == 'conflicts'))
+                    return 2
+                if result['state'] == 'UNVERIFIED':
+                    self.say('NO_MANAGED_SESSION; nothing stopped; runtime UNVERIFIED (Docker or process scan failed)')
+                    return 2
+                self.say('NO_MANAGED_SESSION; nothing to stop')
+                return 0
+            if self.stop_session(session):
+                self.session_file.unlink()
+                self.say('ROBOT_DOWN: managed FULL session stopped')
+                return 0
+            self.say('CLEANUP_INCOMPLETE: session record kept; rerun ./scripts/robot-down after inspection')
+            return 2
+        finally:
+            lock.close()
+
+    def stop_session(self, session):
+        """Gateway first (it revokes authority and cancels Nav2 while the graph exists), then the launch,
+        then the ROS container only if this session started it. Never touches anything else."""
+        clean = True
+        for name in (GATEWAY, TELEMETRY):
+            if name in session['containers']:
+                clean = self._stop_container(name, session['containers'][name], 15) and clean
+        launch_clean = self._stop_launch(session)
+        ros = session['ros_container']
+        if ros['started_by_session']:
+            container_clean = self._stop_container(CONTAINER, ros['id'], 10)
+            # A verified-stopped container holds no processes, even when the scan had failed.
+            launch_clean = launch_clean or container_clean
+            clean = container_clean and clean
+        return launch_clean and clean
+
+    def _container_state(self, container_id):
+        code, out, err = self.docker('inspect', '-f', '{{.State.Status}}', container_id)
+        if code == 0:
+            return out.strip()
+        return 'missing' if 'No such' in err else 'unknown'
+
+    def _stop_container(self, name, container_id, grace):
+        if self._container_state(container_id) in ('running', 'restarting', 'paused', 'unknown'):
+            self.say('STOPPING container ' + name)
+            self.docker('stop', '-t', str(grace), container_id, timeout=grace + 30)
+        state = self._container_state(container_id)
+        if state in ('running', 'restarting', 'paused', 'unknown'):
+            self.say('  container %s still %s' % (name, state))
+            return False
+        return True
+
+    def _stop_launch(self, session):
+        if not session['launch_requested']:
+            return True
+        try:
+            ros = self.inventory().get(CONTAINER)
+        except Refused:
+            self.say('  Docker unavailable: launch state unverified')
+            return False
+        if not ros or ros['state'] != 'running' or ros['id'] != session['ros_container']['id']:
+            return True  # The container (and its process namespace) is gone or replaced.
+        launch = session['launch']
+        if launch is None:
+            # Requested but never identified (start failed/interrupted). Only a successful scan after the
+            # wait proves absence; a failed scan proves nothing, so the record must be kept.
+            deadline = self.clock() + 10
+            found = self._launch_processes()
+            while not found and self.clock() < deadline:
+                self.sleep(1)
+                found = self._launch_processes()
+            if found is None:
+                self.say('  process scan failed: FULL launch state unverified; nothing signalled')
+                return False
+            if not found:
+                return True
+            leaders = [row for row in found if row['pid'] == row['pgid'] == row['sid']] or found
+            if len(leaders) > 1:
+                self.say('  multiple FULL launches; refusing to guess the owned one')
+                return False
+            launch = dict(pid=leaders[0]['pid'], ticks=leaders[0]['ticks'])
+
+        def members():
+            processes = self.processes()
+            return None if processes is None else [
+                row for row in processes if row['pgid'] == launch['pid'] or row['pid'] == launch['pid']]
+
+        def leader(rows):
+            return any(row['pid'] == launch['pid'] and row['ticks'] == launch['ticks'] for row in rows)
+
+        def signal_rows(sig, rows):
+            if rows:
+                self.docker('exec', '-u', 'ubuntu', CONTAINER, 'kill', '-' + sig, *[str(row['pid']) for row in rows])
+
+        def wait(seconds, done):
+            deadline = self.clock() + seconds
+            while True:
+                rows = members()
+                if rows is None:
+                    return None
+                if done(rows) or self.clock() >= deadline:
+                    return rows
+                self.sleep(1)
+
+        rows = members()
+        if rows is None:
+            return False
+        if any(row['pid'] == launch['pid'] and row['ticks'] != launch['ticks'] for row in rows):
+            self.say('  launch PID %d was reused by another process group; nothing signalled' % launch['pid'])
+            return False
+        self.say('STOPPING %s (pid %d, %d processes in its group)' % (LAUNCH_FILE, launch['pid'], len(rows)))
+        # SIGINT lets launch stop its children in order (RRC zeroes motors on exit), then escalate.
+        for sig, seconds in (('INT', 45), ('TERM', 15)):
+            if rows and leader(rows):
+                signal_rows(sig, [row for row in rows if row['pid'] == launch['pid']])
+                rows = wait(seconds, lambda current: not leader(current))
+                if rows is None:
+                    return False
+        for sig, seconds in (('TERM', 10), ('KILL', 5)):
+            if rows:
+                signal_rows(sig, rows)
+                rows = wait(seconds, lambda current: not current)
+                if rows is None:
+                    return False
+        if rows:
+            self.say('  processes still alive in the launch group: ' + roles(rows))
+            return False
+        return True
+
+    # ---- robot-status ------------------------------------------------------------------------------
+    def status(self, as_json=False):
+        session = self.load()
+        result = evaluate(self.observe(session), phase='full')
+        if as_json:
+            report = dict(schema_version='1.0', report_kind='full_runtime', profile='full',
+                          observed_at_utc=_utc_now(), state=result['state'], exit_code=EXIT[result['state']],
+                          managed_session=session is not None, control_authorized=False, rows=result['rows'])
+            print(json.dumps(report, sort_keys=True), file=self.out)
+        else:
+            self.render(result)
+        return EXIT[result['state']]
+
+    def render(self, result):
+        self.say('FULL state: %s' % result['state'])
+        for row in result['rows']:
+            self.say('  %-13s %-4s %s' % (row['name'], row['status'], row['detail']))
+        self.say('next: ' + HINTS[result['state']])
+        self.say('control_authorized=false (robot-up/status never arm motors, confirm localization or send goals)')
+
+
+def main(argv=None, session=None):
+    parser = argparse.ArgumentParser(prog='robot-full', description=__doc__.split('\n\n')[0])
+    sub = parser.add_subparsers(dest='command', required=True)
+    up = sub.add_parser('up', help='Preflight; with --approve-live start the managed FULL session.')
+    up.add_argument('--approve-live', action='store_true',
+                    help='Operator approval: real LiDAR/camera/RRC (motors DISARMED), Nav2, existing Gateway/telemetry')
+    up.add_argument('--timeout', type=float, default=180.0, help='Local readiness deadline in seconds (default 180)')
+    status = sub.add_parser('status', help='Read-only runtime state.')
+    status.add_argument('--json', action='store_true')
+    sub.add_parser('down', help='Stop only the components this CLI started.')
+    args = parser.parse_args(argv)
+    session = session if session is not None else FullSession()
+    try:
+        if args.command == 'up':
+            if not 30 <= args.timeout <= 900:
+                raise Refused('TIMEOUT_OUT_OF_RANGE_30_900')
+            return session.up(args.approve_live, args.timeout)
+        if args.command == 'down':
+            return session.down()
+        return session.status(args.json)
+    except Refused as exc:
+        print('ROBOT_%s_REFUSED: %s' % (args.command.upper(), exc), file=sys.stderr)
+        return 2
+
+
+LEGACY = {'up': 'up', 'down': 'down', 'status': 'bringup-status'}
+
+
+def entry(command, argv):
+    """scripts/robot-*: FULL by default; --minimal or another profile keeps the SB-01 offline CLI."""
+    args = list(argv)
+    profile = 'minimal' if '--minimal' in args else 'full'
+    for index, arg in enumerate(args):
+        if arg == '--profile' and profile == 'full':
+            profile = args[index + 1] if index + 1 < len(args) else ''
+        elif arg.startswith('--profile=') and profile == 'full':
+            profile = arg.split('=', 1)[1]
+    if profile != 'full':
+        from robot_ops import __main__ as legacy
+        return legacy.main([LEGACY[command], *args])
+    stripped = []
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg == '--profile':
+            skip = True
+        elif not arg.startswith('--profile='):
+            stripped.append(arg)
+    return main([command, *stripped])

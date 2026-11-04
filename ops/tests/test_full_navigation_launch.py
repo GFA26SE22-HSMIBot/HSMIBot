@@ -6,6 +6,8 @@ import runpy
 import unittest
 from unittest.mock import patch
 
+import yaml
+
 from test_full_map_default import fake_ros, NAV
 
 
@@ -22,6 +24,8 @@ class FullNavigationLaunchTests(unittest.TestCase):
             self.assertIn(('cmd_vel', '/full/cmd_vel_nav'), nodes[name]['remappings'])
         self.assertIn(('cmd_vel', '/full/cmd_vel_nav'), nodes['velocity_smoother']['remappings'])
         self.assertIn(('cmd_vel_smoothed', '/full/cmd_vel_smoothed'), nodes['velocity_smoother']['remappings'])
+        self.assertEqual(nodes['collision_monitor']['package'], 'nav2_collision_monitor')
+        self.assertEqual(nodes['collision_monitor']['plugin'], 'nav2_collision_monitor::CollisionMonitor')
         self.assertIn(('navigate_to_pose', '/full/navigate_to_pose'), nodes['bt_navigator']['remappings'])
         self.assertIn(('speed_limit', '/full/speed_limit'), nodes['controller_server']['remappings'])
         self.assertIn(('navigate_through_poses', '/full/disabled_navigate_through_poses'), nodes['bt_navigator']['remappings'])
@@ -37,6 +41,7 @@ class FullNavigationLaunchTests(unittest.TestCase):
     def test_default_navigation_remaps_unchanged(self):
         nodes = self.components('false')
         self.assertIn(('cmd_vel_smoothed', 'cmd_vel'), nodes['velocity_smoother']['remappings'])
+        self.assertNotIn('collision_monitor', nodes)
         self.assertNotIn(('cmd_vel', '/full/cmd_vel_nav'), nodes['behavior_server']['remappings'])
         self.assertFalse(any('_action' in key or key == 'goal_pose'
                              for key, _ in nodes['bt_navigator']['remappings']))
@@ -45,7 +50,71 @@ class FullNavigationLaunchTests(unittest.TestCase):
         nodes = self.components('true')
         self.assertEqual(set(nodes), {'controller_server', 'smoother_server', 'planner_server',
             'behavior_server', 'bt_navigator', 'waypoint_follower', 'velocity_smoother',
-            'lifecycle_manager_navigation'})
+            'collision_monitor', 'lifecycle_manager_navigation'})
+
+    def test_humble_collision_zones_cover_all_sides_with_braking_reserve(self):
+        params = yaml.safe_load((NAV / 'config/nav2_params.yaml').read_bytes())['collision_monitor']['ros__parameters']
+        self.assertEqual(params['cmd_vel_in_topic'], '/full/cmd_vel_smoothed')
+        self.assertEqual(params['cmd_vel_out_topic'], '/full/cmd_vel_safe')
+        self.assertEqual(params['scan']['topic'], '/scan_raw')
+        self.assertAlmostEqual(params['source_timeout'], 0.35)
+        self.assertGreater(params['source_timeout'], 2 / 6.8)
+        self.assertLess(params['source_timeout'], 3 / 6.8)
+        self.assertNotIn('min_points', str(params))
+        for name, clearance in (('stop_zone', 0.20), ('slowdown_zone', 0.33)):
+            zone = params[name]
+            self.assertEqual(zone['max_points'], 0)  # Humble triggers at points_inside > max_points.
+            points = list(zip(zone['points'][::2], zone['points'][1::2]))
+            self.assertEqual(len(points), 4)
+            self.assertEqual({round(abs(x), 3) for x, _ in points}, {round(0.15 + clearance, 3)})
+            self.assertEqual({round(abs(y), 3) for _, y in points}, {round(0.125 + clearance, 3)})
+        self.assertEqual(params['slowdown_zone']['slowdown_ratio'], 0.4)
+
+    def test_zone_contract_stops_and_scales_holonomic_xy_and_yaw(self):
+        params = yaml.safe_load((NAV / 'config/nav2_params.yaml').read_bytes())['collision_monitor']['ros__parameters']
+
+        def inside(zone, point):
+            values = params[zone]['points']
+            xs, ys = values[::2], values[1::2]
+            return min(xs) < point[0] < max(xs) and min(ys) < point[1] < max(ys)
+
+        velocity = (0.2, -0.1, 0.5)
+        ratio = params['slowdown_zone']['slowdown_ratio']
+        def configured_action(point):
+            if inside('stop_zone', point):
+                return (0.0, 0.0, 0.0)
+            if inside('slowdown_zone', point):
+                return tuple(round(value * ratio, 3) for value in velocity)
+            return velocity
+
+        self.assertTrue(inside('stop_zone', (0.34, 0.0)))
+        self.assertEqual(configured_action((0.34, 0.0)), (0.0, 0.0, 0.0))
+        self.assertFalse(inside('stop_zone', (0.40, 0.0)))
+        self.assertTrue(inside('slowdown_zone', (0.40, 0.0)))
+        self.assertEqual(configured_action((0.40, 0.0)), (0.08, -0.04, 0.2))
+        for point in ((-0.34, 0.0), (0.0, 0.32), (0.0, -0.32)):
+            self.assertTrue(inside('stop_zone', point))
+
+    def test_real_and_full_sim_bridges_have_no_smoothed_velocity_subscription(self):
+        paths = [
+            NAV.parent / 'driver/controller/controller/minimal_motor_bridge.py',
+            NAV.parent / 'simulations/hsmibot_gazebo/hsmibot_gazebo/sim_motor_bridge.py',
+        ]
+        for path in paths:
+            source = path.read_text()
+            with self.subTest(path=path):
+                self.assertIn("create_subscription(Twist, '/full/cmd_vel_safe'", source)
+                self.assertNotIn("create_subscription(Twist, '/full/cmd_vel_smoothed'", source)
+                self.assertIn("lookup_transform('base_footprint', scan.frame", source)
+                self.assertIn("lookup_transform('odom', 'base_footprint'", source)
+                self.assertIn('scan.fresh(', source)
+
+    def test_real_bridge_requires_the_launched_lidar_as_sole_scan_publisher(self):
+        bridge = (NAV.parent / 'driver/controller/controller/minimal_motor_bridge.py').read_text()
+        lidar = (NAV.parent / 'bringup/launch/hsmibot_stationary.launch.py').read_text()
+        self.assertIn("one_owner(node, '/scan_raw', 'hsmibot_sllidar')", bridge)
+        self.assertIn("name='hsmibot_sllidar'", lidar)
+        self.assertIn("remappings=[('scan', '/scan_raw')]", lidar)
 
     def test_invalid_full_flag_rejected(self):
         with self.assertRaisesRegex(RuntimeError, 'INVALID_FULL_NAVIGATION_FLAG'):

@@ -7,7 +7,7 @@ Power on → the robot starts everything and waits, stationary, for Backend Miss
 | ROS container, device aliases, `hsmibot_full.launch.py` (sensors, camera + Vision Worker, Nav2 with AMCL seeded at START, RRC, motor bridge, effects agent) | `hsmibot-robot.service` (systemd, enabled) | RRC/bridge exit → whole launch stops → systemd restarts it (10 s, max 5 per 10 min) |
 | FULL Gateway `hsmibot-full-gateway`, telemetry `hsmibot-robot-telemetry` | Docker `--restart unless-stopped` | Docker restarts them; they wait for the ROS graph |
 
-The official map is **`map_classroom_3_20261023`**, pinned by `active-map.json` and its YAML/image hashes.
+The official map is **`map_apartment_20261104`**, pinned by `active-map.json` and its YAML/image hashes.
 The startup sequence is unchanged: ROS/sensors/LiDAR/odometry/EKF, Nav2/AMCL, camera/Vision,
 Arduino sensors, effects Agent, MQTT Gateway and motor bridge/watchdog. Nothing in the
 bring-up sends a navigation goal or motor lease. Motion additionally requires **verified
@@ -38,6 +38,9 @@ The live `ops/bringup/robot-up` (also installed as `/usr/local/bin/robot-up`) ac
 Any argument, including `--minimal` or `--help`, is rejected on stderr with exit **64** before any
 bringup command runs. Calling it without arguments keeps the existing FULL startup sequence.
 The separate `scripts/robot-up --minimal` remains an **offline plan only**; it never starts runtime.
+The repository CLI `scripts/robot-up --approve-live` (FULL default) is the attended alternative to this boot
+service; the two refuse each other (shared launch PID file, `hsmibot-robot.service` check). See
+[docs/full-bringup.md](../../docs/full-bringup.md).
 
 ## Install on the Pi (once)
 
@@ -110,8 +113,8 @@ Keep motor power physically disconnected and Backend navigation authority disabl
 5. Record the real map-frame x/y/yaw using `ros2 run tf2_ros tf2_echo map base_footprint` and RViz.
    Heading is radians in `[-pi, pi]`. Check the measured physical clearance separately.
 6. Write `ros2_ws/src/navigation/config/start-pose.json` using the example's **schema only**, map name
-   `map_classroom_3_20261023.yaml`, endpoint key `START`, and **the values just measured**.
-   `(1.705, 0.505, 0)` in the example is test data, not a measured production START.
+   `map_apartment_20261104.yaml`, endpoint key `START`, and **the values just measured**.
+   `(1.2, -2.3, 0)` in the example is test data, not a measured production START.
    The site file is Git-ignored; keep a reviewed site backup and make this non-secret config/map readable
    by Gateway UID 10001 through the read-only mounts. Do not change permissions on private credentials.
    No production record is supplied by this task.

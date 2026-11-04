@@ -1,4 +1,5 @@
 #include "rf2o_laser_odometry/CLaserOdometry2D.hpp"
+#include "rf2o_laser_odometry/ScanPreprocessor.hpp"
 
 #include <tf2/convert.h>
 #include <tf2/exceptions.h>
@@ -43,7 +44,10 @@ public:
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr         odom_pub;
 
   // CallBacks
-  void LaserCallBack(const sensor_msgs::msg::LaserScan::SharedPtr new_scan);
-  void initPoseCallBack(const nav_msgs::msg::Odometry::SharedPtr new_initPose);
+  void LaserCallBack(const sensor_msgs::msg::LaserScan::ConstSharedPtr new_scan);
+  void initPoseCallBack(const nav_msgs::msg::Odometry::ConstSharedPtr new_initPose);
+private:
+  ScanPreprocessor scan_preprocessor_;
+  bool reset_reference_ = false;
 };
 

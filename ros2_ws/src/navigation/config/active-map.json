@@ -1,9 +1,9 @@
 {
   "active_map": {
-    "image_name": "map_classroom_3_20261023.pgm",
-    "image_sha256": "bf8663fcb4f3673a1f0e697bb034d826bf3d97fce4481fe2ce390bba969f9eb8",
-    "map_name": "map_classroom_3_20261023.yaml",
-    "yaml_sha256": "c9b9daefa9565ba948391d9fdbfa35f22349e296c5b044a37878362cf21a5a22"
+    "image_name": "map_apartment_20261104.pgm",
+    "image_sha256": "c34e51ff0e9a47ee8e635f32214d578c50c94f7769a27ac9e03965b0eaf21a73",
+    "map_name": "map_apartment_20261104.yaml",
+    "yaml_sha256": "28542bc8f6621b0310babc9ec0ef7f6b8afdc257129359fa8b49f394fcf1a166"
   },
   "schema_version": "1.0"
 }

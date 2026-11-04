@@ -22,7 +22,7 @@ from test_full_map_default import fake_ros, NAV, ROOT
 
 sys.path.insert(0, str(ROOT / 'ros2_ws/src/robot_agent'))
 sys.path.insert(0, str(ROOT / 'ros2_ws/src/robot_mqtt_gateway'))
-from robot_agent.start_pose import configured_start, pgm, start_pose
+from robot_agent.start_pose import OFFICIAL_MAP, configured_start, pgm, start_pose
 from robot_mqtt_gateway.localization import LocalizationGuard, LocalizationState
 
 
@@ -31,7 +31,7 @@ class OccupancyTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        self.map = self.root / 'map_classroom_3_20261023.yaml'
+        self.map = self.root / OFFICIAL_MAP
         self.image = self.root / 'map.pgm'
         # PGM top row: occupied/unknown/free; bottom row: free/occupied/unknown.
         self.image.write_bytes(b'P5\n# asymmetric grid\n3 2\n255\n' + bytes([0, 127, 255, 255, 0, 127]))

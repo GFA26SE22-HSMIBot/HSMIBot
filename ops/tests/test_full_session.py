@@ -1,0 +1,1332 @@
+"""FULL robot-up/status/down offline tests: a fake Docker host only; no Docker, ROS, MQTT or devices."""
+
+import ast
+from datetime import datetime, timedelta, timezone
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+import types
+import unittest
+from unittest import mock
+
+from robot_ops import full_probe
+from robot_ops import full_session as fs
+
+ROOT = Path(__file__).resolve().parents[2]
+ROS_ID, GW_ID, TM_ID = 'a' * 64, 'b' * 64, 'c' * 64
+LAUNCH_ARGV = ['/usr/bin/python3', '/opt/ros/humble/bin/ros2', 'launch', fs.LAUNCH, 'camera:=true', 'vision:=true']
+CHILDREN = (
+    ['/home/ubuntu/ros2_ws/install/sllidar_ros2/lib/sllidar_ros2/sllidar_node', '--ros-args', '-r', '__node:=hsmibot_sllidar'],
+    ['/opt/ros/humble/lib/rclcpp_components/component_container_isolated', '--ros-args', '-r', '__node:=nav2_container'],
+    ['flock', '-n', '-F', '/tmp/hsmibot-full-rrc.lock', 'python3', '-B', '-m',
+     'ros_robot_controller.ros_robot_controller_node', '--ros-args'],
+    ['flock', '-n', '-F', '/tmp/hsmibot-full-bridge.lock', 'python3', '-B', '-m', 'controller.minimal_motor_bridge'],
+    ['python3', '-B', '-m', 'robot_agent.effects_agent'],
+    ['python3', '-B', '/home/ubuntu/ros2_ws/vision/scripts/vision_worker.py', '--fps', '1'],
+) + tuple(['/home/ubuntu/ros2_ws/vision/.venv/bin/python', '-u', '/home/ubuntu/ros2_ws/vision/scripts/' + server]
+          for _, server in fs.VISION)
+STATIONARY_ARGV = ['/usr/bin/python3', '/opt/ros/humble/bin/ros2', 'launch',
+                   '/home/ubuntu/ros2_ws/src/bringup/launch/hsmibot_stationary.launch.py', 'lidar:=true']
+NAV2_ARGV = ['/usr/bin/python3', '/opt/ros/humble/bin/ros2', 'launch',
+             'src/navigation/launch/hsmibot_registered_map.launch.py', 'full_navigation:=true']
+FOXGLOVE_ARGV = ['/opt/ros/humble/lib/foxglove_bridge/foxglove_bridge', '--ros-args', '-p', 'port:=8765']
+READY_GATEWAY = ('FULL_NAVIGATION graph_ready=True mqtt_ready=True active=False faulted=False '
+                 'localization_ready=False config_version=3 config_sync_error=None\n')
+CONFIRMED_GATEWAY = READY_GATEWAY.replace('localization_ready=False', 'localization_ready=True')
+DOCKER_COMMANDS = {'ps', 'inspect', 'exec', 'start', 'stop', 'logs'}
+
+
+def proc(pid, argv, pgid=None, ticks=None, ppid=1):
+    group = pid if pgid is None else pgid
+    return dict(pid=pid, ppid=ppid, pgid=group, sid=group, ticks=1000 + pid if ticks is None else ticks, argv=argv)
+
+
+def healthy_runtime(confirmed=False, execution=None):
+    nodes = {'/' + name: 1 for name in fs.NAV2}
+    nodes.update({name: 1 for name in (
+        '/hsmibot_sllidar', '/hsmibot_rf2o', '/ekf_filter_node', '/ros_robot_controller', '/minimal_motor_bridge',
+        '/hsmibot_vision_worker', '/robot_agent_effects', '/aurora/aurora930_node', '/nav2_container',
+        '/hsmibot_robot_status', '/robot_mqtt_gateway_full', '/robot_agent_nav2_adapter')})
+    ownership = {topic: dict(publishers=list(publishers), subscribers=list(subscribers or []))
+                 for topic, (publishers, subscribers) in fs.OWNERS.items()}
+    ownership['/full/cmd_vel_nav']['publishers'] = ['/behavior_server'] * 4 + ['/controller_server']
+    ownership['/full/motor_status']['subscribers'] = ['/hsmibot_robot_status', '/robot_mqtt_gateway_full']
+    ownership.update({topic: dict(publishers=['/hsmibot_vision_worker'], subscribers=['/robot_agent_effects'])
+                      for topic, _ in fs.VISION})
+    status = 'LOCALIZATION_READY' if confirmed else 'LOCALIZATION_UNVERIFIED'
+    return dict(window=6.0, nodes=nodes, lifecycle={name: 'active' for name in fs.NAV2},
+                topics={topic: dict(count=20, age=0.1) for topic in full_probe.SAMPLED},
+                text={'/full/motor_status': json.dumps(dict(deadline=1, execution=execution, faulted=False,
+                                                            graph_ready=True)),
+                      '/full/localization_status': 'START_POSE_CONFIGURED AMCL_ACTIVE ' + status},
+                vision={topic: 'SUCCEEDED' for topic, _ in fs.VISION},
+                ownership=ownership, transforms={'map>base_footprint': True, 'odom>base_footprint': True})
+
+
+class FakeHost:
+    """Docker CLI double: containers, one ROS container process table and canned in-container probes."""
+
+    def __init__(self, ros_state='running'):
+        self.containers = {fs.CONTAINER: dict(id=ROS_ID, state=ros_state),
+                           fs.GATEWAY: dict(id=GW_ID, state='exited'), fs.TELEMETRY: dict(id=TM_ID, state='exited')}
+        self.procs = [proc(1, ['sleep', 'infinity']), proc(7, ['bash'])] if ros_state == 'running' else []
+        self.runtime = lambda host: healthy_runtime()
+        self.checks = [dict(code=code, ok=True, detail='ok') for code in full_probe.PREFLIGHT_CHECKS]
+        self.logs = {fs.GATEWAY: READY_GATEWAY, fs.TELEMETRY: 'TELEMETRY connected=True published=3 dropped=0\n'}
+        self.mounts = {fs.CONTAINER: [dict(Source='/srv/repo/ros2_ws', Destination=fs.WS)],
+                       fs.GATEWAY: [dict(Source='/srv/repo/ros2_ws/src/robot_mqtt_gateway',
+                                         Destination='/opt/full-src/robot_mqtt_gateway')]}
+        self.systemd, self.stationary = 'inactive', None
+        self.calls, self.next_pid, self.start_script_rc = [], 100, 0
+        self.stubborn, self.unstoppable, self.launch_args, self.fail_processes = set(), set(), None, 0
+        self.setsid, self.ps_fails, self.logs_fail, self.after_launch = True, False, False, None
+        self.wrapper_only, self.exec_d_rc = False, 0
+        self.since_empty = False
+        self.tail_logs = {}
+        self.start_times = {name: (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+                            for name in self.containers}
+        self.start_inspect_fail = False
+
+    def by_id(self, ident):
+        for name, item in self.containers.items():
+            if ident in (name, item['id']):
+                return name, item
+        return None, None
+
+    def mutations(self):
+        return [call for call in self.calls if call[0] != 'docker' and call[0] != 'systemctl' or
+                len(call) > 1 and (call[1] in ('start', 'stop') or call[1] == 'exec' and ('-d' in call or 'kill' in call))]
+
+    def run(self, argv, timeout, stdin=None):
+        argv = tuple(argv)
+        self.calls.append(argv)
+        assert timeout > 0
+        if argv[0] == 'systemctl':
+            if self.systemd == 'TIMEOUT':
+                return 124, '', ''
+            return (0 if self.systemd == 'active' else 3), self.systemd + '\n', ''
+        if argv[0].endswith('start_hsmibot.sh'):
+            if self.start_script_rc == 0:
+                self.containers[fs.CONTAINER]['state'] = 'running'
+                self.procs = [proc(1, ['sleep', 'infinity'])]
+            return self.start_script_rc, '', ''
+        assert argv[0] == 'docker' and argv[1] in DOCKER_COMMANDS, argv
+        command = argv[1]
+        if command == 'ps':
+            if self.ps_fails:
+                return 1, '', 'Cannot connect to the Docker daemon'
+            return 0, ''.join('%s\t%s\t%s\n' % (c['id'], n, c['state']) for n, c in self.containers.items()), ''
+        if command == 'inspect':
+            if argv[3] == '{{.State.StartedAt}}':
+                if self.start_inspect_fail:
+                    return 1, '', 'inspect failed'
+                return 0, self.start_times[argv[4]] + '\n', ''
+            if argv[3] == '{{json .Mounts}}':
+                return 0, json.dumps(self.mounts.get(argv[4], [])), ''
+            _, item = self.by_id(argv[4])
+            return (0, item['state'] + '\n', '') if item else (1, '', 'No such object')
+        if command == 'start':
+            self.by_id(argv[2])[1]['state'] = 'running'
+            return 0, '', ''
+        if command == 'stop':
+            name, item = self.by_id(argv[-1])
+            if name not in self.unstoppable:
+                item['state'] = 'exited'
+                if name == fs.CONTAINER:
+                    self.procs = []
+            return 0, '', ''
+        if command == 'logs':
+            if self.logs_fail:
+                return 1, '', 'error'
+            if '--timestamps' in argv:
+                return 0, self.tail_logs.get(argv[-1], ''), ''
+            if self.since_empty:
+                return 0, '', ''
+            return 0, self.logs.get(argv[-1], ''), ''
+        assert self.containers[fs.CONTAINER]['state'] == 'running', argv
+        assert fs.CONTAINER in argv and 'pkill' not in argv and 'rm' not in argv
+        if '-d' in argv:
+            self.launch_args = argv
+            if self.exec_d_rc:
+                return self.exec_d_rc, '', 'OCI runtime exec failed'
+            leader = self.next_pid
+            self.next_pid += 10
+            group = leader if self.setsid else 7  # without setsid the launch stays in docker exec's group
+            if self.wrapper_only:  # still sourcing ROS in bash, before `exec ros2 launch` (argv as probed)
+                self.procs.append(proc(leader, ['bash', '-c', fs.LAUNCH_SCRIPT[:200]], pgid=group, ppid=0))
+                return 0, '', ''
+            self.procs.append(proc(leader, list(LAUNCH_ARGV), pgid=group, ppid=0))
+            self.procs += [proc(leader + 1 + i, list(child), pgid=group, ppid=leader) for i, child in enumerate(CHILDREN)]
+            if self.after_launch:
+                self.after_launch(self)
+            return 0, '', ''
+        if 'kill' in argv:
+            index = argv.index('kill')
+            self.kill(argv[index + 1], [int(pid) for pid in argv[index + 2:]])
+            return 0, '', ''
+        if argv[-1] == 'processes':
+            if self.fail_processes:
+                self.fail_processes -= 1
+                return 1, '', ''
+            return 0, json.dumps(dict(processes=self.procs)), ''
+        if ' preflight ' in argv[-1]:
+            return 0, json.dumps(dict(checks=self.checks)), ''
+        if ' runtime ' in argv[-1]:
+            value = self.runtime(self)
+            return (0, 'ros log noise\n' + json.dumps(value), '') if value is not None else (1, '', '')
+        raise AssertionError(argv)
+
+    def kill(self, sig, pids):
+        for pid in pids:
+            row = next((r for r in self.procs if r['pid'] == pid), None)
+            if row is None or (pid in self.stubborn and sig != '-KILL'):
+                continue
+            if sig == '-INT' and row['argv'] == LAUNCH_ARGV:
+                # launch shuts its children down, then exits; a stubborn child survives as an orphan.
+                self.procs = [r for r in self.procs
+                              if r['pid'] != pid and (r['ppid'] != pid or r['pid'] in self.stubborn)]
+            else:
+                self.procs = [r for r in self.procs if r['pid'] != pid]
+
+    def launch_leader(self):
+        return next((r for r in self.procs if r['argv'] == LAUNCH_ARGV), None)
+
+
+class FullSessionTestCase(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.tmp = Path(directory.name)
+        self.now = 0.0
+        self.out = io.StringIO()
+
+    def advance(self, seconds):
+        self.now += seconds
+
+    def make(self, host, effects=None):
+        session = fs.FullSession(run=host.run, state_dir=self.tmp / 'state',
+                                 effects_env=effects or self.tmp / 'absent.env', repo=Path('/srv/repo'),
+                                 clock=lambda: self.now, sleep=self.advance, out=self.out)
+        session.stationary = lambda: host.stationary
+        return session
+
+    def record(self):
+        path = self.tmp / 'state' / 'session.json'
+        return json.loads(path.read_text()) if path.exists() else None
+
+    def up(self, host, approved=True, timeout=60, effects=None):
+        return self.make(host, effects).up(approved, timeout)
+
+    def status(self, host):
+        out = io.StringIO()
+        session = self.make(host)
+        session.out = out
+        code = session.status(as_json=True)
+        report = json.loads(out.getvalue())
+        self.assertEqual(report['exit_code'], code)
+        self.assertFalse(report['control_authorized'])
+        return report
+
+
+class DockerLogFallbackTests(FullSessionTestCase):
+    """The Pi Docker CLI can return no lines for --since despite fresh --tail logs."""
+
+    @staticmethod
+    def timestamped(message, when):
+        return when.isoformat().replace('+00:00', 'Z') + ' ' + message + '\n'
+
+    def test_recent_gateway_and_telemetry_logs_are_accepted(self):
+        host = FakeHost()
+        host.since_empty = True
+        now = datetime.now(timezone.utc)
+        host.tail_logs = {
+            fs.GATEWAY: self.timestamped(READY_GATEWAY.strip(), now - timedelta(seconds=2)),
+            fs.TELEMETRY: self.timestamped('TELEMETRY connected=True published=760 dropped=0',
+                                            now - timedelta(seconds=5)),
+        }
+        session = self.make(host)
+        gateway = session.gateway_report()
+        telemetry = session.telemetry_report()
+        self.assertTrue(gateway['fresh'])
+        self.assertEqual((gateway['graph_ready'], gateway['mqtt_ready']), ('True', 'True'))
+        self.assertEqual(telemetry['connected'], 'True')
+        self.assertTrue(any(c[:3] == ('docker', 'logs', '--timestamps') for c in host.calls))
+        self.assertTrue(any(c[:4] == ('docker', 'inspect', '-f', '{{.State.StartedAt}}') for c in host.calls))
+
+    def test_full_status_uses_fresh_fallback_not_false_degraded(self):
+        host = FakeHost()
+        self.assertEqual(self.up(host), 0)
+        host.since_empty = True
+        now = datetime.now(timezone.utc)
+        host.tail_logs = {
+            fs.GATEWAY: self.timestamped(READY_GATEWAY.strip(), now - timedelta(seconds=2)),
+            fs.TELEMETRY: self.timestamped('TELEMETRY connected=True published=760 dropped=0',
+                                            now - timedelta(seconds=3)),
+        }
+        report = self.status(host)
+        self.assertEqual(report['state'], 'MOTION_BLOCKED')
+        rows = {row['name']: row for row in report['rows']}
+        self.assertEqual(rows['gateway']['status'], 'OK')
+        self.assertEqual(rows['telemetry']['status'], 'OK')
+
+    def test_docker_nanosecond_timestamps_are_accepted_on_python_3_10(self):
+        def nano(when, digits):  # RFC3339Nano: --timestamps prints 9 digits, StartedAt trims trailing zeros
+            return when.strftime('%Y-%m-%dT%H:%M:%S.') + ('%06d987' % when.microsecond)[:digits] + 'Z'
+        now = datetime.now(timezone.utc)
+        for digits in (9, 8, 5):
+            with self.subTest(digits=digits):
+                host = FakeHost()
+                host.since_empty = True
+                host.start_times[fs.GATEWAY] = nano(now - timedelta(minutes=1), digits)
+                host.tail_logs[fs.GATEWAY] = nano(now - timedelta(seconds=2), 9) + ' ' + READY_GATEWAY.strip() + '\n'
+                self.assertTrue(self.make(host).gateway_report()['fresh'])
+        self.assertEqual(fs._docker_time('2026-11-04T12:44:24.123456789Z'),
+                         fs._docker_time('2026-11-04T12:44:24.123456+00:00'))
+        for invalid in ('2026-11-04T12:44:24.1234567890Z', '2026-11-04T12:44:24', '2026-11-04 12:44:24Z'):
+            self.assertIsNone(fs._docker_time(invalid))
+
+    def test_old_logs_cannot_claim_readiness(self):
+        host = FakeHost()
+        host.since_empty = True
+        old = datetime.now(timezone.utc) - timedelta(minutes=2)
+        host.tail_logs = {
+            fs.GATEWAY: self.timestamped(READY_GATEWAY.strip(), old),
+            fs.TELEMETRY: self.timestamped('TELEMETRY connected=True published=1 dropped=0', old),
+        }
+        session = self.make(host)
+        self.assertFalse(session.gateway_report()['fresh'])
+        self.assertEqual(session.telemetry_report(), {})
+
+    def test_previous_container_start_logs_cannot_claim_readiness(self):
+        host = FakeHost()
+        host.since_empty = True
+        now = datetime.now(timezone.utc)
+        # Fresh relative to the wall clock, but older than the current container instance.
+        before_start = now - timedelta(seconds=10)
+        host.start_times[fs.GATEWAY] = (now - timedelta(seconds=2)).isoformat()
+        host.tail_logs[fs.GATEWAY] = self.timestamped(READY_GATEWAY.strip(), before_start)
+        self.assertFalse(self.make(host).gateway_report()['fresh'])
+
+    def test_invalid_timestamp_or_future_or_unverifiable_start_fails_closed(self):
+        host = FakeHost()
+        host.since_empty = True
+        now = datetime.now(timezone.utc)
+        host.tail_logs[fs.GATEWAY] = ('NOT_A_DATE ' + READY_GATEWAY +
+                                      self.timestamped(READY_GATEWAY.strip(), now + timedelta(minutes=1)))
+        self.assertFalse(self.make(host).gateway_report()['fresh'])
+        host.tail_logs[fs.GATEWAY] = self.timestamped(READY_GATEWAY.strip(), now)
+        host.start_inspect_fail = True
+        self.assertTrue(self.make(host).gateway_report().get('unavailable'))
+
+    def test_tail_docker_failure_fails_closed(self):
+        host = FakeHost()
+        host.since_empty = True
+        original_run = host.run
+        def run(argv, timeout, stdin=None):
+            if tuple(argv[:3]) == ('docker', 'logs', '--timestamps'):
+                return 1, '', 'timeout'
+            return original_run(argv, timeout, stdin)
+        session = fs.FullSession(run=run, state_dir=self.tmp / 'state', out=self.out)
+        self.assertTrue(session.gateway_report().get('unavailable'))
+
+
+class PreflightTests(FullSessionTestCase):
+    def test_without_approval_only_preflights_and_starts_nothing(self):
+        host = FakeHost()
+        with self.assertRaisesRegex(fs.Refused, 'OPERATOR_APPROVAL_REQUIRED'):
+            self.up(host, approved=False)
+        self.assertEqual(host.mutations(), [])
+        self.assertIsNone(self.record())
+        self.assertIn('PREFLIGHT_PASS', self.out.getvalue())
+
+    def test_current_pi_stationary_nav2_and_foxglove_are_detected_and_never_overlaid(self):
+        host = FakeHost()
+        host.procs += [proc(40, STATIONARY_ARGV), proc(41, ['/x/sllidar_node', '--ros-args'], pgid=40),
+                       proc(60, NAV2_ARGV), proc(61, ['/opt/ros/humble/lib/rclcpp_components/component_container_isolated'], pgid=60),
+                       proc(80, FOXGLOVE_ARGV)]
+        with self.assertRaisesRegex(fs.Refused, 'PREFLIGHT_FAILED'):
+            self.up(host)
+        text = self.out.getvalue()
+        for role in ('launch:hsmibot_stationary.launch.py', 'launch:hsmibot_registered_map.launch.py',
+                     'foxglove_bridge', 'lidar', 'nav2'):
+            self.assertIn(role, text)
+        self.assertEqual(host.mutations(), [])
+        self.assertIsNone(self.record())
+        self.assertEqual(self.status(host)['state'], 'CONFLICT')
+
+    def test_unmanaged_gateway_systemd_or_stationary_owner_block(self):
+        cases = (
+            ('container', lambda host: host.containers[fs.GATEWAY].update(state='running'), 'UNMANAGED_CONTAINER_RUNNING'),
+            ('c8', lambda host: host.containers.update({'hsmibot-c8-mqtt-gateway': dict(id='d' * 64, state='running')}),
+             'hsmibot-c8-mqtt-gateway'),
+            ('systemd', lambda host: setattr(host, 'systemd', 'active'), 'SYSTEMD_FULL_SERVICE_ACTIVE'),
+            ('stationary', lambda host: setattr(host, 'stationary', 'ACTIVE'), 'ROBOT_STATIONARY_SESSION_ACTIVE'),
+        )
+        for name, change, code in cases:
+            with self.subTest(name):
+                host = FakeHost()
+                change(host)
+                self.out = io.StringIO()
+                with self.assertRaises(fs.Refused):
+                    self.up(host)
+                self.assertIn(code, self.out.getvalue())
+                self.assertEqual(host.mutations(), [])
+
+    def test_failed_in_container_checks_block_before_any_start(self):
+        host = FakeHost()
+        checks = {c['code']: c for c in host.checks}
+        checks['NO_TMP_OVERLAY'].update(ok=False, detail='/tmp/rf2o-robust-install')
+        checks['MAP_AND_START'].update(ok=False, detail='map_apartment_20261104.yaml START_POSE_UNCONFIGURED')
+        with self.assertRaises(fs.Refused):
+            self.up(host)
+        self.assertIn('NO_TMP_OVERLAY: /tmp/rf2o-robust-install', self.out.getvalue())
+        self.assertIn('START_POSE_UNCONFIGURED', self.out.getvalue())
+        self.assertEqual(host.mutations(), [])
+
+    # V3-1: the in-container result must be exactly the required check set.
+    def test_preflight_result_must_be_complete_unique_and_well_formed(self):
+        def checks(host):
+            return host.checks
+        cases = (
+            ('empty', lambda c: c.clear(), 'INCOMPLETE: missing ' + ','.join(full_probe.PREFLIGHT_CHECKS)),
+            ('missing one', lambda c: c.pop(4), 'INCOMPLETE: missing RF2O_ROBUST_INSTALLED'),
+            ('duplicate', lambda c: c.append(dict(c[0])), 'INCOMPLETE: duplicate ROS_HUMBLE'),
+            ('unexpected', lambda c: c.append(dict(code='EXTRA', ok=True, detail='ok')), 'INCOMPLETE: unexpected EXTRA'),
+            ('string ok', lambda c: c[0].update(ok='true'), 'INVALID'),
+            ('extra key', lambda c: c[0].update(note='x'), 'INVALID'),
+            ('not a dict', lambda c: c.append('ROS_HUMBLE'), 'INVALID'),
+        )
+        for name, change, code in cases:
+            with self.subTest(name):
+                host = FakeHost()
+                change(checks(host))
+                self.out = io.StringIO()
+                with self.assertRaisesRegex(fs.Refused, 'PREFLIGHT_FAILED'):
+                    self.up(host)
+                self.assertIn('IN_CONTAINER_PREFLIGHT_' + code, self.out.getvalue())
+                self.assertEqual(host.mutations(), [])
+        host = FakeHost()
+        host.checks = None
+        with self.assertRaises(fs.Refused):
+            self.up(host)
+        self.assertIn('IN_CONTAINER_PREFLIGHT_INVALID', self.out.getvalue())
+
+    def test_incomplete_preflight_after_starting_the_container_rolls_it_back(self):
+        host = FakeHost(ros_state='exited')
+        host.checks.pop()
+        self.assertEqual(self.up(host), 3)
+        self.assertIn('IN_CONTAINER_PREFLIGHT_INCOMPLETE: missing DEVICES', self.out.getvalue())
+        self.assertIsNone(host.launch_args)
+        self.assertEqual(host.containers[fs.CONTAINER]['state'], 'exited')
+        self.assertIsNone(self.record())
+
+    def test_missing_gateway_container_or_mismatched_checkout_block(self):
+        host = FakeHost()
+        del host.containers[fs.GATEWAY]
+        with self.assertRaises(fs.Refused):
+            self.up(host)
+        self.assertIn('GATEWAY_CONTAINER_MISSING', self.out.getvalue())
+        host = FakeHost()
+        host.mounts[fs.GATEWAY][0]['Source'] = '/home/other/checkout/ros2_ws/src/robot_mqtt_gateway'
+        with self.assertRaises(fs.Refused):
+            self.up(host)
+        self.assertIn('SOURCE_MOUNT_MISMATCH', self.out.getvalue())
+
+    def test_existing_session_is_never_duplicated(self):
+        host = FakeHost()
+        self.assertEqual(self.up(host), 0)
+        before = list(host.calls)
+        with self.assertRaisesRegex(fs.Refused, 'MANAGED_SESSION_EXISTS'):
+            self.up(host)
+        self.assertEqual(host.calls, before)
+
+    def test_effects_env_is_passed_by_path_only_when_private(self):
+        env = self.tmp / 'effects.env'
+        env.write_text('HSMIBOT_STREAM_PORT=8081\n')
+        env.chmod(0o644)
+        host = FakeHost()
+        with self.assertRaises(fs.Refused):
+            self.up(host, effects=env)
+        self.assertIn('EFFECTS_ENV_MUST_BE_PRIVATE', self.out.getvalue())
+        env.chmod(0o600)
+        self.assertEqual(self.up(host, effects=env), 0)
+        self.assertEqual(host.launch_args[host.launch_args.index('--env-file') + 1], str(env))
+
+
+class StartupTests(FullSessionTestCase):
+    def test_approved_up_starts_once_in_order_and_waits_stationary(self):
+        host = FakeHost()
+        self.assertEqual(self.up(host), 0)
+        mutations = host.mutations()
+        self.assertEqual([m[1] for m in mutations], ['exec', 'start', 'start'])
+        launch, gateway, telemetry = mutations
+        self.assertEqual(gateway[2], GW_ID)
+        self.assertEqual(telemetry[2], TM_ID)
+        for flag in ('ROS_DOMAIN_ID=0', 'RMW_IMPLEMENTATION=rmw_fastrtps_cpp', 'need_compile=False'):
+            self.assertIn(flag, launch)
+        self.assertEqual(launch[launch.index(fs.CONTAINER) + 1:launch.index(fs.CONTAINER) + 3], ('setsid', 'bash'))
+        script = launch[-1]
+        self.assertIn('exec ros2 launch ' + fs.LAUNCH + ' camera:=true vision:=true', script)
+        self.assertIn('echo $$ > ' + fs.LAUNCH_PID, script)
+        self.assertNotIn('/tmp/rf2o', script)
+        self.assertNotIn('--env-file', launch)
+        record = self.record()
+        self.assertEqual(record['launch']['pid'], host.launch_leader()['pid'])
+        self.assertEqual(record['containers'], {fs.GATEWAY: GW_ID, fs.TELEMETRY: TM_ID})
+        self.assertFalse(record['ros_container']['started_by_session'])
+        self.assertIn('FULL state: MOTION_BLOCKED', self.out.getvalue())
+        self.assertIn('/full/verify_localization', self.out.getvalue())
+
+    def test_startup_never_creates_containers_publishes_or_grants_authority(self):
+        host = FakeHost()
+        self.up(host)
+        for call in host.calls:
+            text = ' '.join(call)
+            for forbidden in (' create ', ' run ', ' rm ', 'compose', ' update ', 'verify_localization',
+                              'lifecycle set', 'topic pub', 'initialpose', 'authority', 'robot-password'):
+                self.assertNotIn(forbidden, ' %s ' % text)
+
+    def test_stopped_container_is_started_checked_inside_then_owned(self):
+        host = FakeHost(ros_state='exited')
+        self.assertEqual(self.up(host), 0)
+        self.assertEqual(host.mutations()[0], ('/srv/repo/start_hsmibot.sh',))
+        preflight = next(i for i, c in enumerate(host.calls) if ' preflight ' in c[-1])
+        launch = host.calls.index(host.launch_args)
+        self.assertLess(preflight, launch)
+        self.assertTrue(self.record()['ros_container']['started_by_session'])
+
+    def test_readiness_waits_for_nav2_autostart(self):
+        host = FakeHost()
+        polls = []
+
+        def runtime(_host):
+            polls.append(1)
+            value = healthy_runtime()
+            if len(polls) < 3:
+                value['lifecycle']['bt_navigator'] = 'inactive'
+            return value
+        host.runtime = runtime
+        self.assertEqual(self.up(host), 0)
+        self.assertIn('waiting: nav2', self.out.getvalue())
+
+    def test_transient_process_scan_failure_is_not_a_launch_exit(self):
+        host = FakeHost()
+        polls = []
+
+        def runtime(current):
+            polls.append(1)
+            if len(polls) == 1:
+                current.fail_processes = 1
+                return None
+            return healthy_runtime()
+        host.runtime = runtime
+        self.assertEqual(self.up(host), 0)
+        self.assertNotIn('ROBOT_UP_FAILED', self.out.getvalue())
+
+    def test_camera_failure_is_degraded_not_ready_and_keeps_session(self):
+        host = FakeHost()
+
+        def runtime(_host):
+            value = healthy_runtime()
+            value['topics']['/aurora/rgb/image_raw'] = dict(count=0, age=None)
+            return value
+        host.runtime = runtime
+        self.assertEqual(self.up(host), 1)
+        self.assertIn('FULL state: DEGRADED', self.out.getvalue())
+        self.assertIsNotNone(self.record())
+        self.assertNotIn('LOCAL_READY: sensors', self.out.getvalue())
+
+    def test_gateway_without_broker_is_local_ready(self):
+        host = FakeHost()
+        host.logs[fs.GATEWAY] = READY_GATEWAY.replace('mqtt_ready=True', 'mqtt_ready=False')
+        self.assertEqual(self.up(host), 1)
+        self.assertIn('FULL state: LOCAL_READY', self.out.getvalue())
+
+    def test_blocked_gateway_reports_its_code(self):
+        host = FakeHost()
+        host.logs[fs.GATEWAY] = 'FULL_NAVIGATION_BLOCKED: AUTHORITY_REVIEW_EXPIRED_OR_TOO_LONG\n'
+        self.assertEqual(self.up(host), 1)
+        self.assertIn('GATEWAY_NOT_REPORTING AUTHORITY_REVIEW_EXPIRED_OR_TOO_LONG', self.out.getvalue())
+
+
+class RollbackTests(FullSessionTestCase):
+    def test_launch_exit_rolls_back_without_starting_gateway(self):
+        host = FakeHost()
+
+        def runtime(current):
+            # The launch and its children exit; the graph probe meanwhile sees nothing.
+            current.procs = [r for r in current.procs if r['pgid'] == r['pid'] and r['argv'] != LAUNCH_ARGV]
+            return None
+        host.runtime = runtime
+        self.assertEqual(self.up(host), 3)
+        self.assertIn('ROBOT_UP_FAILED: LAUNCH_EXITED', self.out.getvalue())
+        self.assertIn('ROLLBACK_COMPLETE', self.out.getvalue())
+        self.assertFalse(any(call[1] == 'start' for call in host.mutations() if call[0] == 'docker'))
+        self.assertIsNone(self.record())
+
+    def test_core_timeout_rolls_back_owned_launch_and_container_only(self):
+        host = FakeHost(ros_state='exited')
+
+        def runtime(_host):
+            value = healthy_runtime()
+            value['lifecycle']['amcl'] = 'unconfigured'
+            return value
+        host.runtime = runtime
+        self.assertEqual(self.up(host, timeout=30), 3)
+        self.assertIn('LOCAL_READINESS_TIMEOUT: nav2(not active: amcl)', self.out.getvalue())
+        self.assertEqual(host.mutations()[-1], ('docker', 'stop', '-t', '10', ROS_ID))
+        self.assertEqual(host.containers[fs.CONTAINER]['state'], 'exited')
+        self.assertIsNone(self.record())
+
+    def test_conflict_appearing_during_startup_stops_it_and_spares_the_intruder(self):
+        host = FakeHost()
+        host.after_launch = lambda current: current.procs.append(proc(300, FOXGLOVE_ARGV))
+        self.assertEqual(self.up(host), 3)
+        self.assertIn('CONFLICT_DURING_STARTUP: processes: foxglove_bridge(pid 300)', self.out.getvalue())
+        self.assertNotIn('LOCAL_READY: sensors', self.out.getvalue())
+        self.assertFalse(any(call[1] == 'start' for call in host.mutations() if call[0] == 'docker'))
+        killed = [int(pid) for call in host.calls if 'kill' in call for pid in call[call.index('kill') + 2:]]
+        self.assertNotIn(300, killed)
+        self.assertIsNone(host.launch_leader())
+        self.assertIsNone(self.record())
+
+    def test_conflict_appearing_after_gateway_start_rolls_back_everything_owned(self):
+        host = FakeHost()
+        polls = []
+
+        def runtime(current):
+            polls.append(1)
+            if len(polls) == 1:  # seen by the next (final) observation, after Gateway/telemetry started
+                current.systemd = 'active'
+            return healthy_runtime()
+        host.runtime = runtime
+        self.assertEqual(self.up(host), 3)
+        self.assertIn('CONFLICT_DURING_STARTUP: systemd hsmibot-robot.service', self.out.getvalue())
+        self.assertEqual(host.containers[fs.GATEWAY]['state'], 'exited')
+        self.assertIsNone(self.record())
+
+    def test_duplicate_node_aborts_and_rolls_back(self):
+        host = FakeHost()
+
+        def runtime(_host):
+            value = healthy_runtime()
+            value['nodes']['/hsmibot_sllidar'] = 2
+            value['nodes']['/hsmibot_robot_status'] = 2  # another operator's robot-status is not a duplicate
+            return value
+        host.runtime = runtime
+        self.assertEqual(self.up(host), 3)
+        self.assertIn('SINGLETON_VIOLATION: duplicate /hsmibot_sllidar', self.out.getvalue())
+        self.assertIsNone(host.launch_leader())
+
+    def test_launch_outside_its_own_process_group_is_stopped_by_pid(self):
+        host = FakeHost()
+        host.setsid = False
+        self.assertEqual(self.up(host), 3)
+        self.assertIn('LAUNCH_NOT_ISOLATED_IN_OWN_PROCESS_GROUP', self.out.getvalue())
+        self.assertIn('ROLLBACK_COMPLETE', self.out.getvalue())
+        self.assertIsNone(host.launch_leader())
+        signals = [call[call.index('kill') + 1:] for call in host.calls if 'kill' in call]
+        self.assertEqual(signals, [('-INT', '100')])
+        self.assertEqual([r['pid'] for r in host.procs], [1, 7])
+
+    # V3-2: a failed process scan is never evidence that the launch stopped.
+    def test_scan_failure_after_launch_keeps_record_and_running_launch(self):
+        host = FakeHost()
+        host.after_launch = lambda current: setattr(current, 'fail_processes', 10 ** 6)
+        self.assertEqual(self.up(host), 3)
+        text = self.out.getvalue()
+        self.assertIn('ROBOT_UP_FAILED: LAUNCH_IDENTITY_UNVERIFIED', text)
+        self.assertIn('FULL launch state unverified; nothing signalled', text)
+        self.assertIn('ROLLBACK_INCOMPLETE', text)
+        self.assertNotIn('ROLLBACK_COMPLETE', text)
+        record = self.record()
+        self.assertTrue(record['launch_requested'])
+        self.assertIsNone(record['launch'])
+        self.assertIsNotNone(host.launch_leader())
+        self.assertFalse(any('kill' in call for call in host.calls))
+        # Once the scan works again, robot-down finds the owned launch and stops it.
+        host.fail_processes = 0
+        self.out = io.StringIO()
+        self.assertEqual(self.make(host).down(), 0)
+        self.assertIsNone(host.launch_leader())
+        self.assertEqual([r['pid'] for r in host.procs], [1, 7])
+        self.assertIsNone(self.record())
+
+    def test_launch_still_in_its_bash_wrapper_is_found_and_stopped(self):
+        host = FakeHost()
+        host.wrapper_only = True
+        self.assertEqual(self.up(host), 3)
+        self.assertIn('LAUNCH_IDENTITY_UNVERIFIED', self.out.getvalue())
+        self.assertIn('ROLLBACK_COMPLETE', self.out.getvalue())
+        self.assertEqual([call[call.index('kill') + 1:] for call in host.calls if 'kill' in call], [('-INT', '100')])
+        self.assertEqual([r['pid'] for r in host.procs], [1, 7])
+
+    def test_failed_exec_with_a_verified_empty_scan_is_a_complete_rollback(self):
+        host = FakeHost()
+        host.exec_d_rc = 1
+        self.assertEqual(self.up(host), 3)
+        self.assertIn('LAUNCH_START_FAILED', self.out.getvalue())
+        self.assertIn('ROLLBACK_COMPLETE', self.out.getvalue())
+        self.assertIsNone(self.record())
+
+    def test_scan_failure_is_resolved_by_stopping_the_owned_container(self):
+        host = FakeHost(ros_state='exited')
+        host.after_launch = lambda current: setattr(current, 'fail_processes', 10 ** 6)
+        self.assertEqual(self.up(host), 3)
+        self.assertIn('ROLLBACK_COMPLETE', self.out.getvalue())
+        self.assertEqual(host.containers[fs.CONTAINER]['state'], 'exited')
+        self.assertIsNone(self.record())
+
+    # V3-3: an unverifiable ROS core after the Gateway start rolls back; a Backend gap does not.
+    def test_ros_graph_lost_right_after_gateway_start_rolls_back(self):
+        host = FakeHost()
+        host.runtime = lambda current: (None if current.containers[fs.GATEWAY]['state'] == 'running'
+                                        else healthy_runtime())
+        self.assertEqual(self.up(host), 3)
+        text = self.out.getvalue()
+        self.assertIn('CORE_UNVERIFIED_AFTER_GATEWAY_START: ros_graph(RUNTIME_PROBE_FAILED)', text)
+        self.assertIn('ROLLBACK_COMPLETE', text)
+        self.assertEqual(host.containers[fs.GATEWAY]['state'], 'exited')
+        self.assertEqual(host.containers[fs.TELEMETRY]['state'], 'exited')
+        self.assertIsNone(host.launch_leader())
+        self.assertIsNone(self.record())
+        self.assertEqual(sum(' runtime ' in call[-1] for call in host.calls), 1 + fs.FINAL_ATTEMPTS)
+
+    def test_single_failed_probe_after_gateway_start_is_retried(self):
+        host = FakeHost()
+        polls = []
+
+        def runtime(current):
+            polls.append(1)
+            return None if len(polls) == 2 else healthy_runtime()
+        host.runtime = runtime
+        self.assertEqual(self.up(host), 0)
+        self.assertIn('FULL state: MOTION_BLOCKED', self.out.getvalue())
+
+    def test_lost_graph_and_process_evidence_after_gateway_start_keeps_record(self):
+        host = FakeHost()
+
+        def runtime(current):
+            if current.containers[fs.GATEWAY]['state'] != 'running':
+                return healthy_runtime()
+            current.fail_processes = 10 ** 6
+            return None
+        host.runtime = runtime
+        self.assertEqual(self.up(host), 3)
+        self.assertIn('ROLLBACK_INCOMPLETE', self.out.getvalue())
+        self.assertIsNotNone(self.record())
+        self.assertIsNotNone(host.launch_leader())
+        self.assertEqual(host.containers[fs.GATEWAY]['state'], 'exited')  # the Gateway still revoked first
+
+    def test_backend_log_gap_after_gateway_start_keeps_the_session(self):
+        host = FakeHost()
+        host.logs_fail = True
+        self.assertEqual(self.up(host), 1)
+        self.assertIn('FULL state: UNVERIFIED', self.out.getvalue())
+        self.assertIn('GATEWAY_LOGS_UNAVAILABLE', self.out.getvalue())
+        self.assertIsNotNone(self.record())
+
+    def test_failed_container_start_rolls_back_without_launch(self):
+        host = FakeHost(ros_state='exited')
+        host.start_script_rc = 1
+        self.assertEqual(self.up(host), 3)
+        self.assertIn('ROS_CONTAINER_START_FAILED', self.out.getvalue())
+        self.assertIsNone(host.launch_args)
+
+    def test_incomplete_rollback_keeps_the_record_for_robot_down(self):
+        host = FakeHost(ros_state='exited')
+        host.unstoppable.add(fs.CONTAINER)
+
+        def runtime(_host):
+            value = healthy_runtime()
+            value['nodes'].pop('/minimal_motor_bridge')
+            return value
+        host.runtime = runtime
+        self.assertEqual(self.up(host, timeout=30), 3)
+        self.assertIn('ROLLBACK_INCOMPLETE', self.out.getvalue())
+        self.assertIsNotNone(self.record())
+
+
+class StatusTests(FullSessionTestCase):
+    def started(self):
+        path = self.tmp / 'state' / 'session.json'
+        if path.exists():
+            path.unlink()  # each scenario starts its own session
+        host = FakeHost()
+        self.assertEqual(self.up(host), 0)
+        host.calls.clear()
+        return host
+
+    def confirmed(self, host):
+        host.runtime = lambda _host: healthy_runtime(confirmed=True)
+        host.logs[fs.GATEWAY] = CONFIRMED_GATEWAY
+
+    def test_states(self):
+        self.assertEqual(self.status(FakeHost())['state'], 'STOPPED')
+        host = self.started()
+        self.assertEqual(self.status(host)['state'], 'MOTION_BLOCKED')
+        self.confirmed(host)
+        self.assertEqual(self.status(host)['state'], 'WAITING_BACKEND')
+        host.logs[fs.GATEWAY] = CONFIRMED_GATEWAY.replace('mqtt_ready=True', 'mqtt_ready=False')
+        self.assertEqual(self.status(host)['state'], 'LOCAL_READY')
+        host.logs[fs.GATEWAY] = CONFIRMED_GATEWAY
+
+        def failed_recognition(_host):
+            value = healthy_runtime(confirmed=True)
+            value['vision']['/robot_agent/vision/face_recognition'] = 'FAILED'
+            return value
+        host.runtime = failed_recognition
+        report = self.status(host)
+        self.assertEqual(report['state'], 'DEGRADED')
+        self.assertIn('face_recognition last result FAILED', {r['name']: r for r in report['rows']}['vision']['detail'])
+        host.procs = [r for r in host.procs if r['argv'] != LAUNCH_ARGV]
+        self.assertEqual(self.status(host)['state'], 'FAILED')
+
+    def test_stopped_status_creates_no_ros_participant(self):
+        host = FakeHost()
+        report = self.status(host)
+        self.assertEqual((report['state'], report['exit_code']), ('STOPPED', 4))
+        self.assertEqual({r['group'] for r in report['rows']}, {'session', 'conflict'})
+        self.assertFalse(any(' runtime ' in call[-1] for call in host.calls))
+        self.assertFalse(any(call[1] == 'logs' for call in host.calls if call[0] == 'docker'))
+
+    def test_motor_armed_without_a_gateway_execution_is_failed(self):
+        host = self.started()
+
+        def armed(_host):
+            value = healthy_runtime()
+            value['text']['/full/motor_status'] = json.dumps(dict(execution='x', faulted=False, graph_ready=True))
+            return value
+        host.runtime = armed
+        report = self.status(host)
+        self.assertEqual(report['state'], 'FAILED')
+        self.assertIn('MOTOR_ARMED_WITHOUT_GATEWAY_EXECUTION', json.dumps(report['rows']))
+
+    def test_armed_bridge_with_an_unreadable_or_silent_gateway_log_is_unverified(self):
+        for gap in ('unreadable', 'silent'):
+            with self.subTest(gap):
+                host = self.started()
+                host.runtime = lambda _host: healthy_runtime(confirmed=True, execution='exec-7')
+                if gap == 'unreadable':
+                    host.logs_fail = True
+                else:
+                    host.logs[fs.GATEWAY] = ''
+                report = self.status(host)
+                rows = {r['name']: r for r in report['rows']}
+                self.assertEqual(report['state'], 'UNVERIFIED')
+                self.assertEqual(rows['motor_chain']['status'], 'UNKNOWN')
+                self.assertIn('MOTOR_ARMED_GATEWAY_EXECUTION_UNVERIFIED', rows['motor_chain']['detail'])
+        host.containers[fs.GATEWAY]['state'] = 'exited'  # no Gateway at all: a foreign lease, not a log gap
+        self.assertEqual(self.status(host)['state'], 'FAILED')
+
+    def test_status_is_read_only(self):
+        host = self.started()
+        before = (self.tmp / 'state' / 'session.json').read_bytes()
+        self.status(host)
+        self.assertEqual(host.mutations(), [])
+        self.assertEqual((self.tmp / 'state' / 'session.json').read_bytes(), before)
+        self.assertTrue(all(call[0] in ('docker', 'systemctl') for call in host.calls))
+
+    def mutated(self, host, change, confirmed=True):
+        def runtime(_host):
+            value = healthy_runtime(confirmed=confirmed)
+            change(value)
+            return value
+        host.runtime = runtime
+        host.logs[fs.GATEWAY] = CONFIRMED_GATEWAY
+        report = self.status(host)
+        return report, {r['name']: r for r in report['rows']}
+
+    # Review 1: a conflict inside a managed session blocks readiness.
+    def test_conflict_during_a_managed_session_blocks_readiness(self):
+        host = self.started()
+        self.confirmed(host)
+        self.assertEqual(self.status(host)['state'], 'WAITING_BACKEND')
+        cases = (
+            ('foxglove process', lambda h: h.procs.append(proc(300, FOXGLOVE_ARGV)), 'foxglove_bridge(pid 300)'),
+            ('c8 container', lambda h: h.containers.update({'hsmibot-c8-mqtt-gateway': dict(id='d' * 64, state='running')}),
+             'container hsmibot-c8-mqtt-gateway'),
+            ('systemd', lambda h: setattr(h, 'systemd', 'active'), 'systemd hsmibot-robot.service'),
+            ('stationary', lambda h: setattr(h, 'stationary', 'ACTIVE'), 'robot-stationary session'),
+        )
+        for name, change, detail in cases:
+            with self.subTest(name):
+                host = self.started()
+                self.confirmed(host)
+                change(host)
+                report = self.status(host)
+                rows = {r['name']: r for r in report['rows']}
+                self.assertEqual((report['state'], report['exit_code']), ('CONFLICT', 3))
+                self.assertEqual(rows['conflicts']['status'], 'FAIL')
+                self.assertIn(detail, rows['conflicts']['detail'])
+
+    # Review 2: motion ownership fails closed.
+    def test_motion_ownership_is_exact_and_fails_closed(self):
+        host = self.started()
+        self.assertEqual(self.mutated(host, lambda v: None)[0]['state'], 'WAITING_BACKEND')
+
+        def endpoints(topic, kind, names):
+            return lambda v: v['ownership'][topic].__setitem__(kind, names)
+        cases = (
+            ('no ownership evidence', lambda v: v.__setitem__('ownership', {}), 'unobserved'),
+            ('topic missing', lambda v: v['ownership'].pop('/full/set_motor'), '/full/set_motor unobserved'),
+            ('extra reader', endpoints('/full/cmd_vel_safe', 'subscribers', ['/foxglove_bridge', '/minimal_motor_bridge']),
+             '/full/cmd_vel_safe'),
+            ('duplicate monitor', endpoints('/full/cmd_vel_safe', 'publishers', ['/collision_monitor'] * 2),
+             '/full/cmd_vel_safe'),
+            ('wrong writer', endpoints('/full/set_motor', 'publishers', ['/teleop']), '/full/set_motor'),
+            ('no RRC reader', endpoints('/full/set_motor', 'subscribers', []), '/full/set_motor'),
+            ('namespaced impostor', endpoints('/full/cmd_vel_smoothed', 'publishers', ['/x/velocity_smoother']),
+             '/full/cmd_vel_smoothed'),
+            ('extra velocity source', endpoints('/full/cmd_vel_nav', 'publishers', ['/behavior_server', '/controller_server',
+                                                                                    '/teleop']), '/full/cmd_vel_nav'),
+            ('goal relay fed', endpoints('/full/disabled_goal_pose', 'publishers', ['/rviz']), '/full/disabled_goal_pose'),
+            ('second lease writer', endpoints('/full/execution_lease', 'publishers',
+                                              ['/robot_mqtt_gateway_full', '/robot_mqtt_gateway_full']),
+             '/full/execution_lease'),
+            ('malformed', lambda v: v['ownership'].__setitem__('/full/motor_status', dict(publishers='x')),
+             '/full/motor_status unobserved'),
+        )
+        for name, change, detail in cases:
+            with self.subTest(name):
+                report, rows = self.mutated(host, change)
+                # Without any ownership evidence vision publishers are unproven too (DEGRADED outranks).
+                self.assertEqual(report['state'], 'DEGRADED' if name == 'no ownership evidence' else 'MOTION_BLOCKED')
+                self.assertEqual(rows['motion_gate']['status'], 'FAIL')
+                self.assertIn(detail, rows['motion_gate']['detail'])
+
+    # Review 3: localization READY only from the exact Gateway status plus its own ready() and TF.
+    def test_localization_ready_needs_the_exact_fresh_status(self):
+        host = self.started()
+
+        def text(value):
+            return lambda v: v['text'].__setitem__('/full/localization_status', value)
+        cases = (
+            ('ready=false', text('START_POSE_CONFIGURED AMCL_ACTIVE LOCALIZATION_READY=false')),
+            ('unverified', text('START_POSE_CONFIGURED AMCL_ACTIVE LOCALIZATION_UNVERIFIED')),
+            ('prefix', text('NOT_LOCALIZATION_READY')),
+            ('amcl inactive', text('START_POSE_CONFIGURED AMCL_INACTIVE LOCALIZATION_READY')),
+            ('start invalid', text('START_POSE_INVALID AMCL_ACTIVE LOCALIZATION_READY')),
+            ('extra token', text('START_POSE_CONFIGURED AMCL_ACTIVE LOCALIZATION_READY LOCALIZATION_UNVERIFIED')),
+            ('missing', lambda v: v['text'].pop('/full/localization_status')),
+            ('stale', lambda v: v['topics'].__setitem__('/full/localization_status', dict(count=1, age=5.0))),
+            ('no map tf', lambda v: v['transforms'].__setitem__('map>base_footprint', False)),
+        )
+        for name, change in cases:
+            with self.subTest(name):
+                report, rows = self.mutated(host, change)
+                self.assertEqual(report['state'], 'MOTION_BLOCKED')
+                self.assertEqual(rows['localization']['status'], 'FAIL')
+        host.logs[fs.GATEWAY] = READY_GATEWAY  # Gateway's own ready() says False
+        host.runtime = lambda _host: healthy_runtime(confirmed=True)
+        rows = {r['name']: r for r in self.status(host)['rows']}
+        self.assertIn('Gateway localization_ready=False', rows['localization']['detail'])
+
+    # Review 4: an executing Mission is reported as such, never as DISARMED/WAITING_BACKEND.
+    def test_executing_mission_is_explicit(self):
+        host = self.started()
+        host.runtime = lambda _host: healthy_runtime(confirmed=True, execution='exec-7')
+        host.logs[fs.GATEWAY] = CONFIRMED_GATEWAY.replace('active=False', 'active=True')
+        report = self.status(host)
+        rows = {r['name']: r for r in report['rows']}
+        self.assertEqual((report['state'], report['exit_code']), ('EXECUTING', 0))
+        self.assertIn('ARMED: executing a Backend Mission under the Gateway lease', rows['motor_chain']['detail'])
+        self.assertNotIn('DISARMED', rows['motor_chain']['detail'])
+        host.runtime = lambda _host: healthy_runtime(confirmed=True)
+        rows = {r['name']: r for r in self.status(host)['rows']}
+        self.assertIn('DISARMED; Gateway executing, no lease yet', rows['motor_chain']['detail'])
+        host.logs[fs.GATEWAY] = CONFIRMED_GATEWAY
+        host.runtime = lambda _host: healthy_runtime(confirmed=True, execution='exec-7')
+        self.assertEqual(self.status(host)['state'], 'FAILED')
+
+    # Review 5: missing evidence is UNVERIFIED, never STOPPED or READY.
+    def test_failed_evidence_is_unverified(self):
+        host = FakeHost()
+        host.ps_fails = True
+        self.assertEqual(self.status(host)['state'], 'UNVERIFIED')
+        host = FakeHost()
+        host.fail_processes = 1
+        report = self.status(host)
+        self.assertEqual((report['state'], report['exit_code']), ('UNVERIFIED', 3))
+        self.assertFalse(any(' runtime ' in call[-1] for call in host.calls))
+        host = FakeHost()
+        host.systemd = 'TIMEOUT'
+        self.assertEqual(self.status(host)['state'], 'UNVERIFIED')
+        cases = (
+            ('docker', lambda h: setattr(h, 'ps_fails', True)),
+            ('process scan', lambda h: setattr(h, 'fail_processes', 1)),
+            ('ros graph', lambda h: setattr(h, 'runtime', lambda _h: None)),
+            ('gateway logs', lambda h: setattr(h, 'logs_fail', True)),
+            ('systemctl', lambda h: setattr(h, 'systemd', 'TIMEOUT')),
+        )
+        for name, change in cases:
+            with self.subTest(name):
+                host = self.started()
+                self.confirmed(host)
+                change(host)
+                report = self.status(host)
+                self.assertEqual(report['state'], 'UNVERIFIED')
+                self.assertTrue(any(r['status'] == 'UNKNOWN' for r in report['rows']))
+
+    def test_down_without_evidence_never_says_nothing_to_stop(self):
+        host = FakeHost()
+        host.fail_processes = 1
+        self.assertEqual(self.make(host).down(), 2)
+        self.assertIn('UNVERIFIED', self.out.getvalue())
+        self.assertNotIn('nothing to stop', self.out.getvalue())
+        self.assertEqual(host.mutations(), [])
+
+    def test_unverifiable_startup_times_out_instead_of_degraded(self):
+        host = FakeHost()
+        polls = []
+
+        def runtime(_host):
+            polls.append(1)
+            return None
+        host.runtime = runtime
+        self.out = io.StringIO()
+        self.assertEqual(self.up(host, timeout=30), 3)
+        self.assertIn('LOCAL_READINESS_TIMEOUT: ros_graph(RUNTIME_PROBE_FAILED)', self.out.getvalue())
+        self.assertNotIn('DEGRADED', self.out.getvalue())
+
+    # Review 6: vision is judged by liveness; an empty room is not DEGRADED.
+    def test_empty_room_is_not_degraded_but_dead_pipelines_are(self):
+        host = self.started()
+
+        def empty_room(value):
+            for topic, _ in fs.VISION:
+                value['topics'][topic] = dict(count=0, age=None)
+                value['vision'].pop(topic)
+        report, rows = self.mutated(host, empty_room)
+        self.assertEqual(report['state'], 'WAITING_BACKEND')
+        self.assertIn('0 results in window', rows['vision']['detail'])
+        report, rows = self.mutated(host, lambda v: v['vision'].__setitem__(fs.VISION[0][0], 'FAILED'))
+        self.assertEqual(report['state'], 'DEGRADED')
+        report, rows = self.mutated(host, lambda v: v['ownership'][fs.VISION[1][0]].__setitem__('publishers', []))
+        self.assertIn('face_detections has no single worker publisher', rows['vision']['detail'])
+        host.procs = [r for r in host.procs if 'infer_recognition_server.py' not in ' '.join(r['argv'])]
+        report, rows = self.mutated(host, lambda v: None)
+        self.assertEqual(report['state'], 'DEGRADED')
+        self.assertIn('face_recognition inference process absent', rows['vision']['detail'])
+
+    def test_human_output_states_no_control_authority(self):
+        host = self.started()
+        session = self.make(host)
+        self.assertEqual(session.status(), 1)
+        self.assertIn('control_authorized=false', self.out.getvalue())
+
+
+class DownTests(FullSessionTestCase):
+    def started(self, **kwargs):
+        host = FakeHost(**kwargs)
+        self.assertEqual(self.up(host), 0)
+        host.calls.clear()
+        self.out = io.StringIO()
+        return host
+
+    def down(self, host):
+        return self.make(host).down()
+
+    def test_gateway_first_then_launch_group_and_not_a_borrowed_container(self):
+        host = self.started()
+        leader = host.launch_leader()['pid']
+        self.assertEqual(self.down(host), 0)
+        mutations = host.mutations()
+        self.assertEqual(mutations[0], ('docker', 'stop', '-t', '15', GW_ID))
+        self.assertEqual(mutations[1], ('docker', 'stop', '-t', '15', TM_ID))
+        self.assertEqual(mutations[2][-2:], ('-INT', str(leader)))
+        self.assertFalse(any(ROS_ID in call for call in mutations))
+        self.assertEqual(host.containers[fs.CONTAINER]['state'], 'running')
+        self.assertEqual([r['pid'] for r in host.procs], [1, 7])
+        self.assertIsNone(self.record())
+
+    def test_owned_container_is_stopped_last(self):
+        host = self.started(ros_state='exited')
+        self.assertEqual(self.down(host), 0)
+        self.assertEqual(host.mutations()[-1], ('docker', 'stop', '-t', '10', ROS_ID))
+
+    def test_stubborn_orphan_escalates_to_kill_and_spares_other_processes(self):
+        host = self.started()
+        leader = host.launch_leader()['pid']
+        host.stubborn.add(leader + 3)
+        host.procs.append(proc(300, FOXGLOVE_ARGV))
+        self.assertEqual(self.down(host), 0)
+        signals = [call[call.index('kill') + 1:] for call in host.calls if 'kill' in call]
+        self.assertEqual(signals, [('-INT', str(leader)), ('-TERM', str(leader + 3)), ('-KILL', str(leader + 3))])
+        self.assertEqual([r['pid'] for r in host.procs], [1, 7, 300])
+        self.assertGreaterEqual(self.now, 10)
+
+    def test_cleanup_failure_keeps_the_record(self):
+        host = self.started()
+        host.unstoppable.add(fs.GATEWAY)
+        self.assertEqual(self.down(host), 2)
+        self.assertIn('CLEANUP_INCOMPLETE', self.out.getvalue())
+        self.assertIsNotNone(self.record())
+        host.unstoppable.clear()
+        self.assertEqual(self.down(host), 0)
+        self.assertIsNone(self.record())
+
+    def test_reused_launch_pid_is_never_signalled(self):
+        host = self.started()
+        host.launch_leader()['ticks'] += 1
+        self.assertEqual(self.down(host), 2)
+        self.assertFalse(any('kill' in call for call in host.calls))
+
+    def test_without_session_nothing_is_stopped(self):
+        host = FakeHost()
+        self.assertEqual(self.down(host), 0)
+        host.procs.append(proc(40, STATIONARY_ARGV))
+        self.assertEqual(self.down(host), 2)
+        self.assertIn('launch:hsmibot_stationary.launch.py(pid 40)', self.out.getvalue())
+        self.assertEqual(host.mutations(), [])
+
+    def test_down_removes_only_the_session_record(self):
+        host = self.started()
+        state = self.tmp / 'state'
+        self.assertEqual(self.down(host), 0)
+        self.assertEqual(sorted(p.name for p in state.iterdir()), ['session.lock'])
+
+
+class RoutingTests(unittest.TestCase):
+    def test_minimal_and_other_profiles_keep_the_sb01_cli(self):
+        with mock.patch('robot_ops.__main__.main', return_value=2) as legacy, mock.patch.object(fs, 'main') as full:
+            self.assertEqual(fs.entry('up', ['--minimal', '--json']), 2)
+            fs.entry('status', ['--profile', 'minimal'])
+            fs.entry('down', ['--profile=minimal'])
+            fs.entry('up', ['--profile', 'stationary-observation'])
+        self.assertEqual([c.args[0] for c in legacy.call_args_list], [
+            ['up', '--minimal', '--json'], ['bringup-status', '--profile', 'minimal'],
+            ['down', '--profile=minimal'], ['up', '--profile', 'stationary-observation']])
+        full.assert_not_called()
+
+    def test_default_and_explicit_full_use_the_live_cli(self):
+        with mock.patch('robot_ops.__main__.main') as legacy, mock.patch.object(fs, 'main', return_value=0) as full:
+            fs.entry('up', ['--approve-live'])
+            fs.entry('up', ['--profile', 'full', '--approve-live'])
+            fs.entry('status', ['--profile=full', '--json'])
+            fs.entry('down', [])
+        self.assertEqual([c.args[0] for c in full.call_args_list], [
+            ['up', '--approve-live'], ['up', '--approve-live'], ['status', '--json'], ['down']])
+        legacy.assert_not_called()
+
+    def test_minimal_plan_still_never_touches_the_system(self):
+        out = io.StringIO()
+        with mock.patch('subprocess.run') as run, mock.patch('subprocess.Popen') as popen, \
+                mock.patch('sys.stdout', out), mock.patch('sys.stderr', io.StringIO()):
+            code = fs.entry('up', ['--minimal', '--json'])
+        report = json.loads(out.getvalue())
+        self.assertEqual((code, report['profile'], report['dry_run'], report['actions']), (2, 'minimal', True, []))
+        run.assert_not_called()
+        popen.assert_not_called()
+
+    def test_cli_refusal_is_exit_2_and_timeout_is_bounded(self):
+        session = mock.Mock()
+        with mock.patch('sys.stderr', io.StringIO()) as err:
+            self.assertEqual(fs.main(['up', '--timeout', '5'], session=session), 2)
+        self.assertIn('TIMEOUT_OUT_OF_RANGE', err.getvalue())
+        session.up.assert_not_called()
+        session.up.side_effect = fs.Refused('OPERATOR_APPROVAL_REQUIRED')
+        with mock.patch('sys.stderr', io.StringIO()):
+            self.assertEqual(fs.main(['up'], session=session), 2)
+        session.up.assert_called_once_with(False, 180.0)
+
+    def test_wrapper_scripts_parse_on_python310_and_call_entry(self):
+        for name, command in (('robot-up', 'up'), ('robot-down', 'down'), ('robot-status', 'status')):
+            text = (ROOT / 'scripts' / name).read_text()
+            ast.parse(text, feature_version=(3, 10))
+            self.assertIn("entry('%s', sys.argv[1:])" % command, text)
+            self.assertTrue(os.access(ROOT / 'scripts' / name, os.X_OK))
+
+
+class ProbeTests(unittest.TestCase):
+    def test_sources_parse_on_container_python310(self):
+        for path in (full_probe.__file__, fs.__file__):
+            ast.parse(Path(path).read_text(), feature_version=(3, 10))
+
+    def test_runtime_probe_never_touches_motion_or_effect_topics(self):
+        forbidden = ('/full/set_motor', '/full/cmd_vel_nav', '/full/cmd_vel_smoothed', '/full/cmd_vel_safe',
+                     '/full/execution_lease', '/full/effect_request', '/full/effect_result', '/robot_agent/step_request')
+        self.assertFalse(set(forbidden) & set(full_probe.SAMPLED))
+        source = Path(full_probe.__file__).read_text()
+        for call in ('create_publisher', 'ChangeState', 'NavigateToPose', 'ActionClient', 'verify_localization',
+                     'initialpose', 'import serial'):
+            self.assertFalse(call in source, call)
+        self.assertEqual(source.count('create_subscription('), 1)
+        self.assertEqual(full_probe.NAV2_LIFECYCLE, fs.NAV2)
+
+    def test_process_roles(self):
+        cases = {
+            tuple(LAUNCH_ARGV): 'launch:' + fs.LAUNCH_FILE,
+            tuple(STATIONARY_ARGV): 'launch:hsmibot_stationary.launch.py',
+            ('ros2', 'launch', 'foxglove_bridge', 'foxglove_bridge_launch.xml'): 'launch:foxglove_bridge foxglove_bridge_launch.xml',
+            tuple(FOXGLOVE_ARGV): 'foxglove_bridge',
+            tuple(CHILDREN[2]): 'rrc', tuple(CHILDREN[3]): 'motor_bridge', tuple(CHILDREN[4]): 'effects_agent',
+            ('/home/ubuntu/ros2_ws/vision/.venv/bin/python', '-u', '/home/ubuntu/ros2_ws/vision/scripts/infer_person_server.py'): 'vision',
+            ('python3', '-B', '-m', 'robot_mqtt_gateway.full_runtime', '--run-full-navigation'): 'gateway',
+            ('ros2', 'run', 'robot_agent', 'robot_agent_node'): 'agent',
+            ('/opt/ros/humble/lib/some_pkg/some_node', '--ros-args'): 'ros_node:some_node',
+            ('/usr/bin/python3', '/opt/ros/humble/bin/_ros2_daemon', '--rmw-implementation', 'rmw_fastrtps_cpp'): None,
+            ('python3', '-B', '-', 'runtime', '6.0'): None,
+            ('bash',): None, ('sleep', 'infinity'): None,
+        }
+        for argv, role in cases.items():
+            with self.subTest(argv=argv):
+                self.assertEqual(fs.process_role(list(argv)), role)
+
+    def test_proc_snapshot_skips_zombies_kernel_threads_and_self(self):
+        with tempfile.TemporaryDirectory() as root:
+            def add(pid, stat, cmdline):
+                os.mkdir(os.path.join(root, str(pid)))
+                Path(root, str(pid), 'stat').write_text(stat)
+                Path(root, str(pid), 'cmdline').write_bytes(cmdline)
+            tail = ' '.join(['0'] * 15) + ' 4242 0 0'  # fields 7..21, then starttime (22)
+            add(10, '10 (ros2 (launch)) S 1 10 10 ' + tail, b'ros2\0launch\0x.launch.py\0')
+            add(11, '11 (z) Z 10 10 10 ' + tail, b'')
+            add(12, '12 (kthreadd) S 2 0 0 ' + tail, b'')
+            add(os.getpid(), '%d (python) S 1 1 1 %s' % (os.getpid(), tail), b'python3\0')
+            os.mkdir(os.path.join(root, 'self'))
+            rows = full_probe.processes(root)['processes']
+        self.assertEqual(rows, [dict(pid=10, ppid=1, pgid=10, sid=10, ticks=4242, argv=['ros2', 'launch', 'x.launch.py'])])
+
+    def test_footprint_zones_and_pinned_map_match_the_committed_configuration(self):
+        import yaml
+        params = yaml.safe_load((ROOT / 'ros2_ws/src/navigation/config/nav2_params.yaml').read_text())
+        monitor = params['collision_monitor']['ros__parameters']
+        for zone, (x, y) in full_probe.ZONES.items():
+            self.assertEqual(monitor[zone]['points'], [x, y, x, -y, -x, -y, -x, y])
+            self.assertAlmostEqual(x - 0.15, y - 0.125)  # same margin on every side of 0.30 x 0.25 m
+        active = json.loads((ROOT / 'ros2_ws/src/navigation/config/active-map.json').read_text())
+        self.assertEqual(active['active_map']['map_name'], fs.EXPECTED_MAP)
+        from robot_agent import start_pose
+        self.assertEqual(start_pose.OFFICIAL_MAP, fs.EXPECTED_MAP)
+
+    def test_preflight_reports_failures_without_raising_off_robot(self):
+        path = list(sys.path)
+        self.addCleanup(setattr, sys, 'path', path)
+        checks = full_probe.preflight(fs.EXPECTED_MAP)['checks']
+        self.assertEqual([c['code'] for c in checks], [
+            'ROS_HUMBLE', 'NO_TMP_OVERLAY', 'LAUNCH_FILES', 'ROS_PACKAGES', 'RF2O_ROBUST_INSTALLED',
+            'COLLISION_MONITOR_HUMBLE', 'FOOTPRINT_ZONES', 'MAP_AND_START', 'VISION_MODELS', 'DEVICES'])
+        rows = {c['code']: c for c in checks}
+        for code in ('LAUNCH_FILES', 'RF2O_ROBUST_INSTALLED', 'MAP_AND_START', 'VISION_MODELS'):
+            self.assertFalse(rows[code]['ok'])
+        self.assertTrue(all(type(c['ok']) is bool and len(c['detail']) <= 200 for c in checks))
+
+    def test_rf2o_robust_needs_both_markers_a_workspace_prefix_and_a_build_newer_than_source(self):
+        with tempfile.TemporaryDirectory() as ws:
+            install = Path(ws, 'install/rf2o_laser_odometry')
+            binary = install / 'lib/rf2o_laser_odometry/rf2o_laser_odometry_node'
+            binary.parent.mkdir(parents=True)
+            root = Path(ws, 'src/rf2o_laser_odometry')
+            sources = (root / 'src/ScanPreprocessor.cpp', root / 'CMakeLists.txt',
+                       root / 'include/rf2o_laser_odometry/ScanPreprocessor.hpp')
+            now = time.time()
+            for source in sources:
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text('source')
+                os.utime(source, (now, now))
+            prefix = [str(install)]
+            packages = types.ModuleType('ament_index_python.packages')
+            packages.PackageNotFoundError = LookupError
+            packages.get_package_prefix = lambda _name: prefix[0]
+
+            def missing_share(name):
+                raise LookupError(name)
+            packages.get_package_share_directory = missing_share
+
+            def rf2o(content, offset):
+                binary.write_bytes(content)
+                os.utime(binary, (now + offset, now + offset))
+                with mock.patch.object(full_probe, 'WS', ws), mock.patch.object(sys, 'path', list(sys.path)), \
+                        mock.patch.dict(sys.modules, {'ament_index_python': types.ModuleType('ament_index_python'),
+                                                      'ament_index_python.packages': packages}):
+                    checks = {c['code']: c for c in full_probe.preflight(fs.EXPECTED_MAP)['checks']}
+                return checks['RF2O_ROBUST_INSTALLED']
+            robust = b'\0rf2o\0normalized_beams\0INSUFFICIENT_VALID_SCAN_COVERAGE\0'
+            self.assertTrue(rf2o(robust, 60)['ok'])
+            result = rf2o(b'\0normalized_beams\0', 60)
+            self.assertFalse(result['ok'])
+            self.assertIn('lacks INSUFFICIENT_VALID_SCAN_COVERAGE', result['detail'])
+            self.assertFalse(rf2o(b'legacy rf2o node', 60)['ok'])
+            result = rf2o(robust, -60)
+            self.assertFalse(result['ok'])
+            self.assertIn('OLDER than RF2O source', result['detail'])
+            prefix[0] = '/tmp/rf2o-robust-install/rf2o_laser_odometry'
+            result = rf2o(robust, 60)
+            self.assertFalse(result['ok'])
+            self.assertIn('prefix /tmp/', result['detail'])
+
+    def test_unknown_probe_mode_is_usage_error(self):
+        with mock.patch('sys.stdout', io.StringIO()):
+            self.assertEqual(full_probe.main(['probe', 'reset']), 64)
+
+
+class RrcStartupTests(unittest.TestCase):
+    """FULL must not write servo frames at RRC startup; legacy behaviour is unchanged."""
+
+    def construct(self, full):
+        writes = []
+
+        class Board:
+            def __getattr__(self, name):
+                return lambda *args: writes.append(name)
+
+        class Node:
+            def __init__(self, _name):
+                pass
+
+            def declare_parameter(self, _name, _value):
+                return None
+
+            def get_parameter(self, name):
+                return types.SimpleNamespace(value=full if name == 'full_navigation_only' else 'imu_link')
+
+            def __getattr__(self, name):
+                return lambda *args, **kwargs: mock.Mock()
+
+        modules = {}
+        for name, attributes in {
+            'rclpy': dict(init=lambda *a: None), 'rclpy.node': dict(Node=Node),
+            'std_srvs': {}, 'std_srvs.srv': dict(Trigger=object),
+            'sensor_msgs': {}, 'sensor_msgs.msg': dict(Imu=object, Joy=object),
+            'std_msgs': {}, 'std_msgs.msg': dict(UInt16=object, Bool=object),
+            'ros_robot_controller.ros_robot_controller_sdk': dict(Board=Board, PacketReportKeyEvents=object),
+            'ros_robot_controller_msgs': {},
+            'ros_robot_controller_msgs.srv': dict(GetBusServoState=object, GetPWMServoState=object),
+            'ros_robot_controller_msgs.msg': {n: object for n in (
+                'ButtonState', 'BuzzerState', 'MotorsState', 'BusServoState', 'LedState', 'SetBusServoState',
+                'ServosPosition', 'SetPWMServoState', 'Sbus', 'OLEDState', 'RGBStates', 'PWMServoState')},
+        }.items():
+            module = types.ModuleType(name)
+            module.__dict__.update(attributes)
+            modules[name] = module
+        path = ROOT / 'ros2_ws/src/driver/ros_robot_controller/ros_robot_controller/ros_robot_controller_node.py'
+        with mock.patch.dict(sys.modules, modules):
+            spec = importlib.util.spec_from_file_location('rrc_node_under_test', path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            with mock.patch.object(module.RosRobotController, 'load_servo_offsets') as offsets:
+                node = module.RosRobotController('ros_robot_controller')
+                node.running = False
+                node.stop_motors()
+        return offsets.called, writes
+
+    def test_full_mode_skips_servo_offsets_and_still_zeroes_motors(self):
+        offsets, writes = self.construct(full=True)
+        self.assertFalse(offsets)
+        self.assertIn('set_motor_speed', writes)
+        self.assertNotIn('pwm_servo_set_offset', writes)
+
+    def test_legacy_mode_keeps_servo_offset_initialization(self):
+        offsets, writes = self.construct(full=False)
+        self.assertTrue(offsets)
+        self.assertIn('set_motor_speed', writes)
+
+
+if __name__ == '__main__':
+    unittest.main()

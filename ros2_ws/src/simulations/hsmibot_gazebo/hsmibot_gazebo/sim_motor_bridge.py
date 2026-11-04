@@ -1,7 +1,7 @@
 """FULL motor lease/gate for simulation. Same NavigationGate as the real bridge.
 
 open_loop:=true (Phase 2 terminal tests) follows /cmd_vel_sim without a lease.
-full:=true follows /full/cmd_vel_smoothed and the 50 ms lease, like the Pi.
+open_loop:=false follows /full/cmd_vel_safe and the FULL lease, like the Pi.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import time
 
 from controller.mecanum import MecanumChassis
 from controller.navigation_gate import NavigationGate
+from controller.scan_safety import ScanSafety
 
 
 def one_owner(node, topic, name, subscriptions=False):
@@ -24,8 +25,12 @@ def main(args=None) -> None:
     import rclpy
     from geometry_msgs.msg import Twist
     from rclpy.node import Node
+    from rclpy.qos import qos_profile_sensor_data
+    from rclpy.time import Time
     from ros_robot_controller_msgs.msg import MotorsState
+    from sensor_msgs.msg import LaserScan
     from std_msgs.msg import String
+    from tf2_ros import Buffer, TransformListener
 
     rclpy.init(args=args)
     node = Node('sim_motor_bridge', enable_rosout=False, start_parameter_services=False)
@@ -44,13 +49,35 @@ def main(args=None) -> None:
         body.publish(twist)
 
     gate = NavigationGate(send)
+    scan = tf_buffer = tf_listener = None
+    if not open_loop:
+        scan = ScanSafety()
+        tf_buffer = Buffer()
+        tf_listener = TransformListener(tf_buffer, node, spin_thread=False)
+
+    def ros_seconds():
+        return node.get_clock().now().nanoseconds / 1e9
+
+    def transforms_ready():
+        try:
+            tf_buffer.lookup_transform('base_footprint', scan.frame, Time.from_msg(scan.stamp))
+            odom = tf_buffer.lookup_transform('odom', 'base_footprint', Time())
+            return scan.stamp_fresh(odom.header.stamp, ros_seconds())
+        except Exception:
+            return False
 
     def ready():
         if open_loop:
             return True
         try:
-            return (one_owner(node, '/full/execution_lease', 'robot_mqtt_gateway_full') and
+            nodes = node.get_node_names_and_namespaces()
+            return (nodes.count(('collision_monitor', '/')) == 1 and
+                    scan.fresh(time.monotonic(), ros_seconds()) and transforms_ready() and
+                    one_owner(node, '/full/execution_lease', 'robot_mqtt_gateway_full') and
                     one_owner(node, '/full/cmd_vel_smoothed', 'velocity_smoother') and
+                    one_owner(node, '/full/cmd_vel_smoothed', 'collision_monitor', True) and
+                    one_owner(node, '/full/cmd_vel_safe', 'collision_monitor') and
+                    one_owner(node, '/full/cmd_vel_safe', 'sim_motor_bridge', True) and
                     one_owner(node, '/full/set_motor', 'sim_motor_bridge') and
                     one_owner(node, '/full/set_motor', 'sim_rrc', True))
         except Exception:
@@ -92,8 +119,10 @@ def main(args=None) -> None:
     if open_loop:
         node.create_subscription(Twist, '/cmd_vel_sim', velocity_open, 1)
     else:
+        node.create_subscription(LaserScan, '/scan_raw',
+                                 lambda msg: scan.observe(msg, time.monotonic()), qos_profile_sensor_data)
         node.create_subscription(String, '/full/execution_lease', lease, 1)
-        node.create_subscription(Twist, '/full/cmd_vel_smoothed', velocity_full, 1)
+        node.create_subscription(Twist, '/full/cmd_vel_safe', velocity_full, 1)
     node.create_timer(0.05, tick)
     try:
         while rclpy.ok():
@@ -102,6 +131,8 @@ def main(args=None) -> None:
         pass
     finally:
         gate.disarm()
+        if tf_listener is not None:
+            tf_listener.unregister()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

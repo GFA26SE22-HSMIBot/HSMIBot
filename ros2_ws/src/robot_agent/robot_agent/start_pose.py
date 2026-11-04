@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import re
 
-OFFICIAL_MAP = 'map_classroom_3_20261023.yaml'
+OFFICIAL_MAP = 'map_apartment_20261104.yaml'
 DEFAULT_ROS_ROOT = '/home/ubuntu/ros2_ws'
 NAV_ROOT = Path(DEFAULT_ROS_ROOT) / 'src/navigation'
 MAP_ROOT = Path(DEFAULT_ROS_ROOT) / 'src/slam/maps'

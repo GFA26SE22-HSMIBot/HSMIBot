@@ -29,7 +29,8 @@ ROOT = Path(__file__).resolve().parents[2]
 NAV = ROOT / 'ros2_ws/src/navigation'
 NAMES = ['map_server', 'amcl', 'lifecycle_manager_localization', 'controller_server',
          'smoother_server', 'planner_server', 'behavior_server', 'bt_navigator',
-         'waypoint_follower', 'velocity_smoother', 'lifecycle_manager_navigation']
+         'waypoint_follower', 'velocity_smoother', 'collision_monitor',
+         'lifecycle_manager_navigation']
 
 
 @unittest.skipUnless(HUMBLE, 'BLOCKED: real ROS 2 Humble launch/message packages unavailable')
@@ -55,10 +56,10 @@ class HumbleLaunchTests(unittest.IsolatedAsyncioTestCase):
     def params(request):
         return {p.name:p.value for p in request.parameters}
 
-    def test_real_humble_converts_all_eleven_unique_descriptions(self):
+    def test_real_humble_converts_all_full_descriptions(self):
         requests = self.requests()
         self.assertEqual([r.node_name for r in requests], NAMES)
-        self.assertEqual(len({(r.package_name,r.plugin_name,r.node_name) for r in requests}), 11)
+        self.assertEqual(len({(r.package_name,r.plugin_name,r.node_name) for r in requests}), len(NAMES))
         self.assertTrue(all(r.node_namespace in ('', '/') for r in requests))
         self.assertEqual([self.source['LoadNav2Components']._name(r) for r in requests], ['/' + n for n in NAMES])
         self.assertTrue(all(r.package_name.startswith('nav2_') for r in requests))
@@ -79,11 +80,13 @@ class HumbleLaunchTests(unittest.IsolatedAsyncioTestCase):
         for name in ('controller_server','behavior_server'):
             self.assertIn('cmd_vel:=/full/cmd_vel_nav', requests[name].remap_rules)
         self.assertIn('cmd_vel_smoothed:=/full/cmd_vel_smoothed', requests['velocity_smoother'].remap_rules)
+        self.assertEqual(requests['collision_monitor'].package_name, 'nav2_collision_monitor')
+        self.assertEqual(requests['collision_monitor'].plugin_name, 'nav2_collision_monitor::CollisionMonitor')
         self.assertIn('navigate_to_pose:=/full/navigate_to_pose', requests['bt_navigator'].remap_rules)
         self.assertIn('speed_limit:=/full/speed_limit', requests['controller_server'].remap_rules)
 
     def test_standalone_child_launches_still_build_their_existing_loaders(self):
-        for filename, count in (('localization.launch.py',3), ('navigation_base.launch.py',8)):
+        for filename, count in (('localization.launch.py',3), ('navigation_base.launch.py',9)):
             with patch.dict(os.environ, need_compile='True'), \
                     patch('ament_index_python.packages.get_package_share_directory',return_value=str(NAV)):
                 child=runpy.run_path(str(NAV/'launch/include'/filename))
