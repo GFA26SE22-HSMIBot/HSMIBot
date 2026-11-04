@@ -38,6 +38,9 @@ The live `ops/bringup/robot-up` (also installed as `/usr/local/bin/robot-up`) ac
 Any argument, including `--minimal` or `--help`, is rejected on stderr with exit **64** before any
 bringup command runs. Calling it without arguments keeps the existing FULL startup sequence.
 The separate `scripts/robot-up --minimal` remains an **offline plan only**; it never starts runtime.
+The repository CLI `scripts/robot-up --approve-live` (FULL default) is the attended alternative to this boot
+service; the two refuse each other (shared launch PID file, `hsmibot-robot.service` check). See
+[docs/full-bringup.md](../../docs/full-bringup.md).
 
 ## Install on the Pi (once)
 

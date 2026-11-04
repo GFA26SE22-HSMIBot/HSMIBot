@@ -61,7 +61,9 @@ class RosRobotController(Node):
         self.create_subscription(RGBStates, '~/set_rgb', self.set_rgb_states, 10)
 
         # 加载并设置舵机偏移量从 YAML 文件
-        self.load_servo_offsets()
+        # FULL commands no servo; startup must not write unsolicited servo frames to the board.
+        if not self.full_navigation_only:
+            self.load_servo_offsets()
 
         # 初始化电机速度
         self.motor_watchdog.stop()
