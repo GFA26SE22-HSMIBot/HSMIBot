@@ -5,7 +5,7 @@ default profile; `--minimal` keeps the SB-01 offline plan and starts nothing.
 
 ```bash
 ./scripts/robot-up                 # read-only preflight, then "OPERATOR_APPROVAL_REQUIRED"
-./scripts/robot-up --approve-live  # start the managed FULL session
+./scripts/robot-up --approve-live  # attended start; robot must be on the measured START mark/heading
 ./scripts/robot-status [--json]    # read-only runtime state
 ./scripts/robot-down               # stop only what robot-up started
 ```
@@ -16,13 +16,19 @@ default profile; `--minimal` keeps the SB-01 offline plan and starts nothing.
    stopped**; the session then owns it and `robot-down` stops it again. A running container is used, never owned.
 2. `hsmibot_full.launch.py` inside it (`docker exec -d … setsid`, ROS domain 0 / Fast DDS like the Gateway):
    static TF, LiDAR, Aurora930 camera + Vision Worker, RF2O, EKF, Nav2 with the pinned map
-   `map_apartment_20261104` and AMCL seeded from START (`start_pose:=auto`), Collision Monitor, RRC with its
-   watchdog, the motor bridge (DISARMED) and `robot_agent_effects`. Log: `/tmp/hsmibot-full/launch.log` inside
+   `map_apartment_20261104` and AMCL seeded from START (`start_pose:=auto`), Collision Monitor, RRC Lite
+   (`full_navigation_only:=true`) with its
+   watchdog, the motor bridge (`READY_IDLE`, zero output) and `robot_agent_effects`. Log:
+   `/tmp/hsmibot-full/launch.log` inside
    the container. The launch PID is also written to `/tmp/hsmibot-full-launch.pid`, the file the systemd path
    (`ops/bringup/hsmibot-launch.sh`) checks, so the two paths refuse each other.
 3. After local readiness, the **existing** containers `hsmibot-full-gateway` and `hsmibot-robot-telemetry`
    (`docker start`; created once with `ops/bringup/hsmibot-containers.sh create`). No container, Broker or
    credential is created or changed; the Broker stays on the VPS.
+4. The attended command waits for the Gateway's current `START_POSE_CONFIGURED`, ACTIVE AMCL, fresh scan,
+   single AMCL pose owner and fresh `map → base_footprint` evidence, then attempts the existing in-memory
+   localization confirmation during the bounded startup window. It never publishes `/initialpose`. A rejection leaves the stack running
+   at zero in `MOTION_BLOCKED`; it never falls through to navigation.
 
 Roles: the FULL Gateway (`/robot_mqtt_gateway_full`, own container) is the only MQTT client and hosts the
 navigation executor (`/robot_agent_nav2_adapter`) and the 50 ms motor lease. `robot_agent_effects` (ROS
@@ -30,11 +36,13 @@ container) executes only non-motion effects (READ_ENVIRONMENT, ANALYZE_VISION, P
 `/full/effect_request`; it has no MQTT connection. The normal Robot Agent, the WAIT-only Agent and any
 legacy Gateway must not run; their nodes make FULL fail.
 
-Never done by the CLI: publishing goals or velocities, `/initialpose`, lifecycle transitions,
-`/full/verify_localization`, edits to authority/START/map/journal/secrets. RRC in FULL
+Never done by the CLI: publishing goals or velocities, `/initialpose`, lifecycle transitions, edits to
+authority/START/map/journal/secrets or creating an execution lease. The sole mutating ROS call is the
+session-local localization confirmation described above, and only after `--approve-live`. RRC in FULL
 (`full_navigation_only:=true`) no longer writes PWM-servo offsets at startup; it still sends motor zero and
-runs its 350 ms watchdog. Motion still needs the operator's localization confirmation, a Backend Mission,
-the Gateway lease, Collision Monitor and connected motor power.
+runs its 350 ms watchdog. Motor power may already be connected; no software claim is made that physical
+power can be cut. Motion still needs the approved current localization, a Backend Mission, the Gateway lease
+and Collision Monitor. There is no separate terminal ARM command in the normal Mission path.
 
 Optional private env for the effects node (media upload, live stream): `/etc/hsmibot-full/effects.env`,
 regular file, mode 600, readable by the operator. Docker reads it (`--env-file`); the CLI never reads it.
@@ -42,10 +50,13 @@ Absent means CAPTURE_MEDIA upload and the live stream are off.
 
 ## Preflight (nothing starts if any check fails)
 
-Host: Docker reachable; ROS container present; Gateway container present; no running
+Host: Docker reachable; ROS container, Gateway container and telemetry container present; no running
 `hsmibot-full-gateway`/`hsmibot-robot-telemetry`/C8/legacy/mock/Foxglove container not owned by a session;
 `hsmibot-robot.service` not active; no live `robot-stationary` owner; effects env private if present; the
-Gateway mounts the same checkout as the ROS container.
+Gateway mounts the same checkout as the ROS container. Preflight requires exact read-only mounts for the
+Gateway and Agent sources, `navigation/config` (including `active-map.json` and the site
+`start-pose.json`), the registered maps, Gateway config, authority review, password, Fast DDS profile and
+Broker CA; the persistent journal must be the sole read-write mount at `/var/lib/hsmibot-mqtt`.
 Inside the ROS container: **no robot runtime process at all** (any `ros2 launch`, Foxglove/rosbridge, LiDAR,
 RF2O, EKF, Nav2, camera, vision, RRC, bridge, Gateway, Agent or other `--ros-args` node);
 ROS Humble; no `/tmp` entry in the ament/Python/library paths; launch files; required packages; RF2O resolved
@@ -70,9 +81,9 @@ Checked in this order; the first match wins.
 | `UNVERIFIED` | 3 | Evidence missing: Docker, process scan, ROS graph probe, `systemctl` or container logs failed. Never reported as stopped or ready |
 | `DEGRADED` | 2 | Navigation core up; camera, vision, effects or telemetry not working |
 | `LOCAL_READY` | 1 | Local robot ready; Gateway not reporting or not connected to the Broker |
-| `MOTION_BLOCKED` | 1 | Backend can run non-motion Missions; navigation blocked (normally localization not yet confirmed) |
+| `MOTION_BLOCKED` | 1 | Gateway is up, but START/localization or exact motion ownership is not verified; navigation is refused |
 | `EXECUTING` | 0 | Gateway reports an active execution; the bridge is ARMED only under its lease |
-| `WAITING_BACKEND` | 0 | All FULL parts up, Gateway on MQTT, localization confirmed; stationary, DISARMED |
+| `WAITING_BACKEND` | 0 | All FULL parts up, Gateway on MQTT, localization confirmed; stationary, `READY_IDLE`, zero output |
 
 Core = container, launch, LiDAR, RF2O/EKF + odom TF, 10 Nav2 lifecycle nodes active, RRC + bridge with fresh
 `/full/motor_status` (`execution=null` unless the Gateway reports an active execution), no duplicate/legacy
@@ -90,6 +101,11 @@ ownership: `/full/cmd_vel_nav` (controller/behavior server → velocity_smoother
 unobserved endpoints block motion. These are read by graph introspection; the probe never subscribes to
 `/full/set_motor`, `/full/cmd_vel_*`, `/full/execution_lease` or the effect topics, and keeps only the status
 field of vision results.
+
+`robot-status` has separate `start_config`, `localization`, `gateway` and `motion_gate` rows. Consequently
+`START_POSE_UNCONFIGURED`/`START_POSE_INVALID` or an invalid active-map/hash is not confused with AMCL that
+is merely unverified; a silent/disconnected Gateway is `LOCAL_READY`, while a fully ready idle robot is
+`WAITING_BACKEND`.
 
 `robot-up` exits 0 at `WAITING_BACKEND`/`MOTION_BLOCKED`/`EXECUTING`, 1 at `LOCAL_READY`/`DEGRADED` or
 `UNVERIFIED` caused only by unreadable Gateway/telemetry logs (session kept), 2 when refused (nothing started)
@@ -125,12 +141,35 @@ After a Pi reboot the record is gone (it lives in `/tmp`) and Docker restarts th
    `docker exec -u ubuntu -w /home/ubuntu/ros2_ws gfa26se22-hsmibot-ros bash -c 'source /opt/ros/humble/setup.bash && colcon build --packages-select rf2o_laser_odometry'`
    (or start the container first with `./start_hsmibot.sh`; stop it again before step 4 if you want the session
    to own it).
-4. Motor power physically disconnected. `./scripts/robot-up` → `PREFLIGHT_PASS`, fix every blocker.
-5. `./scripts/robot-up --approve-live` → expect `MOTION_BLOCKED` with `localization FAIL … LOCALIZATION_UNVERIFIED`.
-6. `./scripts/robot-status`; inspect the motion chain read-only (`ops/mqtt/FULL-COLLISION-MONITOR.md`).
-7. Physical START check and localization confirmation exactly as in `ops/bringup/README.md` (steps 9–10);
-   `robot-status` → `WAITING_BACKEND`. Motor power and Backend Missions follow the existing approval.
-8. `./scripts/robot-down` → `ROBOT_DOWN`, then `robot-status` → `STOPPED`.
+4. Install the site-measured, Git-ignored `ros2_ws/src/navigation/config/start-pose.json`; copy only the
+   schema from the example. Do not use `(1.2, -2.3, 0)` as a real pose. Recreate the stopped Gateway if its
+   old container lacks the required config/map mounts.
+5. Put the robot exactly on that START mark and heading. Motor power may remain connected. Run
+   `./scripts/robot-up` first for read-only preflight and fix every blocker.
+6. Run the one live command: `./scripts/robot-up --approve-live`. Expect `WAITING_BACKEND`, a
+   `LOCALIZATION_CONFIRM_ACCEPTED` line, and `motor_chain OK … READY_IDLE; zero output`. If it reports
+   `MOTION_BLOCKED`, do not send navigation; inspect `start_config`, `localization`, `gateway` and TF/scan.
+7. `./scripts/robot-status`; inspect the exact velocity ownership and Collision Monitor read-only
+   (`ops/mqtt/FULL-COLLISION-MONITOR.md`). No terminal ARM or second localization command is required.
+8. Send one bounded Backend `MOVE_TO_POINT` to a nearby reviewed FREE point. Verify `EXECUTING`, automatic
+   lease activation, stop at goal, `STEP_RESULT`, then return to `WAITING_BACKEND`. This is a Pi acceptance
+   test, not performed on macOS.
+9. `./scripts/robot-down` → `ROBOT_DOWN`, then `robot-status` → `STOPPED`.
+
+## Pi build (does not start ROS or devices)
+
+Run inside the stopped retained ROS container after updating the checkout:
+
+```bash
+docker exec -u ubuntu -w /home/ubuntu/ros2_ws gfa26se22-hsmibot-ros bash -lc \
+  'source /opt/ros/humble/setup.bash && colcon build --symlink-install --packages-select \
+   rf2o_laser_odometry bringup navigation robot_agent robot_mqtt_gateway controller ros_robot_controller'
+```
+
+If `navigation` is not a colcon package in the installed workspace, omit only that name; its launch/config
+files are consumed directly from the bind mount. Recreate the stopped Gateway with
+`ops/bringup/hsmibot-containers.sh create` only when mount/image inspection shows it is stale; preserve the
+existing private config and journal directory.
 
 ## Offline verification
 
@@ -139,5 +178,7 @@ PYTHONPATH=ops:ops/tests:ros2_ws/src/robot_agent:ros2_ws/src/driver/ros_robot_co
   python3 -m pytest -q ops/tests/test_full_session.py
 ```
 
-A fake Docker host covers preflight/conflicts, startup order, readiness, duplicates, rollback, status states,
-shutdown escalation and the RRC startup fence. It is not evidence of a live Pi run.
+A fake Docker host covers exact Gateway mounts, attended localization confirmation/rejection,
+preflight/conflicts, startup order, readiness, duplicates, rollback, status states, shutdown escalation and
+the RRC startup fence. Gateway tests separately cover MOVE_TO_POINT dispatch, automatic lease renewal,
+cancellation, watchdog zero and STEP_RESULT. None of this is evidence of a live Pi run.
