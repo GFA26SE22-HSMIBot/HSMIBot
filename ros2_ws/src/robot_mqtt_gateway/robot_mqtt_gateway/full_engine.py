@@ -9,6 +9,7 @@ next Mission clears the latch once Nav2 is idle.
 """
 
 import json
+from datetime import datetime, timezone
 
 from robot_mqtt_gateway import full_protocol
 from robot_mqtt_gateway.engine import Engine
@@ -65,6 +66,24 @@ class FullEngine(Engine):
                     type=command['stepType'], action=command['action'], params=params)
 
     def receive(self, topic, raw, qos, retained, epoch):
+        if topic == self.topics['TELEOP']:
+            if self.closed or not self.transport.active(epoch):
+                raise Rejected('STALE_MQTT_CONNECTION')
+            if qos != 1 or retained:
+                raise Rejected('QOS_OR_RETAIN_REJECTED')
+            value = None
+            try:
+                value = full_protocol.validate_teleop(decode(raw), self.now())
+                moving = value['linear']['x'] != 0 or value['angular']['z'] != 0
+                if moving and (not self.authority.permits() or not self.clock_consistent()):
+                    raise Rejected('EXECUTION_AUTHORITY_OR_CLOCK_LOST')
+                status = self.ros.teleop(value)
+                self._teleop_ack(value, True, status)
+            except Rejected as exc:
+                if isinstance(value, dict):
+                    self._teleop_ack(value, False, exc.args[0])
+                raise
+            return
         if topic == self.topics['COMMAND']:
             envelope = decode(raw, limit=full_protocol.WORKFLOW_MAX_BYTES)
             if envelope.get('type') == 'WORKFLOW':
@@ -73,6 +92,12 @@ class FullEngine(Engine):
                     self.receive_one(topic, canonical(command), qos, retained, epoch)
                 return
         self.receive_one(topic, raw, qos, retained, epoch)
+
+    def _teleop_ack(self, value, accepted, status):
+        ack = dict(schemaVersion=2, type='TELEOP_ACK', robotId='hsmibot',
+                   sessionId=value['sessionId'], sequence=value['sequence'], accepted=accepted,
+                   status=status, acceptedAt=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))
+        self.transport.publish(self.topics['TELEOP_ACK'], full_protocol.canonical(ack))
 
     def receive_one(self, topic, raw, qos, retained, epoch):
         self.fence_pending()
@@ -163,6 +188,7 @@ class FullEngine(Engine):
                                                 status='FAILED', output={}, error='INVALID_EFFECT_RESULT'))
 
     def tick(self):
+        self.ros.teleop_tick()
         if not self.journal.rows('RECEIVED', 'IN_FLIGHT'):
             # Clock jumps (e.g. NTP stepping after boot) only matter during an execution: re-anchor while idle.
             self.clock_origin = (self.clock(), self.monotonic())
@@ -185,4 +211,5 @@ class FullEngine(Engine):
 
     def close(self):
         self.closed = True
+        self.ros.stop_teleop()
         self.ros.stop(None, fault=True)

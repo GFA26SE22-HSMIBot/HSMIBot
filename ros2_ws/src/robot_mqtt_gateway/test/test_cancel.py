@@ -243,7 +243,8 @@ class FullRosCancelTests(unittest.TestCase):
 class SubscriptionTests(unittest.TestCase):
     def test_only_full_profile_subscribes_to_cancels(self):
         self.assertEqual(MqttTransport.SUBSCRIPTIONS, ('COMMAND', 'RESULT_ACK'))
-        self.assertEqual(FullMqttTransport.SUBSCRIPTIONS, ('COMMAND', 'RESULT_ACK', 'CANCEL', 'CONFIG_SYNC'))
+        self.assertEqual(FullMqttTransport.SUBSCRIPTIONS,
+                         ('COMMAND', 'RESULT_ACK', 'CANCEL', 'TELEOP', 'CONFIG_SYNC'))
 
     def test_cancel_delivery_needs_no_message_expiry_property(self):
         transport = FullMqttTransport.__new__(FullMqttTransport)
@@ -259,7 +260,7 @@ class SubscriptionTests(unittest.TestCase):
         transport.on_subscribe(client, None, 7, granted, None)
         self.assertFalse(transport.ready)
         client.disconnect.assert_called_once()
-        transport.on_subscribe(client, None, 7, granted + [SimpleNamespace(value=1)] * 2, None)
+        transport.on_subscribe(client, None, 7, granted + [SimpleNamespace(value=1)] * 3, None)
         self.assertTrue(transport.ready)
 
 

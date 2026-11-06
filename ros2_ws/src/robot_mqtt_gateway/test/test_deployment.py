@@ -108,10 +108,12 @@ class DeploymentTests(unittest.TestCase):
         root='hsmibot/v2/robots/hsmibot/'
         self.assertEqual(set(grants),{'hsmibot-robot','hsmibot-backend-active','hsmibot-robot-telemetry'})
         self.assertEqual(grants['hsmibot-robot'],{('read',root+'commands'),('read',root+'result-acks'),
-            ('read',root+'cancels'),('read',root+'config-sync/requests'),('write',root+'command-acks'),('write',root+'step-results')})
+            ('read',root+'cancels'),('read',root+'teleop'),('read',root+'config-sync/requests'),
+            ('write',root+'command-acks'),('write',root+'step-results'),('write',root+'teleop-acks')})
         self.assertEqual(grants['hsmibot-backend-active'],{('write',root+'commands'),('write',root+'result-acks'),
-            ('write',root+'cancels'),('write',root+'config-sync/requests'),('read',root+'command-acks'),('read',root+'step-results'),
-            ('read',root+'telemetry')})
+            ('write',root+'cancels'),('write',root+'teleop'),('write',root+'config-sync/requests'),
+            ('read',root+'command-acks'),('read',root+'step-results'),('read',root+'telemetry'),
+            ('read',root+'teleop-acks')})
         self.assertEqual(grants['hsmibot-robot-telemetry'],{('write',root+'telemetry')})
 
 class ManualConfigurationDeploymentTests(unittest.TestCase):

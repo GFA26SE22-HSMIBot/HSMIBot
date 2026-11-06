@@ -144,17 +144,42 @@ After a Pi reboot the record is gone (it lives in `/tmp`) and Docker restarts th
 4. Install the site-measured, Git-ignored `ros2_ws/src/navigation/config/start-pose.json`; copy only the
    schema from the example. Do not use `(1.2, -2.3, 0)` as a real pose. Recreate the stopped Gateway if its
    old container lacks the required config/map mounts.
-5. Put the robot exactly on that START mark and heading. Motor power may remain connected. Run
-   `./scripts/robot-up` first for read-only preflight and fix every blocker.
-6. Run the one live command: `./scripts/robot-up --approve-live`. Expect `WAITING_BACKEND`, a
-   `LOCALIZATION_CONFIRM_ACCEPTED` line, and `motor_chain OK … READY_IDLE; zero output`. If it reports
-   `MOTION_BLOCKED`, do not send navigation; inspect `start_config`, `localization`, `gateway` and TF/scan.
+5. Put the robot exactly on that START mark and heading. Motor power may remain connected.
+   `./scripts/robot-up` (no flag) starts every configured subsystem and leaves the robot standing still
+   with navigation blocked (`LOCALIZATION_NOT_ASSERTED`); it never asserts the physical START. Use it to
+   surface blockers with the real stack running, then `./scripts/robot-down`.
+6. Run the one attended live command: `./scripts/robot-up --approve-live`. Only this form asserts the
+   measured START. Expect `WAITING_BACKEND`, a `LOCALIZATION_CONFIRM_ACCEPTED` line, and
+   `motor_chain OK … READY_IDLE; zero output`. If it reports `MOTION_BLOCKED`, do not send navigation;
+   inspect `start_config`, `localization`, `gateway` and TF/scan.
 7. `./scripts/robot-status`; inspect the exact velocity ownership and Collision Monitor read-only
    (`ops/mqtt/FULL-COLLISION-MONITOR.md`). No terminal ARM or second localization command is required.
 8. Send one bounded Backend `MOVE_TO_POINT` to a nearby reviewed FREE point. Verify `EXECUTING`, automatic
    lease activation, stop at goal, `STEP_RESULT`, then return to `WAITING_BACKEND`. This is a Pi acceptance
    test, not performed on macOS.
 9. `./scripts/robot-down` → `ROBOT_DOWN`, then `robot-status` → `STOPPED`.
+
+## Teleop (manual driving) acceptance, after step 8
+
+Teleop and Missions are mutually exclusive, and Teleop uses the same safety path as Nav2:
+Web → Backend `POST /api/houses/{id}/teleop` → MQTT `P/teleop` → Gateway → `/full/cmd_vel_nav` →
+`velocity_smoother` → `collision_monitor` → `/full/cmd_vel_safe` → `minimal_motor_bridge` → RRC.
+
+1. With `WAITING_BACKEND` and no Mission running, hold one Web D-Pad/WASD direction at **0.10 m/s**.
+   The Web client streams at 10 Hz; one admitted sample authorizes motion for 350 ms.
+2. Release the control: the robot must stop immediately (an explicit zero command), and `robot-status`
+   must return to `WAITING_BACKEND`.
+3. Deadman: close the browser tab or pull the network while driving. The robot must stop within ~0.4 s
+   without any further command, and the motor gate must **not** latch a fault — driving must work again
+   once the Web client reconnects.
+4. Arbitration: while a Mission runs, Teleop must be refused (`409 ROBOT_BUSY`); while Teleop is live, a
+   Mission goal must be refused by the Gateway. Confirm only one velocity publisher drives the robot at a
+   time in `robot-status`.
+
+Operational ceiling is `HSMIBOT_MAX_LINEAR_SPEED` (default `0.20`, accepted range `[0.05, 0.5]`). It is read
+independently by the Gateway process and by `minimal_motor_bridge`, so raising it means setting it in **both**
+the Gateway container and the ROS container launch environment; setting it in only one keeps the lower limit.
+Do not raise it above 0.20 before real motor/encoder measurements justify it.
 
 ## Pi build (does not start ROS or devices)
 

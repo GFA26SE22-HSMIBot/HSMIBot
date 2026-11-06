@@ -1,10 +1,11 @@
 """FULL bringup behind scripts/robot-up, robot-status and robot-down (default profile).
 
-robot-up, only with --approve-live and a passing preflight, starts one managed session: the retained
-ROS container (only if it was stopped), hsmibot_full.launch.py inside it, then the existing FULL
-Gateway and telemetry containers. It never creates containers, a Broker or credentials, never edits
-START/map files or sends a goal. The attended --approve-live invocation also confirms the
-already measured START only after the Gateway proves fresh AMCL/LiDAR/TF evidence. The motor bridge is
+robot-up, after a passing preflight, starts one managed session: the retained ROS container (only if it
+was stopped), hsmibot_full.launch.py inside it, then the existing FULL Gateway and telemetry containers.
+It never creates containers, a Broker or credentials, never edits START/map files or sends a goal.
+Starting the subsystems is NOT motion authorization: without --approve-live the session ends with
+navigation blocked. Only the attended --approve-live invocation confirms the already measured START,
+and only after the Gateway proves fresh AMCL/LiDAR/TF evidence. The motor bridge is
 idle at zero and only a Backend Mission through the Gateway lease can drive it. Any robot runtime not
 started by this session is a conflict and nothing is started on top of it. robot-down stops only what
 the session record says it started; robot-status is read-only. --minimal stays the SB-01 offline plan.
@@ -61,7 +62,7 @@ NAV2 = ('map_server', 'amcl', 'controller_server', 'smoother_server', 'planner_s
 # Exact endpoint ownership the Gateway graph_ready() and motor bridge ready() enforce:
 # (publishers, subscribers) as namespace-qualified node names; None = readers not checked.
 OWNERS = {
-    '/full/cmd_vel_nav': (['/behavior_server', '/controller_server'], ['/velocity_smoother']),
+    '/full/cmd_vel_nav': (['/behavior_server', '/controller_server', '/robot_mqtt_gateway_full'], ['/velocity_smoother']),
     '/full/cmd_vel_smoothed': (['/velocity_smoother'], ['/collision_monitor']),
     '/full/cmd_vel_safe': (['/collision_monitor'], ['/minimal_motor_bridge']),
     '/full/set_motor': (['/minimal_motor_bridge'], ['/ros_robot_controller']),
@@ -93,7 +94,8 @@ TELEMETRY_LINE = re.compile(r'TELEMETRY connected=(\S+)')
 EXIT = {'WAITING_BACKEND': 0, 'EXECUTING': 0, 'MOTION_BLOCKED': 1, 'LOCAL_READY': 1, 'DEGRADED': 2,
         'FAILED': 3, 'CONFLICT': 3, 'UNVERIFIED': 3, 'STOPPED': 4}
 HINTS = {
-    'STOPPED': 'nothing running; start with ./scripts/robot-up --approve-live',
+    'STOPPED': 'nothing running; start subsystems with ./scripts/robot-up, or '
+               './scripts/robot-up --approve-live to also assert the measured START',
     'CONFLICT': 'robot runtime not started by robot-up is present; stop it with its own owner '
                 '(robot-stationary down, its Ctrl-C terminal, docker stop NAME); robot-up/down never touch it',
     'FAILED': 'inspect: docker exec %s tail -n 100 %s; then ./scripts/robot-down' % (CONTAINER, LAUNCH_LOG),
@@ -766,19 +768,18 @@ class FullSession:
             self.say('PREFLIGHT_PASS: map %s, START, footprint 0.30x0.25, RF2O Robust, Humble Collision Monitor'
                      % EXPECTED_MAP if running else 'PREFLIGHT_PASS (host); container checks follow its start')
             if not approved:
-                self.say('Would start: %s%s (sensors, camera+vision, Nav2, RRC watchdog, READY_IDLE bridge, '
-                         'effects), then containers %s, %s and confirm measured START from live evidence.'
-                         % ('' if running else 'ROS container, ', LAUNCH_FILE, GATEWAY, TELEMETRY))
-                raise Refused('OPERATOR_APPROVAL_REQUIRED: rerun with --approve-live')
+                self.say('Starting without --approve-live: the measured START is NOT asserted, so navigation '
+                         'stays blocked. Rerun robot-down then ./scripts/robot-up --approve-live when the '
+                         'robot is physically at the measured START.')
             session = dict(schema_version='1.0', profile='full', created_at_utc=_utc_now(),
                            ros_container=dict(id=inventory[CONTAINER]['id'], started_by_session=not running),
                            launch_requested=False, launch=None, containers={})
             self.save(session)
-            return self._start(session, inventory, running, timeout)
+            return self._start(session, inventory, running, timeout, approved)
         finally:
             lock.close()
 
-    def _start(self, session, inventory, running, timeout):
+    def _start(self, session, inventory, running, timeout, approved=False):
         def interrupted(_signum, _frame):
             raise Failed('OPERATOR_INTERRUPTED')
         previous = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
@@ -798,7 +799,11 @@ class FullSession:
             self._start_launch(session)
             local = self._wait_local(session, self.clock() + timeout)
             self._start_containers(session)
-            self._confirm_approved_localization(session)
+            # Subsystems may run unattended; asserting the physical START may not.
+            if approved:
+                self._confirm_approved_localization(session)
+            else:
+                self.say('LOCALIZATION_NOT_ASSERTED: started without --approve-live; navigation remains blocked')
             final = self._wait_backend(session)
             if final['state'] == 'CONFLICT':
                 raise Failed('CONFLICT_DURING_STARTUP: ' + next(
@@ -1135,17 +1140,24 @@ class FullSession:
     def status(self, as_json=False):
         session = self.load()
         result = evaluate(self.observe(session), phase='full')
+        subsystem_ready = not any(row['status'] in ('FAIL', 'UNKNOWN') and row['group'] in ('core', 'extra', 'backend')
+                                  for row in result['rows'])
+        motion_ready = result['state'] in ('WAITING_BACKEND', 'EXECUTING')
         if as_json:
             report = dict(schema_version='1.0', report_kind='full_runtime', profile='full',
                           observed_at_utc=_utc_now(), state=result['state'], exit_code=EXIT[result['state']],
-                          managed_session=session is not None, control_authorized=False, rows=result['rows'])
+                          managed_session=session is not None, subsystem_ready=subsystem_ready,
+                          motion_ready=motion_ready, control_authorized=False, rows=result['rows'])
             print(json.dumps(report, sort_keys=True), file=self.out)
         else:
-            self.render(result)
+            self.render(result, subsystem_ready, motion_ready)
         return EXIT[result['state']]
 
-    def render(self, result):
+    def render(self, result, subsystem_ready=None, motion_ready=None):
         self.say('FULL state: %s' % result['state'])
+        if subsystem_ready is not None:
+            self.say('SUBSYSTEM_READY=%s MOTION_READY=%s' %
+                     (str(subsystem_ready).lower(), str(motion_ready).lower()))
         for row in result['rows']:
             self.say('  %-13s %-4s %s' % (row['name'], row['status'], row['detail']))
         self.say('next: ' + HINTS[result['state']])

@@ -65,12 +65,19 @@ class Transport:
 class Ros:
     def __init__(self):
         self.is_ready, self.requests = True, []
+        self.teleop_ticks = self.teleop_stops = 0
 
     def ready(self):
         return self.is_ready
 
     def idle(self):
         return True
+
+    def teleop_tick(self):
+        self.teleop_ticks += 1
+
+    def stop_teleop(self):
+        self.teleop_stops += 1
 
     def graph_ready(self):
         return self.is_ready
