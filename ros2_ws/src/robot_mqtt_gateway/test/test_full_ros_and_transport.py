@@ -318,7 +318,10 @@ class FullRosTests(unittest.TestCase):
         self.assertEqual(self.teleop_velocities()[-1], (0.0, 0.0))
 
     def test_renewed_teleop_lease_keeps_the_real_motor_gate_armed_without_faulting(self):
-        now = [1000.0]
+        # Derive the simulated clock from the real monotonic: graph_ready() compares it against the
+        # motor bridge's /full/motor_status deadline, so an absolute constant would look stale on a
+        # host whose uptime is shorter than the constant and the safety gate would refuse Teleop.
+        now = [time.monotonic()]
         output = []
         gate = NavigationGate(lambda *v: output.append(v), clock=lambda: now[0])
         start = now[0]
