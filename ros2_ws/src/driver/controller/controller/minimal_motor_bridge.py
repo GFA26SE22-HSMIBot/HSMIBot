@@ -1,6 +1,8 @@
 """Standalone FULL motor bridge with safety-only TF reads and no odometry publisher."""
 
 import json
+import math
+import os
 import signal
 import time
 
@@ -36,7 +38,14 @@ def main(args=None):
     motors = node.create_publisher(MotorsState, '/full/set_motor', 1)
     status = node.create_publisher(String, '/full/motor_status', 1)
     chassis = MecanumChassis()
-    gate = NavigationGate(lambda x, y, z: motors.publish(chassis.set_velocity(x, y, z)))
+    try:
+        max_linear_speed = float(os.environ.get('HSMIBOT_MAX_LINEAR_SPEED', '0.20'))
+    except ValueError as exc:
+        raise RuntimeError('HSMIBOT_MAX_LINEAR_SPEED must be numeric') from exc
+    if not math.isfinite(max_linear_speed) or not 0.05 <= max_linear_speed <= 0.5:
+        raise RuntimeError('HSMIBOT_MAX_LINEAR_SPEED must be in [0.05, 0.5]')
+    gate = NavigationGate(lambda x, y, z: motors.publish(chassis.set_velocity(x, y, z)),
+                          max_linear_speed=max_linear_speed)
     scan = ScanSafety()
     tf_buffer = Buffer()
     tf_listener = TransformListener(tf_buffer, node, spin_thread=False)

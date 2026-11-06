@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""FULL (default): read-only preflight; --approve-live starts the managed session.
+"""FULL (default): starts the managed session after a fail-closed preflight.
+--approve-live additionally asserts the robot is at the measured START, which is what unblocks
+navigation; without it every subsystem still starts and navigation stays blocked.
 --minimal keeps the SB-01 offline plan; nothing starts."""
 
 import sys

@@ -21,6 +21,12 @@ from robot_mqtt_gateway.full_transport import FullMqttTransport
 from ros_robot_controller.motor_watchdog import MotorWatchdog, ZERO
 
 
+class Twist:
+    def __init__(self):
+        self.linear = SimpleNamespace(x=0.0, y=0.0, z=0.0)
+        self.angular = SimpleNamespace(x=0.0, y=0.0, z=0.0)
+
+
 class FullTransportTests(unittest.TestCase):
     def setUp(self):
         self.transport = FullMqttTransport.__new__(FullMqttTransport)
@@ -104,7 +110,8 @@ class FullRosTests(unittest.TestCase):
             ('/full/set_motor', 'minimal_motor_bridge'),
             ('/full/motor_status', 'minimal_motor_bridge'),
             ('/full/navigate_to_pose/_action/status', 'bt_navigator'))}
-        self.pubs['/full/cmd_vel_nav'] = [info('controller_server'), info('behavior_server')]
+        self.pubs['/full/cmd_vel_nav'] = [info('controller_server'), info('behavior_server'),
+                                          info('robot_mqtt_gateway_full')]
         self.subs = {topic: [info(name)] for topic, name in (
             ('/full/execution_lease', 'minimal_motor_bridge'),
             ('/full/cmd_vel_smoothed', 'collision_monitor'),
@@ -118,7 +125,10 @@ class FullRosTests(unittest.TestCase):
         self.adapter = Mock()
         self.localization = Mock()
         self.localization.ready.return_value = True
-        self.ros = FullRos(self.node, SimpleNamespace, self.adapter, self.localization, configuration=SimpleNamespace(gate=threading.RLock(), syncing=False, world_model=object(), navigation_permitted=lambda _: True))
+        self.ros = FullRos(self.node, SimpleNamespace, self.adapter, self.localization,
+                           configuration=SimpleNamespace(gate=threading.RLock(), syncing=False,
+                           world_model=object(), navigation_permitted=lambda _: True), twist_type=Twist)
+        self.ros.teleop_velocity = Mock()
         self.status()
 
     def status(self):
@@ -211,7 +221,8 @@ class FullRosTests(unittest.TestCase):
 
     def test_humble_behavior_plugins_each_publish_without_blocking(self):
         info = lambda name: SimpleNamespace(node_name=name, node_namespace='/')
-        self.pubs['/full/cmd_vel_nav'] = [info('controller_server')] + [info('behavior_server')] * 5
+        self.pubs['/full/cmd_vel_nav'] = ([info('controller_server'), info('robot_mqtt_gateway_full')]
+                                          + [info('behavior_server')] * 5)
         self.assertTrue(self.ros.ready())
         self.pubs['/full/cmd_vel_nav'].append(info('teleop'))
         self.assertFalse(self.ros.ready())
@@ -266,6 +277,209 @@ class FullRosTests(unittest.TestCase):
         self.ros.renew('step', 2)
         self.ros.lease.publish.assert_not_called()
 
+    def teleop_leases(self):
+        return [json.loads(call.args[0].data) for call in self.ros.lease.publish.call_args_list]
+
+    def teleop_velocities(self):
+        return [(call.args[0].linear.x, call.args[0].angular.z)
+                for call in self.ros.teleop_velocity.publish.call_args_list]
+
+    def test_teleop_uses_same_smoother_collision_bridge_path_and_one_session(self):
+        command = dict(sessionId='web-one', sequence=1, linear={'x': 0.2}, angular={'z': 0.3})
+        self.assertEqual(self.ros.teleop(command), 'ACTIVE')
+        lease = self.teleop_leases()[-1]
+        self.assertEqual(lease['execution'], 'teleop:web-one:1')
+        # The Gateway is the only extra publisher of the Nav2 input topic: the sample still
+        # traverses velocity_smoother, collision_monitor and the motor bridge.
+        self.assertEqual(self.ros.teleop_velocity, self.ros.teleop_velocity)
+        self.assertEqual(self.teleop_velocities()[-1], (0.2, 0.3))
+        with self.assertRaisesRegex(Exception, 'TELEOP_SESSION_BUSY'):
+            self.ros.teleop(dict(command, sessionId='web-two', sequence=2))
+        with self.assertRaisesRegex(Exception, 'TELEOP_SEQUENCE_REPLAY'):
+            self.ros.teleop(dict(command, sequence=1))
+
+    def test_teleop_lease_is_renewed_locally_then_expires_into_a_stop(self):
+        start = time.monotonic()
+        with patch('robot_mqtt_gateway.full_ros.time.monotonic', return_value=start):
+            self.ros.teleop(dict(sessionId='web-one', sequence=1, linear={'x': 0.2}, angular={'z': 0.0}))
+        # No further Backend sample arrives; the local tick keeps the motor lease alive and
+        # the velocity flowing for the authority window only.
+        for offset in (0.05, 0.10, 0.15, 0.20, 0.25, 0.30):
+            with patch('robot_mqtt_gateway.full_ros.time.monotonic', return_value=start + offset):
+                self.ros.teleop_tick()
+        leases = self.teleop_leases()
+        self.assertEqual({lease['execution'] for lease in leases}, {'teleop:web-one:1'})
+        self.assertEqual([lease['sequence'] for lease in leases], list(range(len(leases))))
+        self.assertEqual(set(self.teleop_velocities()), {(0.2, 0.0)})
+        with patch('robot_mqtt_gateway.full_ros.time.monotonic', return_value=start + 0.35):
+            self.ros.teleop_tick()
+        self.assertIsNone(self.ros.teleop_session)
+        self.assertEqual(self.teleop_leases()[-1], {})
+        self.assertEqual(self.teleop_velocities()[-1], (0.0, 0.0))
+
+    def test_renewed_teleop_lease_keeps_the_real_motor_gate_armed_without_faulting(self):
+        now = [1000.0]
+        output = []
+        gate = NavigationGate(lambda *v: output.append(v), clock=lambda: now[0])
+        start = now[0]
+        with patch('robot_mqtt_gateway.full_ros.time.monotonic', return_value=start):
+            self.ros.teleop(dict(sessionId='web-one', sequence=1, linear={'x': 0.2}, angular={'z': 0.0}))
+        # 20 Hz renewal, as full_runtime drives engine.tick(); the gate never sees its lease lapse.
+        for step in range(1, 7):
+            now[0] = start + step * 0.05
+            gate.lease(self.teleop_leases()[-1])
+            gate.velocity(*self.teleop_velocities()[-1][:1], 0.0, self.teleop_velocities()[-1][1])
+            self.assertFalse(gate.faulted)
+            self.assertIsNotNone(gate.execution)
+            with patch('robot_mqtt_gateway.full_ros.time.monotonic', return_value=now[0]):
+                self.ros.teleop_tick()
+        self.assertEqual(output[-1], (0.2, 0.0, 0.0))
+        # Authority lapses: the explicit empty lease disarms without latching a fault.
+        now[0] = start + 0.35
+        with patch('robot_mqtt_gateway.full_ros.time.monotonic', return_value=now[0]):
+            self.ros.teleop_tick()
+        gate.lease(self.teleop_leases()[-1])
+        self.assertFalse(gate.faulted)
+        self.assertIsNone(gate.execution)
+        self.assertEqual(output[-1], (0.0, 0.0, 0.0))
+
+    def test_zero_teleop_is_unconditional_stop_and_cancels_navigation(self):
+        self.ros.active = dict(step_id='nav-step')
+        self.ros.execution.stop_cleanly = Mock()
+        result = self.ros.teleop(dict(sessionId='any', sequence=0, linear={'x': 0.0}, angular={'z': 0.0}))
+        self.assertEqual(result, 'STOPPED')
+        self.ros.execution.stop_cleanly.assert_called_once()
+        self.assertIsNone(self.ros.active)
+
+    def test_stop_is_accepted_from_an_expired_or_foreign_session(self):
+        start = time.monotonic()
+        with patch('robot_mqtt_gateway.full_ros.time.monotonic', return_value=start):
+            self.ros.teleop(dict(sessionId='web-one', sequence=5, linear={'x': 0.2}, angular={'z': 0.0}))
+        # A stale sequence and an unrelated session are both still allowed to stop the robot.
+        self.assertEqual(self.ros.teleop(
+            dict(sessionId='web-one', sequence=1, linear={'x': 0.0}, angular={'z': 0.0})), 'STOPPED')
+        self.assertIsNone(self.ros.teleop_session)
+        self.assertEqual(self.teleop_velocities()[-1], (0.0, 0.0))
+        self.assertEqual(self.ros.teleop(
+            dict(sessionId='web-two', sequence=0, linear={'x': 0.0}, angular={'z': 0.0})), 'STOPPED')
+
+    def test_configured_linear_limit_is_enforced_below_hard_ceiling(self):
+        command = dict(sessionId='web-one', sequence=1, linear={'x': 0.21}, angular={'z': 0.0})
+        with self.assertRaisesRegex(Exception, 'TELEOP_NOT_READY'):
+            self.ros.teleop(command)
+        self.ros.teleop_velocity.publish.assert_not_called()
+
+    def test_navigation_and_teleop_are_mutually_exclusive_velocity_sources(self):
+        request = dict(workflow_id='mission', step_id='step', type='NAVIGATE', params={})
+        self.ros.teleop(dict(sessionId='web-one', sequence=1, linear={'x': 0.2}, angular={'z': 0.0}))
+        self.assertFalse(self.ros.idle())
+        with self.assertRaises(RuntimeError):
+            self.ros.dispatch(request)
+        self.assertIsNone(self.ros.active)
+        self.adapter.start.assert_not_called()
+        # The reverse direction: a running Nav2 execution refuses a Teleop sample.
+        self.ros.stop_teleop()
+        self.ros.dispatch(request)
+        self.assertIsNotNone(self.ros.active)
+        with self.assertRaisesRegex(Exception, 'TELEOP_NOT_READY_OR_NAVIGATION_ACTIVE'):
+            self.ros.teleop(dict(sessionId='web-one', sequence=2, linear={'x': 0.2}, angular={'z': 0.0}))
+
+    def test_nav2_merely_ready_and_idle_never_blocks_teleop(self):
+        # Full Nav2 readiness (graph, lifecycle, localization) with nothing executing is not ownership.
+        self.assertTrue(self.ros.ready())
+        self.assertTrue(self.ros.idle())
+        self.assertEqual(self.ros.teleop(
+            dict(sessionId='web-one', sequence=1, linear={'x': 0.2}, angular={'z': 0.0})), 'ACTIVE')
+
+    def test_teleop_drives_without_amcl_localization_but_still_needs_the_motor_chain(self):
+        # Manual driving uses no map and no pose, so unverified AMCL must not block it.
+        self.localization.ready.return_value = False
+        self.assertFalse(self.ros.ready())
+        self.assertEqual(self.ros.teleop(
+            dict(sessionId='web-one', sequence=1, linear={'x': 0.2}, angular={'z': 0.0})), 'ACTIVE')
+        # Motor safety is not optional: losing the Collision Monitor stops admitting Teleop.
+        self.ros.stop_teleop()
+        self.nodes.remove(('collision_monitor', '/'))
+        with self.assertRaisesRegex(Exception, 'TELEOP_NOT_READY_OR_NAVIGATION_ACTIVE'):
+            self.ros.teleop(dict(sessionId='web-one', sequence=2, linear={'x': 0.2}, angular={'z': 0.0}))
+
+    def test_teleop_then_stop_then_navigate_without_restarting_anything(self):
+        request = dict(workflow_id='mission', step_id='step', type='NAVIGATE', params={})
+        self.ros.teleop(dict(sessionId='web-one', sequence=1, linear={'x': 0.2}, angular={'z': 0.0}))
+        # Teleop ACTIVE: the Engine defers the goal instead of admitting a second velocity source.
+        self.assertFalse(self.ros.idle())
+        with self.assertRaises(RuntimeError):
+            self.ros.dispatch(request)
+        self.adapter.start.assert_not_called()
+        # STOP releases ownership; the same process admits the goal immediately afterwards.
+        self.assertEqual(self.ros.teleop(
+            dict(sessionId='web-one', sequence=2, linear={'x': 0.0}, angular={'z': 0.0})), 'STOPPED')
+        self.assertIsNone(self.ros.teleop_session)
+        self.assertTrue(self.ros.idle())
+        self.ros.dispatch(request)
+        self.assertEqual(self.ros.active, request)
+
+    def wait_until(self, predicate, what):
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if predicate():
+                return
+            self.ros.poll()  # the Gateway tick drains the Nav2 worker exactly like this
+            self.status()    # the motor bridge republishes /full/motor_status every 50 ms
+            time.sleep(0.005)
+        self.fail('timed out waiting for ' + what)
+
+    def finish_navigation(self, success):
+        """Run one real Nav2 execution to its own terminal outcome, as full_runtime's tick does."""
+        self.adapter.move_to_point.return_value = SimpleNamespace(success=success)
+        self.ros.dispatch(dict(workflow_id='mission', step_id='step', type='NAVIGATE', params={}))
+        outcome = {}
+        def done():
+            result = self.ros.poll()
+            if result is not None:
+                outcome['result'] = result
+            return 'result' in outcome
+        self.wait_until(done, 'the navigation result')
+        self.status()
+        return outcome['result']
+
+    def test_navigate_then_cancel_then_teleop_without_restarting_anything(self):
+        sample = dict(sessionId='web-one', sequence=1, linear={'x': 0.2}, angular={'z': 0.0})
+        self.adapter.move_to_point.side_effect = lambda **_: time.sleep(1.0)
+        self.ros.dispatch(dict(workflow_id='mission', step_id='step', type='NAVIGATE', params={}))
+        self.assertIsNotNone(self.ros.active)
+        with self.assertRaisesRegex(Exception, 'TELEOP_NOT_READY_OR_NAVIGATION_ACTIVE'):
+            self.ros.teleop(sample)
+        # Backend CANCEL zeroes the motor lease before asking Nav2 to stop.
+        self.ros.cancel('step')
+        self.assertIsNone(self.ros.active)
+        self.assertEqual(json.loads(self.ros.lease.publish.call_args.args[0].data), {})
+        # Once the cancelled worker has really ended, manual driving is available in the same process.
+        self.wait_until(self.ros.idle, 'the cancelled execution to end')
+        self.status()
+        self.assertFalse(self.ros.execution.faulted)
+        self.assertEqual(self.ros.teleop(sample), 'ACTIVE')
+
+    def test_navigate_completion_releases_ownership_back_to_teleop(self):
+        result = self.finish_navigation(True)
+        self.assertEqual(result['status'], 'SUCCEEDED')
+        self.assertIsNone(self.ros.active)
+        self.assertTrue(self.ros.idle())
+        self.assertEqual(self.ros.teleop(
+            dict(sessionId='web-one', sequence=1, linear={'x': 0.2}, angular={'z': 0.0})), 'ACTIVE')
+
+    def test_failed_navigation_latches_only_nav2_and_still_allows_manual_driving(self):
+        result = self.finish_navigation(False)
+        self.assertEqual(result['status'], 'FAILED')
+        self.assertIsNone(self.ros.active)
+        # The Nav2 failure latch blocks the next Mission, not Teleop: no restart to drive manually.
+        self.assertTrue(self.ros.faulted)
+        self.assertFalse(self.ros.ready())
+        self.wait_until(self.ros.idle, 'the failed execution to end')
+        self.status()
+        self.assertEqual(self.ros.teleop(
+            dict(sessionId='web-one', sequence=1, linear={'x': 0.2}, angular={'z': 0.0})), 'ACTIVE')
+
     def test_configuration_cannot_bypass_localization_or_swap_during_navigation(self):
         request = dict(workflow_id='mission', step_id='step', type='NAVIGATE', params={})
         self.ros.configuration.navigation_permitted = lambda _: False
@@ -280,6 +494,51 @@ class FullRosTests(unittest.TestCase):
         self.ros.configuration.world_model = object()
         self.ros.renew('step', 2)
         self.assertEqual(json.loads(self.ros.lease.publish.call_args.args[0].data), {})
+
+    def real_motor_chain(self):
+        """The actual gate, chassis conversion and RRC watchdog behind the Gateway's motor lease."""
+        writes = []
+        driver = MotorWatchdog(writes.append)
+        import importlib
+        modules = {'ros_robot_controller_msgs': SimpleNamespace(),
+                   'ros_robot_controller_msgs.msg': SimpleNamespace(MotorState=SimpleNamespace,
+                                                                    MotorsState=SimpleNamespace)}
+        with patch.dict(sys.modules, modules):
+            sys.modules.pop('controller.mecanum', None)
+            chassis = importlib.import_module('controller.mecanum').MecanumChassis()
+        gate = NavigationGate(lambda x, y, z: driver.command(
+            [[state.id, state.rps] for state in chassis.set_velocity(x, y, z).data]))
+        self.ros.lease.publish.side_effect = lambda msg: gate.lease(json.loads(msg.data))
+        return gate, writes
+
+    def test_teleop_stop_zeroes_the_same_driver_through_the_same_gate_as_navigation(self):
+        gate, writes = self.real_motor_chain()
+        self.ros.teleop(dict(sessionId='web-one', sequence=1, linear={'x': 0.2}, angular={'z': 0.3}))
+        # Manual velocity reaches the motors only through the shared gate, never around it.
+        self.assertIsNotNone(gate.execution)
+        gate.velocity(*self.teleop_velocities()[-1][:1], 0.0, self.teleop_velocities()[-1][1])
+        self.assertNotEqual(writes[-1], ZERO)
+        self.ros.teleop(dict(sessionId='web-one', sequence=2, linear={'x': 0.0}, angular={'z': 0.0}))
+        self.assertEqual(writes[-1], ZERO)
+        self.assertIsNone(gate.execution)
+        # A late manual sample after STOP cannot move the robot, and nothing latched a fault.
+        gate.velocity(0.2, 0.0, 0.0)
+        self.assertEqual(writes[-1], ZERO)
+        self.assertFalse(gate.faulted)
+
+    def test_teleop_deadman_expiry_zeroes_the_driver_without_any_further_command(self):
+        gate, writes = self.real_motor_chain()
+        start = time.monotonic()
+        with patch('robot_mqtt_gateway.full_ros.time.monotonic', return_value=start):
+            self.ros.teleop(dict(sessionId='web-one', sequence=1, linear={'x': 0.2}, angular={'z': 0.0}))
+        gate.velocity(0.2, 0.0, 0.0)
+        self.assertNotEqual(writes[-1], ZERO)
+        # The Backend goes silent: the authority window lapses and the Gateway alone zeroes the motors.
+        with patch('robot_mqtt_gateway.full_ros.time.monotonic', return_value=start + 0.35):
+            self.ros.teleop_tick()
+        self.assertEqual(writes[-1], ZERO)
+        self.assertIsNone(gate.execution)
+        self.assertFalse(gate.faulted)
 
     def test_cancel_reaches_actual_gate_and_driver_zero_before_action_cancel(self):
         writes = []

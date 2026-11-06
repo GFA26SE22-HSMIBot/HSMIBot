@@ -8,7 +8,7 @@ from collections import namedtuple
 import math
 
 from robot_mqtt_gateway.protocol import (
-    COMMON, Rejected, canonical, topics as wait_topics, validate as wait_validate,
+    COMMON, Rejected, canonical, instant, topics as wait_topics, validate as wait_validate,
 )
 
 # Only a Backend CANCEL produces this FAILED error; Backend maps it to CANCELED.
@@ -27,7 +27,37 @@ WORKFLOW_MAX_BYTES = 32768
 def topics(prefix):
     value = wait_topics(prefix)
     root = value['COMMAND'].rsplit('/', 1)[0] + '/'
-    value.update(CANCEL=root + 'cancels', TELEMETRY=root + 'telemetry', CONFIG_SYNC=root + 'config-sync/requests')
+    value.update(CANCEL=root + 'cancels', TELEMETRY=root + 'telemetry', TELEOP=root + 'teleop',
+                 TELEOP_ACK=root + 'teleop-acks', CONFIG_SYNC=root + 'config-sync/requests')
+    return value
+
+
+def validate_teleop(value, now):
+    """Validate one short-lived manual velocity command; zero is an unconditional stop."""
+    required = {'schemaVersion', 'type', 'robotId', 'sessionId', 'sequence', 'sentAt',
+                'expiresAt', 'linear', 'angular'}
+    if (not isinstance(value, dict) or set(value) != required or value.get('schemaVersion') != 2 or
+            value.get('type') != 'TELEOP' or value.get('robotId') != 'hsmibot' or
+            not isinstance(value.get('sessionId'), str) or not 1 <= len(value['sessionId']) <= 64 or
+            type(value.get('sequence')) is not int or value['sequence'] < 0):
+        raise Rejected('INVALID_TELEOP')
+    try:
+        sent, expires = instant(value['sentAt']), instant(value['expiresAt'])
+    except (KeyError, TypeError, ValueError):
+        raise Rejected('INVALID_TELEOP_TIME') from None
+    if not sent <= now < expires or expires - sent > 0.5:
+        raise Rejected('EXPIRED_TELEOP')
+    linear, angular = value['linear'], value['angular']
+    vector = {'x', 'y', 'z'}
+    if (not isinstance(linear, dict) or not isinstance(angular, dict) or
+            set(linear) != vector or set(angular) != vector):
+        raise Rejected('INVALID_TELEOP_VECTOR')
+    values = tuple(linear[k] for k in ('x', 'y', 'z')) + tuple(angular[k] for k in ('x', 'y', 'z'))
+    if (any(type(number) not in (int, float) or not math.isfinite(number) for number in values) or
+            linear['y'] != 0 or linear['z'] != 0 or angular['x'] != 0 or angular['y'] != 0 or
+            abs(linear['x']) > 0.5 or abs(angular['z']) > 0.5):
+        raise Rejected('INVALID_TELEOP_VELOCITY')
+    canonical(value)
     return value
 
 

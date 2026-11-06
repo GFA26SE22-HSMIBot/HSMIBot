@@ -54,7 +54,8 @@ def healthy_runtime(confirmed=False, execution=None):
         '/hsmibot_robot_status', '/robot_mqtt_gateway_full', '/robot_agent_nav2_adapter')})
     ownership = {topic: dict(publishers=list(publishers), subscribers=list(subscribers or []))
                  for topic, (publishers, subscribers) in fs.OWNERS.items()}
-    ownership['/full/cmd_vel_nav']['publishers'] = ['/behavior_server'] * 4 + ['/controller_server']
+    ownership['/full/cmd_vel_nav']['publishers'] = (['/behavior_server'] * 4 +
+                                                   ['/controller_server', '/robot_mqtt_gateway_full'])
     ownership['/full/motor_status']['subscribers'] = ['/hsmibot_robot_status', '/robot_mqtt_gateway_full']
     ownership.update({topic: dict(publishers=['/hsmibot_vision_worker'], subscribers=['/robot_agent_effects'])
                       for topic, _ in fs.VISION})
@@ -358,13 +359,21 @@ class DockerLogFallbackTests(FullSessionTestCase):
 
 
 class PreflightTests(FullSessionTestCase):
-    def test_without_approval_only_preflights_and_starts_nothing(self):
+    def test_without_approval_subsystems_start_but_the_measured_start_is_not_asserted(self):
         host = FakeHost()
-        with self.assertRaisesRegex(fs.Refused, 'OPERATOR_APPROVAL_REQUIRED'):
-            self.up(host, approved=False)
-        self.assertEqual(host.mutations(), [])
-        self.assertIsNone(self.record())
-        self.assertIn('PREFLIGHT_PASS', self.out.getvalue())
+        self.up(host, approved=False)
+        # Every configured subsystem comes up, in the same order as an attended session.
+        self.assertEqual([m[1] for m in host.mutations()], ['exec', 'start', 'start'])
+        self.assertIsNotNone(self.record())
+        text = self.out.getvalue()
+        self.assertIn('PREFLIGHT_PASS', text)
+        # Starting subsystems is never motion authorization.
+        self.assertIn('LOCALIZATION_NOT_ASSERTED', text)
+        self.assertNotIn('LOCALIZATION_CONFIRM_ACCEPTED', text)
+        for call in host.calls:
+            joined = ' '.join(call)
+            for forbidden in ('initialpose', 'topic pub', 'lifecycle set', 'authority'):
+                self.assertNotIn(forbidden, joined)
 
     def test_current_pi_stationary_nav2_and_foxglove_are_detected_and_never_overlaid(self):
         host = FakeHost()
@@ -949,8 +958,9 @@ class StatusTests(FullSessionTestCase):
             ('no RRC reader', endpoints('/full/set_motor', 'subscribers', []), '/full/set_motor'),
             ('namespaced impostor', endpoints('/full/cmd_vel_smoothed', 'publishers', ['/x/velocity_smoother']),
              '/full/cmd_vel_smoothed'),
-            ('extra velocity source', endpoints('/full/cmd_vel_nav', 'publishers', ['/behavior_server', '/controller_server',
-                                                                                    '/teleop']), '/full/cmd_vel_nav'),
+            ('extra velocity source', endpoints('/full/cmd_vel_nav', 'publishers',
+                                                ['/behavior_server', '/controller_server',
+                                                 '/robot_mqtt_gateway_full', '/teleop']), '/full/cmd_vel_nav'),
             ('goal relay fed', endpoints('/full/disabled_goal_pose', 'publishers', ['/rviz']), '/full/disabled_goal_pose'),
             ('second lease writer', endpoints('/full/execution_lease', 'publishers',
                                               ['/robot_mqtt_gateway_full', '/robot_mqtt_gateway_full']),

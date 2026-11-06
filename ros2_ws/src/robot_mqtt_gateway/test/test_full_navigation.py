@@ -242,6 +242,22 @@ class FullEngineTests(GatewayCase):
         return dict(workflow_id=request['workflow_id'], step_id=request['step_id'],
                     status='SUCCEEDED', output={'action': 'MOVE_TO_POINT'}, error=None)
 
+    def test_active_teleop_defers_a_navigation_step_instead_of_failing_it(self):
+        # ACTIVE Teleop owns motion, so the Gateway must not admit a second velocity source...
+        self.ros.idle = lambda: False
+        self.receive()
+        self.engine.tick()
+        self.assertFalse(self.ros.requests)
+        # ...but the step stays queued and un-failed: no Mission is lost to a held key.
+        row = self.journal.get(self.cmd['commandId'])
+        self.assertEqual(row['state'], 'RECEIVED')
+        self.assertIsNone(row['result'])
+        # Teleop STOP or its deadman releases ownership; the very next tick dispatches.
+        self.ros.idle = lambda: True
+        self.engine.tick()
+        self.assertEqual(len(self.ros.requests), 1)
+        self.assertEqual(self.journal.get(self.cmd['commandId'])['state'], 'IN_FLIGHT')
+
     def test_no_command_means_no_dispatch_or_lease(self):
         self.engine.tick()
         self.assertFalse(self.ros.requests)

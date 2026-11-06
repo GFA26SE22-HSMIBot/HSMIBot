@@ -20,6 +20,11 @@ EFFECT_CANCEL = '/full/effect_cancel'
 EFFECTS_NODE = 'robot_agent_effects'
 EFFECTS_PUBLISHES = {EFFECT_RESULT, '/rosout', '/parameter_events'}
 WAIT_SECONDS = 1.0
+# One admitted Teleop sample authorizes motion for this long; the Backend stamps the same window
+# into expiresAt. The motor lease is renewed from the local tick, well inside NavigationGate.LEASE_SECONDS,
+# so Backend/MQTT jitter stops the robot instead of latching the motor gate into a permanent fault.
+TELEOP_AUTHORITY_SECONDS = 0.35
+TELEOP_LEASE_SECONDS = 0.25
 
 
 def owner(node, topic, name, subscriptions=False):
@@ -50,7 +55,7 @@ class Patrol:
 
 
 class FullRos:
-    def __init__(self, node, string_type, adapter, localization=None, configuration=None):
+    def __init__(self, node, string_type, adapter, localization=None, configuration=None, twist_type=None):
         self.node, self.string_type = node, string_type
         self.execution = NavigationExecution(adapter)
         self.active = None
@@ -61,6 +66,21 @@ class FullRos:
         self.session = uuid.uuid4().hex
         self.status = {}
         self.lease = node.create_publisher(string_type, '/full/execution_lease', 1)
+        self.twist_type = twist_type
+        self.teleop_velocity = (node.create_publisher(twist_type, '/full/cmd_vel_nav', 1)
+                                if twist_type is not None else None)
+        self.teleop_session = None
+        self.teleop_sequence = -1
+        self.teleop_command = None
+        self.teleop_expiry = self.teleop_deadline = 0.0
+        self.teleop_lease = -1
+        self.teleop_epoch = 0
+        try:
+            self.max_linear_speed = float(os.environ.get('HSMIBOT_MAX_LINEAR_SPEED', '0.20'))
+        except ValueError:
+            self.max_linear_speed = 0.0
+        if not 0.05 <= self.max_linear_speed <= 0.5:
+            self.max_linear_speed = 0.0
         self.subscription = node.create_subscription(string_type, '/full/motor_status', self._status, 1)
         # WAIT and the non-motion effects never touch the motor lease or the Nav2 execution.
         self.local = self.local_started = self.effect_result = None
@@ -127,7 +147,7 @@ class FullRos:
 
     def local_ready(self, kind):
         if (self.faulted or self.configuration.syncing or self.active is not None or self.local is not None
-                or self.patrol is not None or not self.execution.idle()):
+                or self.patrol is not None or self.teleop_session is not None or not self.execution.idle()):
             return False
         return kind == 'wait' or self.effects_ready()
 
@@ -174,7 +194,7 @@ class FullRos:
             # Humble's behavior_server has one publisher per behavior plugin; identity matters, not count.
             velocity_sources = self.node.get_publishers_info_by_topic('/full/cmd_vel_nav')
             if ({(v.node_name, v.node_namespace) for v in velocity_sources} !=
-                    {('controller_server', '/'), ('behavior_server', '/')} or
+                    {('controller_server', '/'), ('behavior_server', '/'), ('robot_mqtt_gateway_full', '/')} or
                     not owner(self.node, '/full/cmd_vel_nav', 'velocity_smoother', True)):
                 return False
             # bt_navigator's own goal_pose relay is inert only while nothing feeds its disabled topic.
@@ -201,6 +221,69 @@ class FullRos:
         with self.configuration.gate:
             self._dispatch(value)
 
+    def _publish_teleop(self, linear, angular):
+        if self.teleop_velocity is None:
+            raise RuntimeError('TELEOP_NOT_CONFIGURED')
+        message = self.twist_type()
+        message.linear.x, message.angular.z = float(linear), float(angular)
+        self.teleop_velocity.publish(message)
+
+    def stop_teleop(self):
+        self.teleop_session = None
+        self.teleop_sequence = -1
+        self.teleop_command = None
+        self.teleop_expiry = self.teleop_deadline = 0.0
+        self.teleop_lease = -1
+        self.lease.publish(self.string_type(data='{}'))
+        if self.teleop_velocity is not None:
+            self._publish_teleop(0.0, 0.0)
+
+    def teleop(self, value):
+        """Admit one manual sample; the caller validates wall-clock expiry and vectors."""
+        linear, angular = float(value['linear']['x']), float(value['angular']['z'])
+        stop = linear == 0.0 and angular == 0.0
+        if stop:
+            self.stop_teleop()
+            if self.active is not None:
+                self.cancel(self.active['step_id'])
+            return 'STOPPED'
+        now = time.monotonic()
+        if (self.teleop_velocity is None or self.max_linear_speed == 0.0 or
+                abs(linear) > self.max_linear_speed or abs(angular) > 0.5 or
+                self.active is not None or self.local is not None or self.patrol is not None or
+                not self.execution.idle() or not self.graph_ready()):
+            raise Rejected('TELEOP_NOT_READY_OR_NAVIGATION_ACTIVE')
+        session, sequence = value['sessionId'], value['sequence']
+        if self.teleop_session is not None and self.teleop_session != session and now < self.teleop_expiry:
+            raise Rejected('TELEOP_SESSION_BUSY')
+        if self.teleop_session == session and sequence <= self.teleop_sequence:
+            raise Rejected('TELEOP_SEQUENCE_REPLAY')
+        if self.teleop_session is None:
+            self.teleop_epoch += 1
+        self.teleop_session, self.teleop_sequence = session, sequence
+        self.teleop_command = (linear, angular)
+        self.teleop_expiry = now + TELEOP_AUTHORITY_SECONDS
+        self._renew_teleop(now)
+        return 'ACTIVE'
+
+    def _renew_teleop(self, now):
+        """Republish the admitted sample and a fresh short lease under the same execution token."""
+        self.teleop_lease += 1
+        self.teleop_deadline = now + TELEOP_LEASE_SECONDS
+        lease = dict(execution='teleop:%s:%d' % (self.teleop_session, self.teleop_epoch),
+                     sequence=self.teleop_lease, deadline=self.teleop_deadline)
+        self.lease.publish(self.string_type(data=json.dumps(lease, allow_nan=False)))
+        self._publish_teleop(*self.teleop_command)
+
+    def teleop_tick(self):
+        if self.teleop_session is None:
+            return
+        now = time.monotonic()
+        if now >= self.teleop_expiry:
+            self.stop_teleop()
+            return
+        self._renew_teleop(now)
+
     def _dispatch(self, value):
         if value['type'] != 'NAVIGATE':
             kind = 'wait' if value['type'] == 'CONDITION' else 'effect'
@@ -221,7 +304,7 @@ class FullRos:
             self._start_leg()
             return
         if (not self.ready() or self.active is not None or self.local is not None or self.patrol is not None or
-                not self.configuration.navigation_permitted(value['params'])):
+                self.teleop_session is not None or not self.configuration.navigation_permitted(value['params'])):
             raise RuntimeError('FULL_ADMISSION_FAILED')
         self.active = value
         self.admitted_model = self.configuration.world_model
@@ -341,6 +424,8 @@ class FullRos:
                 dict(workflow_id=local['workflow_id'], step_id=local['step_id']), separators=(',', ':'))))
 
     def stop(self, step=None, fault=False):
+        if step is None:
+            self.stop_teleop()
         if self.patrol is not None and (step is None or self.patrol.step == step):
             # The patrol step is over: its stop effect and its leg end with it.
             self.patrol = None
@@ -375,7 +460,8 @@ class FullRos:
         self.active = None
 
     def idle(self):
-        return self.execution.idle() and self.local is None and self.patrol is None
+        return (self.execution.idle() and self.local is None and self.patrol is None
+                and self.teleop_session is None)
 
     def clear_fault(self):
         """A new Mission may run once the previous Nav2 execution has really ended (motor lease already zeroed)."""
@@ -413,6 +499,7 @@ class FullRos:
                     error=None if success else 'NAV2_EXECUTION_FAILED')
 
     def close(self):
+        self.stop_teleop()
         self.stop(fault=True)
         try:
             self.localization.close()
