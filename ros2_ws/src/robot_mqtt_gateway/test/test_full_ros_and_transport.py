@@ -584,3 +584,21 @@ class FullRosTests(unittest.TestCase):
         release.set()
         self.ros.execution.thread.join(1)
         self.assertTrue(self.ros.faulted)
+
+    def test_teleop_clock_skew_and_idle_gate_recovery(self):
+        from robot_mqtt_gateway import full_protocol
+        from robot_mqtt_gateway.protocol import instant
+        sample = dict(schemaVersion=2, type='TELEOP', robotId='hsmibot', sessionId='web-one', sequence=1,
+                      sentAt='2026-11-06T12:00:00Z', expiresAt='2026-11-06T12:00:00.350Z',
+                      linear={'x': 0.14, 'y': 0.0, 'z': 0.0}, angular={'x': 0.0, 'y': 0.0, 'z': 0.0})
+        now = instant('2026-11-06T12:00:00Z')
+        self.assertEqual(full_protocol.validate_teleop(dict(sample), now - 1), sample)
+        self.assertEqual(full_protocol.validate_teleop(dict(sample), now + 1), sample)
+        stop = dict(sample, linear={'x': 0.0, 'y': 0.0, 'z': 0.0})
+        self.assertEqual(full_protocol.validate_teleop(dict(stop), now + 60), stop)
+        gate, _writes = self.real_motor_chain()
+        gate.disarm(fault=True)
+        self.assertTrue(gate.faulted)
+        self.ros.status['faulted'] = True
+        self.ros.teleop_tick()
+        self.assertFalse(gate.faulted)

@@ -32,6 +32,7 @@ class NavigationGate:
         now = self.clock()
         if value == {}:
             self.disarm()
+            self.faulted = len(self.retired) >= 10000
             return
         if (not isinstance(value, dict) or set(value) != {'execution', 'sequence', 'deadline'} or
                 not isinstance(value['execution'], str) or not 1 <= len(value['execution']) <= 160 or

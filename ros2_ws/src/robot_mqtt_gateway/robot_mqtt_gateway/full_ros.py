@@ -277,6 +277,8 @@ class FullRos:
 
     def teleop_tick(self):
         if self.teleop_session is None:
+            if self.idle() and self.status.get('faulted') is True and self.status.get('graph_ready') is True:
+                self.lease.publish(self.string_type(data='{}'))
             return
         now = time.monotonic()
         if now >= self.teleop_expiry:

@@ -73,14 +73,17 @@ class FullEngine(Engine):
                 raise Rejected('QOS_OR_RETAIN_REJECTED')
             value = None
             try:
-                value = full_protocol.validate_teleop(decode(raw), self.now())
+                value = decode(raw)
+                value = full_protocol.validate_teleop(value, self.now())
                 moving = value['linear']['x'] != 0 or value['angular']['z'] != 0
                 if moving and (not self.authority.permits() or not self.clock_consistent()):
                     raise Rejected('EXECUTION_AUTHORITY_OR_CLOCK_LOST')
                 status = self.ros.teleop(value)
                 self._teleop_ack(value, True, status)
             except Rejected as exc:
-                if isinstance(value, dict):
+                if (isinstance(value, dict) and isinstance(value.get('sessionId'), str) and
+                        1 <= len(value['sessionId']) <= 64 and
+                        type(value.get('sequence')) is int and value['sequence'] >= 0):
                     self._teleop_ack(value, False, exc.args[0])
                 raise
             return

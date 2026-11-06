@@ -32,6 +32,9 @@ def topics(prefix):
     return value
 
 
+TELEOP_CLOCK_SKEW_SECONDS = 5
+
+
 def validate_teleop(value, now):
     """Validate one short-lived manual velocity command; zero is an unconditional stop."""
     required = {'schemaVersion', 'type', 'robotId', 'sessionId', 'sequence', 'sentAt',
@@ -45,8 +48,6 @@ def validate_teleop(value, now):
         sent, expires = instant(value['sentAt']), instant(value['expiresAt'])
     except (KeyError, TypeError, ValueError):
         raise Rejected('INVALID_TELEOP_TIME') from None
-    if not sent <= now < expires or expires - sent > 0.5:
-        raise Rejected('EXPIRED_TELEOP')
     linear, angular = value['linear'], value['angular']
     vector = {'x', 'y', 'z'}
     if (not isinstance(linear, dict) or not isinstance(angular, dict) or
@@ -57,6 +58,10 @@ def validate_teleop(value, now):
             linear['y'] != 0 or linear['z'] != 0 or angular['x'] != 0 or angular['y'] != 0 or
             abs(linear['x']) > 0.5 or abs(angular['z']) > 0.5):
         raise Rejected('INVALID_TELEOP_VELOCITY')
+    stop = linear['x'] == 0 and angular['z'] == 0
+    if not 0 < expires - sent <= 0.5 or (
+            not stop and not sent - TELEOP_CLOCK_SKEW_SECONDS <= now < expires + TELEOP_CLOCK_SKEW_SECONDS):
+        raise Rejected('EXPIRED_TELEOP')
     canonical(value)
     return value
 

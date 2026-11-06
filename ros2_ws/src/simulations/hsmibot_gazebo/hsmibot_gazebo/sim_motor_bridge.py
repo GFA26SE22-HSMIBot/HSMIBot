@@ -87,10 +87,14 @@ def main(args=None) -> None:
         if open_loop:
             return
         try:
+            payload = json.loads(msg.data)
+            if payload == {}:
+                gate.lease(payload)
+                return
             if not ready():
                 gate.disarm(fault=gate.execution is not None)
                 return
-            gate.lease(json.loads(msg.data))
+            gate.lease(payload)
         except (ValueError, TypeError, KeyError, OverflowError):
             gate.disarm(fault=gate.execution is not None)
 
