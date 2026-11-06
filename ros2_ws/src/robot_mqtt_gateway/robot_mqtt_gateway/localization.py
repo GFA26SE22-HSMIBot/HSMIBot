@@ -110,7 +110,7 @@ class LocalizationGuard:
                 all(finite(v) for v in (p.x, p.y, p.z, q.x, q.y, q.z, q.w)) and
                 abs(sum(v * v for v in (q.x, q.y, q.z, q.w)) - 1) < 0.001 and
                 len(covariance) == 36 and all(finite(v) for v in covariance) and
-                all(covariance[i] >= 0 for i in (0, 7, 35)))
+                all(covariance[i] >= -1e-12 for i in (0, 7, 35)))
 
     def _pose(self, msg):
         # Humble invokes subscription callbacks with the message only.
