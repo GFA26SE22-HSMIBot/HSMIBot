@@ -76,8 +76,10 @@ def acl_grants(text):
 
 def expected_acl():
     root = 'hsmibot/v2/robots/hsmibot/'
-    command = {('write', root + 'commands'), ('write', root + 'result-acks'), ('write', root + 'cancels'), ('write', root + 'config-sync/requests'),
-               ('read', root + 'command-acks'), ('read', root + 'step-results')}
+    # Backend-side direction only; the Robot principal below is its exact mirror.
+    command = {('write', root + 'commands'), ('write', root + 'result-acks'), ('write', root + 'cancels'),
+               ('write', root + 'teleop'), ('write', root + 'config-sync/requests'),
+               ('read', root + 'command-acks'), ('read', root + 'step-results'), ('read', root + 'teleop-acks')}
     return {'hsmibot-backend-active': command | {('read', root + 'telemetry')},
             'hsmibot-robot': {('read' if direction == 'write' else 'write', topic)
                              for direction, topic in command},

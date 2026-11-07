@@ -8,8 +8,12 @@ class NavigationGate:
     LEASE_SECONDS = 0.3
     COMMAND_SECONDS = 0.25
 
-    def __init__(self, send, clock=time.monotonic):
+    def __init__(self, send, clock=time.monotonic, max_linear_speed=0.2):
+        if (type(max_linear_speed) not in (int, float) or not math.isfinite(max_linear_speed) or
+                not 0.05 <= max_linear_speed <= 0.5):
+            raise ValueError('max_linear_speed must be finite and in [0.05, 0.5]')
         self.send, self.clock = send, clock
+        self.max_linear_speed = float(max_linear_speed)
         self.execution = None
         self.sequence = -1
         self.deadline = self.last_command = 0.0
@@ -62,8 +66,8 @@ class NavigationGate:
             self.disarm(fault=True)
             return
         speed = math.hypot(x, y)
-        if speed > 0.2:
-            x, y = 0.2 * (x / speed), 0.2 * (y / speed)
+        if speed > self.max_linear_speed:
+            x, y = self.max_linear_speed * (x / speed), self.max_linear_speed * (y / speed)
         z = max(-0.5, min(0.5, z))
         self.last_command = self.clock()
         self.send(float(x), float(y), float(z))

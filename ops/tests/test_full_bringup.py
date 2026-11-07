@@ -48,7 +48,7 @@ class StartPoseTests(unittest.TestCase):
 
     def test_example_is_free_test_data_not_a_measured_site_pose(self):
         pose = self.pose(EXAMPLE)
-        self.assertEqual(pose, dict(x=1.705, y=0.505, yaw=0.0, endpoint_key='START'))
+        self.assertEqual(pose, dict(x=1.2, y=-2.3, yaw=0.0, endpoint_key='START'))
 
     def test_rejects_wrong_map_shape_and_values(self):
         cases = dict(
@@ -59,7 +59,7 @@ class StartPoseTests(unittest.TestCase):
             with self.subTest(name), self.assertRaises(ValueError):
                 self.pose(self.record(**change))
         value = json.loads(EXAMPLE.read_text())
-        for name, text in (('extra_key', json.dumps(dict(value, z=0.0))), ('nan', EXAMPLE.read_text().replace('1.705', 'NaN'))):
+        for name, text in (('extra_key', json.dumps(dict(value, z=0.0))), ('nan', EXAMPLE.read_text().replace('"x": 1.2,', '"x": NaN,'))):
             path = self.tmp / (name + '.json')
             path.write_text(text)
             with self.subTest(name), self.assertRaises(ValueError):
@@ -114,7 +114,7 @@ class RegisteredMapFlagTests(unittest.TestCase):
         self.assertEqual(arguments['autostart'], 'true')
         self.assertNotEqual(arguments['params_file'], str(NAV / 'config/nav2_params.yaml'))
         self.assertIs(amcl['set_initial_pose'], True)
-        self.assertEqual(amcl['initial_pose'], dict(x=1.705, y=0.505, z=0.0, yaw=0.0))
+        self.assertEqual(amcl['initial_pose'], dict(x=1.2, y=-2.3, z=0.0, yaw=0.0))
 
     def test_auto_without_a_measured_pose_never_guesses(self):
         arguments, amcl = self.invoke(NAV / 'config/missing-start-pose.json', autostart='true', start_pose='auto')
@@ -291,6 +291,15 @@ class HostScriptTests(unittest.TestCase):
         for line in ('ExecStart=@REPO@/ops/bringup/hsmibot-launch.sh', 'ExecStop=@REPO@/ops/bringup/hsmibot-stop-launch.sh',
                      'User=@USER@', 'Restart=always', 'Requires=docker.service', 'WantedBy=multi-user.target'):
             self.assertIn(line, unit)
+
+    def test_containers_neither_require_nor_mount_an_expiring_authority_review(self):
+        text = (BRINGUP / 'hsmibot-containers.sh').read_text()
+        self.assertNotIn('authority-full-review.json', text)
+        self.assertNotIn('authority-full-review.json', (BRINGUP / 'bringup.env.example').read_text())
+        self.assertIn('gateway.full.json:/run/mqtt/gateway.full.json:ro', text)
+        example = json.loads((ROOT / 'ops/mqtt/gateway.full.json.example').read_bytes())
+        self.assertNotIn('authority_review_file', example)
+        self.assertEqual(example['profile'], 'full_navigation')
 
     def test_containers_restart_unless_stopped_with_a_new_v2_journal(self):
         text = (BRINGUP / 'hsmibot-containers.sh').read_text()

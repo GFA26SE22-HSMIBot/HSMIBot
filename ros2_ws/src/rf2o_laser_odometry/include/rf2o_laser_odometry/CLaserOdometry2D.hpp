@@ -29,9 +29,9 @@
 #include <sensor_msgs/msg/laser_scan.hpp>
 #include <geometry_msgs/msg/pose.hpp>
 // Eigen headers
-#include <eigen3/Eigen/Dense>
-#include <eigen3/Eigen/Geometry>
-#include <eigen3/unsupported/Eigen/MatrixFunctions>
+#include <Eigen/Dense>
+#include <Eigen/Geometry>
+#include <unsupported/Eigen/MatrixFunctions>
 
 namespace rf2o {
 
@@ -70,13 +70,14 @@ using MatrixS31 = Eigen::Matrix<Scalar, 3, 1>;
 using IncrementCov = Eigen::Matrix<Scalar, 3, 3>;
 
 
-class CLaserOdometry2D: public rclcpp::Node
+// Algorithm only: the wrapper owns ROS/DDS. This also permits real solver tests offline.
+class CLaserOdometry2D
 {
 public:
 
   CLaserOdometry2D();
 
-  void init(const sensor_msgs::msg::LaserScan& scan,
+  bool init(const sensor_msgs::msg::LaserScan& scan,
             const geometry_msgs::msg::Pose& initial_robot_pose);
 
   bool is_initialized();
@@ -92,6 +93,10 @@ public:
   Pose3d& getPose();
   const Pose3d& getPose() const;
   bool verbose, module_initialized, first_laser_scan;
+  bool use_keyframes = true;
+  double keyframe_translation = 0.02;
+  double keyframe_rotation = 0.01;
+  rclcpp::Logger get_logger() const { return rclcpp::get_logger("CLaserOdometry2D"); }
   rclcpp::Time last_odom_time, current_scan_time;
 
   // Internal Data
@@ -126,6 +131,8 @@ public:
   //std::string LaserVarName;				//Name of the topic containing the scan lasers \laser_scan
   float fps;								//In Hz
   float fovh;								//Horizontal FOV
+  float angle_min;                     // Actual first grid direction, not assumed -FOV/2
+  float angle_increment;
   unsigned int cols;
   unsigned int cols_i;
   unsigned int width;
@@ -164,11 +171,15 @@ public:
   void computeNormals();
   void computeWeights();
   void findNullPoints();
-  void solveSystemOneLevel();
-  void solveSystemNonLinear();
+  bool solveSystemOneLevel();
+  bool solveSystemNonLinear();
   bool filterLevelSolution();
   void PoseUpdate();
   void Reset(const Pose3d& ini_pose/*, CObservation2DRangeScan scan*/);
+private:
+  bool keep_reference_ = false;
+  Pose3d reference_pose_ = Pose3d::Identity();
+  rclcpp::Time reference_time_;
 };
 
 } /* namespace rf2o */

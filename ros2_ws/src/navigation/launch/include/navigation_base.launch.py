@@ -49,6 +49,9 @@ def composable_nodes(context):
                        'bt_navigator',
                        'waypoint_follower',
                        'velocity_smoother']
+    if full_navigation:
+        # Activate last: no safe output exists until every upstream Nav2 producer is active.
+        lifecycle_nodes.append('collision_monitor')
 
     # Map fully qualified names to relative ones so the node's namespace can be prepended.
     # In case of the transforms (tf), currently, there doesn't seem to be a better alternative
@@ -65,7 +68,7 @@ def composable_nodes(context):
         controller_param = os.path.join(navigation_package_path, 'config/nav2_controller_dwb.yaml')
 
 
-    return [
+    nodes = [
         ComposableNode(
             package='nav2_controller',
             plugin='nav2_controller::ControllerServer',
@@ -109,14 +112,22 @@ def composable_nodes(context):
             parameters=[params_file],
             remappings=remappings +
                        [('cmd_vel', velocity_input), ('cmd_vel_smoothed', velocity_output)]),
-        ComposableNode(
+    ]
+    if full_navigation:
+        nodes.append(ComposableNode(
+            package='nav2_collision_monitor',
+            plugin='nav2_collision_monitor::CollisionMonitor',
+            name='collision_monitor',
+            parameters=[params_file],
+            remappings=remappings))
+    nodes.append(ComposableNode(
             package='nav2_lifecycle_manager',
             plugin='nav2_lifecycle_manager::LifecycleManager',
             name='lifecycle_manager_navigation',
             parameters=[{'use_sim_time': use_sim_time,
                          'autostart': autostart,
-                         'node_names': lifecycle_nodes}]),
-    ]
+                         'node_names': lifecycle_nodes}]))
+    return nodes
 
 
 def _load_components(context):

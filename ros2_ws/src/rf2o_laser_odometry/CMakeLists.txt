@@ -30,9 +30,7 @@ set(EXECUTABLE_NAME "rf2o_laser_odometry_node")
 
 ## Specify additional locations of header files
 ## Your package locations should be listed before other locations
-add_executable(${EXECUTABLE_NAME} 
-    src/CLaserOdometry2DNode.cpp
-    src/CLaserOdometry2D.cpp)
+add_executable(${EXECUTABLE_NAME} src/CLaserOdometry2DNode.cpp)
 
 include_directories(
   include include/
@@ -59,10 +57,21 @@ set(DEPENDENCIES
 ament_target_dependencies(${EXECUTABLE_NAME} ${DEPENDENCIES})
 
 ## Declare a cpp library
-add_library(${PROJECT_NAME} src/CLaserOdometry2D.cpp)
+add_library(${PROJECT_NAME} src/CLaserOdometry2D.cpp src/ScanPreprocessor.cpp)
+target_link_libraries(${PROJECT_NAME} Eigen3::Eigen)
+target_link_libraries(${EXECUTABLE_NAME} ${PROJECT_NAME})
 
 ## Declare a cpp executable
 ament_target_dependencies(${PROJECT_NAME} ${DEPENDENCIES})
+
+if(BUILD_TESTING)
+  enable_testing()
+  add_executable(rf2o_offline_tests test/test_rf2o.cpp)
+  target_link_libraries(rf2o_offline_tests ${PROJECT_NAME})
+  ament_target_dependencies(rf2o_offline_tests ${DEPENDENCIES})
+  add_test(NAME rf2o_offline_tests COMMAND rf2o_offline_tests)
+  set_tests_properties(rf2o_offline_tests PROPERTIES TIMEOUT 120)
+endif()
 
 install(TARGETS ${EXECUTABLE_NAME}
   DESTINATION lib/${PROJECT_NAME})

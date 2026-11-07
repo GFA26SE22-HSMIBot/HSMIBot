@@ -25,7 +25,7 @@ create() {
             exit 2
         fi
     done
-    require "$FULL_DIR"/{gateway.full.json,authority-full-review.json,fastdds-udp-only.xml,robot-password} \
+    require "$FULL_DIR"/{gateway.full.json,fastdds-udp-only.xml,robot-password} \
             "$TELEMETRY_DIR"/{telemetry.json,password} "$BROKER_CA" "$JOURNAL_DIR"
     # Optional private config, reused by the FULL process; never printed or sourced as shell.
     CONFIG_SYNC=()
@@ -45,7 +45,6 @@ create() {
     docker create --name "$GATEWAY" "${HARDENED[@]}" --user 10001:10001 --workdir /home/ubuntu "${DDS[@]}" "${CONFIG_SYNC[@]}" \
         -e PYTHONPATH=/opt/full-src/robot_mqtt_gateway:/opt/full-src/robot_agent \
         -v "$FULL_DIR/gateway.full.json:/run/mqtt/gateway.full.json:ro" \
-        -v "$FULL_DIR/authority-full-review.json:/run/mqtt/authority-full-review.json:ro" \
         -v "$FULL_DIR/robot-password:/run/mqtt/robot-password:ro" \
         -v "$REPO/ros2_ws/src/robot_agent:/opt/full-src/robot_agent:ro" \
         -v "$REPO/ros2_ws/src/robot_mqtt_gateway:/opt/full-src/robot_mqtt_gateway:ro" \

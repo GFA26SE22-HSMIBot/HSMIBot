@@ -18,7 +18,7 @@ from robot_ops.__main__ import main
 
 ROOT = Path(__file__).resolve().parents[2]
 NAV = ROOT / 'ros2_ws/src/navigation'
-NEW_MAP = 'map_classroom_3_20261023.yaml'
+NEW_MAP = 'map_apartment_20261104.yaml'
 
 
 class Action:
@@ -207,7 +207,7 @@ class FullMapDefaultTests(unittest.TestCase):
         import yaml
         path = ROOT / active_map.MAPS_REL / NEW_MAP
         image = path.parent / yaml.safe_load(path.read_bytes())['image']
-        self.assertEqual(image.name, 'map_classroom_3_20261023.pgm')
+        self.assertEqual(image.name, 'map_apartment_20261104.pgm')
         self.assertTrue(image.is_file())
         # Execute only setuptools metadata with setup() replaced; no build/ROS.
         for package, expected in (

@@ -8,7 +8,7 @@ import signal
 import stat
 import sys
 
-from robot_mqtt_gateway.config import Authority, Config
+from robot_mqtt_gateway.config import Config, FullAuthority
 from robot_mqtt_gateway.protocol import Rejected
 
 
@@ -33,6 +33,7 @@ def run(config, authority):
     import rclpy
     from rclpy.node import Node
     from std_msgs.msg import String
+    from geometry_msgs.msg import Twist
     from robot_agent.full_navigation import create_nav2_adapter
     from robot_mqtt_gateway.full_engine import FullEngine
     from robot_mqtt_gateway.full_ros import FullRos
@@ -68,7 +69,7 @@ def run(config, authority):
                 maybe_seed_snapshot(configuration)
             except Exception as exc:
                 print('SIM_CONFIG_SEED_FAILED: %s' % exc, flush=True)
-        ros = FullRos(node, String, adapter, configuration=configuration)
+        ros = FullRos(node, String, adapter, configuration=configuration, twist_type=Twist)
         engine = FullEngine(config, journal, transport, ros, authority)
         if isinstance(configuration, RuntimeConfiguration):
             try:
@@ -134,7 +135,7 @@ def main(argv=None):
         if args.check_config:
             print('FULL_CONFIG_SHAPE_VALID; LIVE_NAVIGATION_UNVERIFIED')
             return 0
-        authority = Authority(config).load()
+        authority = FullAuthority(config).load()
         os.umask(0o077)
         with owner_lock():
             run(config, authority)

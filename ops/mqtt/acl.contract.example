@@ -5,18 +5,22 @@ user hsmibot-backend-active
 topic write hsmibot/v2/robots/hsmibot/commands
 topic write hsmibot/v2/robots/hsmibot/result-acks
 topic write hsmibot/v2/robots/hsmibot/cancels
+topic write hsmibot/v2/robots/hsmibot/teleop
 topic write hsmibot/v2/robots/hsmibot/config-sync/requests
 topic read hsmibot/v2/robots/hsmibot/command-acks
 topic read hsmibot/v2/robots/hsmibot/step-results
 topic read hsmibot/v2/robots/hsmibot/telemetry
+topic read hsmibot/v2/robots/hsmibot/teleop-acks
 
 user hsmibot-robot
 topic read hsmibot/v2/robots/hsmibot/commands
 topic read hsmibot/v2/robots/hsmibot/result-acks
 topic read hsmibot/v2/robots/hsmibot/cancels
+topic read hsmibot/v2/robots/hsmibot/teleop
 topic read hsmibot/v2/robots/hsmibot/config-sync/requests
 topic write hsmibot/v2/robots/hsmibot/command-acks
 topic write hsmibot/v2/robots/hsmibot/step-results
+topic write hsmibot/v2/robots/hsmibot/teleop-acks
 
 user hsmibot-robot-telemetry
 topic write hsmibot/v2/robots/hsmibot/telemetry

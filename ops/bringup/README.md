@@ -7,12 +7,12 @@ Power on → the robot starts everything and waits, stationary, for Backend Miss
 | ROS container, device aliases, `hsmibot_full.launch.py` (sensors, camera + Vision Worker, Nav2 with AMCL seeded at START, RRC, motor bridge, effects agent) | `hsmibot-robot.service` (systemd, enabled) | RRC/bridge exit → whole launch stops → systemd restarts it (10 s, max 5 per 10 min) |
 | FULL Gateway `hsmibot-full-gateway`, telemetry `hsmibot-robot-telemetry` | Docker `--restart unless-stopped` | Docker restarts them; they wait for the ROS graph |
 
-The official map is **`map_classroom_3_20261023`**, pinned by `active-map.json` and its YAML/image hashes.
+The official map is **`map_apartment_20261104`**, pinned by `active-map.json` and its YAML/image hashes.
 The startup sequence is unchanged: ROS/sensors/LiDAR/odometry/EKF, Nav2/AMCL, camera/Vision,
 Arduino sensors, effects Agent, MQTT Gateway and motor bridge/watchdog. Nothing in the
 bring-up sends a navigation goal or motor lease. Motion additionally requires **verified
-localization in the current Gateway/AMCL session**, a valid Backend Mission, the existing
-`authority-full-review.json` window and connected motor power. Enabling the boot service does not
+localization in the current Gateway/AMCL session**, a valid Backend Mission and connected motor
+power. Enabling the boot service does not
 verify physical placement or authorize motion.
 
 ## Demo quick path (happy case)
@@ -22,13 +22,11 @@ runs them one at a time and reports each step. There is no Backend renewal strea
 requirement: a MOVE_TO_POINT goal only has to be a FREE cell of the official map, and it ends at its own
 `timeout_seconds`.
 
-1. `authority-full-review.json`: every assertion `true`, `valid_until` within the next 24 h (the old
-   `backend_navigation_lease_verified` key is no longer needed and is ignored if present).
-2. Backend: `MQTT_ENABLED=true`, `MQTT_ROBOT_DATABASE_ID`, `MQTT_NAVIGATION_ENABLED=true` and
-   `MQTT_NAVIGATION_AUTHORITY_UNTIL` within 24 h (only needed for MOVE_TO_POINT).
-3. Place the robot on the START mark, `robot-up`, check alignment, then confirm localization (step 10
+1. Backend: `MQTT_ENABLED=true`, `MQTT_ROBOT_DATABASE_ID` and `MQTT_NAVIGATION_ENABLED=true`
+   (the last one only for MOVE_TO_POINT). No daily deadline to renew on either side.
+2. Place the robot on the START mark, `robot-up`, check alignment, then confirm localization (step 10
    below). WAIT and the non-motion effects need neither START nor this confirmation.
-4. Run the Mission from the Web. A failed step fails the rest of that Mission only; the next Mission clears a
+3. Run the Mission from the Web. A failed step fails the rest of that Mission only; the next Mission clears a
    Nav2 failure latch once Nav2 is idle. A Gateway restart still requires a new localization confirmation.
 
 Commands (after install): `robot-up`, `robot-down` (Gateway first, then the ROS stack; stays down until
@@ -38,13 +36,19 @@ The live `ops/bringup/robot-up` (also installed as `/usr/local/bin/robot-up`) ac
 Any argument, including `--minimal` or `--help`, is rejected on stderr with exit **64** before any
 bringup command runs. Calling it without arguments keeps the existing FULL startup sequence.
 The separate `scripts/robot-up --minimal` remains an **offline plan only**; it never starts runtime.
+The repository CLI `scripts/robot-up --approve-live` (FULL default) is the attended MVP path used instead of
+Auto-Boot; the two refuse each other (shared launch PID file, `hsmibot-robot.service` check). That single
+command treats `--approve-live` as the operator's assertion that the robot is physically on the measured
+START mark/heading, waits for the live AMCL/LiDAR/TF evidence below, and invokes the session-local confirmation.
+It does not create a lease or send a goal. See
+[docs/full-bringup.md](../../docs/full-bringup.md).
 
 ## Install on the Pi (once)
 
 ```bash
 cd /home/hsmibot/GFA26SE22-HSMIBot
 sudo ops/bringup/install.sh --user hsmibot          # unit + /usr/local/bin/robot-*; writes /etc/hsmibot-full/bringup.env
-# v2 configs (no secrets in git): /etc/hsmibot-full/{gateway.full.json,authority-full-review.json,fastdds-udp-only.xml,robot-password}
+# v2 configs (no secrets in git): /etc/hsmibot-full/{gateway.full.json,fastdds-udp-only.xml,robot-password}
 #                                 /etc/hsmibot-telemetry/{telemetry.json,password}
 ops/bringup/hsmibot-containers.sh create            # Gateway + telemetry, restart unless-stopped, v2 journal
 robot-up && sleep 45 && robot-status
@@ -93,6 +97,8 @@ Gateway restart, AMCL publisher restart, `/initialpose`, a START/map change, or 
 Freshness is bounded at 3 seconds (TF may be forward-dated by the configured AMCL transform tolerance).
 Recovery alone never restores confirmation. Use trusted DDS participants, as required by the existing
 Gateway graph admission; the service is an operator assertion, not automatic scan-matching certification.
+The attended repository CLI performs this service call for the operator after its checks; the legacy
+Auto-Boot path described in this file does not.
 
 ## Later physical measurement and acceptance (NOT yet performed)
 
@@ -110,8 +116,8 @@ Keep motor power physically disconnected and Backend navigation authority disabl
 5. Record the real map-frame x/y/yaw using `ros2 run tf2_ros tf2_echo map base_footprint` and RViz.
    Heading is radians in `[-pi, pi]`. Check the measured physical clearance separately.
 6. Write `ros2_ws/src/navigation/config/start-pose.json` using the example's **schema only**, map name
-   `map_classroom_3_20261023.yaml`, endpoint key `START`, and **the values just measured**.
-   `(1.705, 0.505, 0)` in the example is test data, not a measured production START.
+   `map_apartment_20261104.yaml`, endpoint key `START`, and **the values just measured**.
+   `(1.2, -2.3, 0)` in the example is test data, not a measured production START.
    The site file is Git-ignored; keep a reviewed site backup and make this non-secret config/map readable
    by Gateway UID 10001 through the read-only mounts. Do not change permissions on private credentials.
    No production record is supplied by this task.

@@ -10,7 +10,9 @@ from test_full_map_default import fake_ros, NAV
 
 NAMES = ['map_server', 'amcl', 'lifecycle_manager_localization', 'controller_server',
          'smoother_server', 'planner_server', 'behavior_server', 'bt_navigator',
-         'waypoint_follower', 'velocity_smoother', 'lifecycle_manager_navigation']
+         'waypoint_follower', 'velocity_smoother', 'collision_monitor',
+         'lifecycle_manager_navigation']
+LEGACY_NAVIGATION = [name for name in NAMES[3:] if name != 'collision_monitor']
 
 
 class Future:
@@ -69,7 +71,7 @@ class ComponentLoadingTests(unittest.IsolatedAsyncioTestCase):
         self.load = Client(lambda request, i: Future(SimpleNamespace(success=True,
             full_node_name='/' + request.node_name, unique_id=i, error_message='')))
         self.inventory = Client(lambda request, i: Future(SimpleNamespace(
-            full_node_names=['/' + n for n in NAMES], unique_ids=list(range(1, 12)))))
+            full_node_names=['/' + n for n in NAMES], unique_ids=list(range(1, len(NAMES) + 1)))))
         self.node = Mock()
         self.node.create_client.side_effect = lambda kind, name: self.load if name.endswith('/load_node') else self.inventory
         self.loader = self.cls(self.requests, 'nav2_container', '60')
@@ -90,14 +92,15 @@ class ComponentLoadingTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any('NAV2_COMPONENTS_LOADED' in str(call) for call in self.loader.logger.info.call_args_list))
         self.assertEqual(self.node.destroy_client.call_count, 2)
 
-    async def test_all_eleven_load_in_order_without_overlap_and_inventory_before_success(self):
+    async def test_all_full_components_load_in_order_without_overlap_and_inventory_before_success(self):
         original = self.load.factory
         self.load.factory = lambda request, i: self.delayed(original(request, i))
         await self.run_loader()
         self.assertEqual([r.node_name for r in self.load.requests], NAMES)
         self.assertEqual(len(self.inventory.requests), 1)
         self.context.emit_event.assert_not_awaited()
-        self.assertTrue(any('11/11' in str(c) for c in self.loader.logger.info.call_args_list))
+        count = len(NAMES)
+        self.assertTrue(any('{0}/{0}'.format(count) in str(c) for c in self.loader.logger.info.call_args_list))
         self.assertEqual(self.node.destroy_client.call_count, 2)
 
     @staticmethod
@@ -113,7 +116,7 @@ class ComponentLoadingTests(unittest.IsolatedAsyncioTestCase):
             return True
         self.load.ready = ready
         await self.run_loader()
-        self.assertEqual(len(self.load.requests), 11)
+        self.assertEqual(len(self.load.requests), len(NAMES))
 
     async def test_missing_service_times_out_and_stops_without_load_or_retry(self):
         self.load.ready = lambda: False
@@ -187,10 +190,11 @@ class ComponentLoadingTests(unittest.IsolatedAsyncioTestCase):
                 self.assert_failed('/amcl')
 
     async def test_missing_extra_duplicate_or_wrong_inventory_is_fatal(self):
-        variants = [(["/" + n for n in NAMES[:-1]], list(range(1, 11))),
-                    (["/" + n for n in NAMES] + ['/extra'], list(range(1, 13))),
-                    (['/map_server'] * 11, list(range(1, 12))),
-                    (["/" + n for n in NAMES], list(range(2, 13)))]
+        count = len(NAMES)
+        variants = [(["/" + n for n in NAMES[:-1]], list(range(1, count))),
+                    (["/" + n for n in NAMES] + ['/extra'], list(range(1, count + 2))),
+                    (['/map_server'] * count, list(range(1, count + 1))),
+                    (["/" + n for n in NAMES], list(range(2, count + 2)))]
         for names, ids in variants:
             with self.subTest(names=names, ids=ids):
                 self.setUp()
@@ -214,7 +218,7 @@ class ComponentLoadingTests(unittest.IsolatedAsyncioTestCase):
         self.inventory.factory = lambda request, i: Future(polls=None)
         with self.assertRaisesRegex(RuntimeError, 'deadline'):
             await self.run_loader(timeout=0.2)
-        self.assertEqual(len(self.load.requests), 11)
+        self.assertEqual(len(self.load.requests), len(NAMES))
         self.assertTrue(self.inventory.futures[0].cancelled)
         self.assert_failed('final component inventory')
 
@@ -237,7 +241,7 @@ class ComponentLoadingTests(unittest.IsolatedAsyncioTestCase):
             self.loader.execute(self.context)
             self.context.value = 'changed after GroupAction'
             await self.context.futures[0]
-        self.assertEqual([r.parameters for r in self.load.requests], [['original']] * 11)
+        self.assertEqual([r.parameters for r in self.load.requests], [['original']] * len(NAMES))
 
     async def test_invalid_deadline_never_initializes_ros(self):
         for value in ('0', '-1', 'nan', 'inf', '301', 'bad'):
@@ -265,7 +269,7 @@ class AssemblyTests(unittest.TestCase):
             source = runpy.run_path(str(NAV / 'launch/include/bringup.launch.py'))
             return source['_assemble'](context, str(NAV)), context
 
-    def test_exactly_one_container_one_loader_and_unique_eleven_descriptions(self):
+    def test_exactly_one_container_one_loader_and_unique_full_descriptions(self):
         actions, context = self.assemble()
         self.assertEqual(len(actions), 2)
         self.assertEqual(actions[0].kwargs['executable'], 'component_container_isolated')
@@ -286,7 +290,7 @@ class AssemblyTests(unittest.TestCase):
     def test_rtabmap_keeps_legacy_navigation_only_composition(self):
         for value in ('true','1','TRUE',' True '):
             actions, _ = self.assemble(rtabmap=value, full_navigation='false')
-            self.assertEqual([n.kwargs['name'] for n in actions[1].descriptions], NAMES[3:])
+            self.assertEqual([n.kwargs['name'] for n in actions[1].descriptions], LEGACY_NAVIGATION)
         for value in ('false','0','FALSE',' False '):
             actions, _ = self.assemble(rtabmap=value)
             self.assertEqual([n.kwargs['name'] for n in actions[1].descriptions], NAMES)

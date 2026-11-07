@@ -21,7 +21,7 @@ from controller.navigation_gate import NavigationGate
 from robot_agent.full_navigation import NavigationExecution
 from ros_robot_controller.motor_watchdog import MotorWatchdog, ZERO
 from robot_mqtt_gateway import full_protocol
-from robot_mqtt_gateway.config import Authority, Config
+from robot_mqtt_gateway.config import Config, FullAuthority
 from robot_mqtt_gateway.full_engine import FullEngine
 from robot_mqtt_gateway.full_runtime import main, owner_lock
 from robot_mqtt_gateway.protocol import Rejected, canonical, validate as wait_validate
@@ -241,6 +241,22 @@ class FullEngineTests(GatewayCase):
         request = value or self.ros.requests[-1]
         return dict(workflow_id=request['workflow_id'], step_id=request['step_id'],
                     status='SUCCEEDED', output={'action': 'MOVE_TO_POINT'}, error=None)
+
+    def test_active_teleop_defers_a_navigation_step_instead_of_failing_it(self):
+        # ACTIVE Teleop owns motion, so the Gateway must not admit a second velocity source...
+        self.ros.idle = lambda: False
+        self.receive()
+        self.engine.tick()
+        self.assertFalse(self.ros.requests)
+        # ...but the step stays queued and un-failed: no Mission is lost to a held key.
+        row = self.journal.get(self.cmd['commandId'])
+        self.assertEqual(row['state'], 'RECEIVED')
+        self.assertIsNone(row['result'])
+        # Teleop STOP or its deadman releases ownership; the very next tick dispatches.
+        self.ros.idle = lambda: True
+        self.engine.tick()
+        self.assertEqual(len(self.ros.requests), 1)
+        self.assertEqual(self.journal.get(self.cmd['commandId'])['state'], 'IN_FLIGHT')
 
     def test_no_command_means_no_dispatch_or_lease(self):
         self.engine.tick()
@@ -499,22 +515,23 @@ class ProfileTests(GatewayCase):
             with self.assertRaises(Rejected), owner_lock(path):
                 pass
 
-    def test_full_authority_review_rechecks_revocation_and_tolerates_the_retired_lease_key(self):
-        config = replace(self.config, profile='full_navigation')
-        row = json.loads((ROOT / 'ops/mqtt/authority-full-review.json.example').read_text())
-        self.assertNotIn('backend_navigation_lease_verified', row)
-        row.update(broker_host=config.broker_host, valid_until=self.cmd['expiresAt'])
-        for key in ('single_backend_acl_verified', 'retained_messages_disabled',
-                    'canonical_database_preserved', 'dds_full_navigation_isolation_verified'):
-            row[key] = True
-        path = Path(config.authority_review_file)
-        for record in (row, dict(row, backend_navigation_lease_verified=True)):  # existing Pi files keep working
-            path.write_text(json.dumps(record))
-            path.chmod(0o600)
-            authority = Authority(config, clock=lambda: self.clock.wall).load()
-            self.assertTrue(authority.permits())
-        path.unlink()
-        self.assertFalse(authority.permits())
+    def test_full_navigation_needs_no_expiring_review_file(self):
+        example = json.loads((ROOT / 'ops/mqtt/gateway.full.json.example').read_bytes())
+        self.assertNotIn('authority_review_file', example)
+        config = replace(self.config, profile='full_navigation', authority_review_file=None)
+        self.assertTrue(FullAuthority(config).load().permits())
+        # A leftover Pi review file is never read, so even an expired one cannot block FULL.
+        stale = self.directory / 'authority-full-review.json'
+        stale.write_text(json.dumps(dict(valid_until='2000-01-01T00:00:00Z')))
+        stale.chmod(0o600)
+        kept = replace(config, authority_review_file=str(stale))
+        self.assertTrue(FullAuthority(kept).load().permits())
+        # The real gates stay: a disabled deployment and the wait-only profile are still refused.
+        for refused, code in ((replace(config, enabled=False), 'STAGING_DISABLED'),
+                              (self.config, 'FULL_NAVIGATION_PROFILE_REQUIRED')):
+            with self.subTest(code=code), self.assertRaisesRegex(Rejected, code):
+                FullAuthority(refused).load()
+        self.assertFalse(FullAuthority(replace(config, enabled=False)).permits())
 
     def test_full_profile_cannot_run_via_wait_entrypoint(self):
         from robot_mqtt_gateway.__main__ import main as wait_main

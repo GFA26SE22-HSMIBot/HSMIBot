@@ -160,6 +160,12 @@ class RosContainmentTests(GatewayCase):
                 if (path.name in ('telemetry.py', 'localization.py') and isinstance(node,ast.ImportFrom) and node.module=='geometry_msgs.msg'
                         and [item.name for item in node.names]==['PoseWithCovarianceStamped']):
                     continue  # read-only localization pose; never a velocity/motion message
+                if (path.name=='full_runtime.py' and isinstance(node,ast.ImportFrom) and node.module=='geometry_msgs.msg'
+                        and [item.name for item in node.names]==['Twist']):
+                    # The Gateway is the only MQTT consumer, so TELEOP originates here. The explicit
+                    # entrypoint injects the type; full_ros.py stays message-agnostic and the sample
+                    # still traverses velocity_smoother, collision_monitor and NavigationGate.
+                    continue
                 self.assertFalse(any(name.startswith(('robot_gateway','robot_agent.adapters','nav2_msgs',
                     'cv2','serial','smbus','geometry_msgs')) for name in names),path)
 
