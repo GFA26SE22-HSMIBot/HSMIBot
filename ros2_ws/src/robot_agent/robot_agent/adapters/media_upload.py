@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import hashlib
 import json
 import os
 import time
@@ -115,6 +116,7 @@ class MediaUploader:
             data = stream.read(MAX_BYTES + 1)
         if not data or len(data) > MAX_BYTES:
             raise MediaUploadError("MEDIA_FILE_SIZE_INVALID")
+        sha256 = hashlib.sha256(data).hexdigest()
         boundary = uuid.uuid4().hex
         extension = MIME_EXTENSIONS[mime_type]
         body = b"".join((
@@ -147,6 +149,14 @@ class MediaUploader:
                     payload = json.loads(response.read(65536) or b"{}")
             except urllib.error.HTTPError as exc:
                 last = f"MEDIA_UPLOAD_HTTP_{exc.code}"
+                try:
+                    error_payload = json.loads(exc.read(65536) or b"{}")
+                    backend_code = error_payload.get("code") if isinstance(error_payload, dict) else None
+                    if (isinstance(backend_code, str) and len(backend_code) <= 80 and backend_code.isascii()
+                            and backend_code.replace("_", "").isalnum()):
+                        last += f"_{backend_code}"
+                except (OSError, ValueError):
+                    pass
                 exc.close()
                 if exc.code in RETRYABLE:
                     continue
@@ -158,7 +168,8 @@ class MediaUploader:
             if (not isinstance(uploaded, dict) or uploaded.get("uploadStatus") != "AVAILABLE"
                     or type(uploaded.get("id")) is not int or uploaded["id"] != media_id
                     or uploaded.get("mimeType") != mime_type or type(uploaded.get("fileSize")) is not int
-                    or uploaded["fileSize"] != len(data)):
+                    or uploaded["fileSize"] != len(data)
+                    or uploaded.get("sha256") != sha256):
                 raise MediaUploadError("MEDIA_UPLOAD_NOT_AVAILABLE")
             return {"upload_status": "AVAILABLE"}
         raise MediaUploadError(last)

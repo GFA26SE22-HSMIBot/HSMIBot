@@ -1,6 +1,7 @@
 """Backend-reserved CAPTURE_MEDIA: capture, upload to the gateway endpoint, report a compact result."""
 
 import http.server
+import hashlib
 import json
 import threading
 import urllib.error
@@ -22,9 +23,10 @@ class Backend(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         Backend.seen.append((self.path, self.headers.get("X-Robot-Gateway-Key"),
                              self.headers.get("Content-Type"), body))
+        file_data = body.split(b"\r\n\r\n", 1)[1].rsplit(b"\r\n--", 1)[0]
         metadata = {"id": int(self.path.split("/")[-2]), "uploadStatus": "AVAILABLE",
                     "mimeType": body.split(b"Content-Type: ", 1)[1].split(b"\r\n", 1)[0].decode(),
-                    "fileSize": len(body.split(b"\r\n\r\n", 1)[1].rsplit(b"\r\n--", 1)[0])}
+                    "fileSize": len(file_data), "sha256": hashlib.sha256(file_data).hexdigest()}
         code, payload = Backend.responses.pop(0) if Backend.responses else (200, {"data": metadata})
         data = json.dumps(payload).encode()
         self.send_response(code)
@@ -82,7 +84,7 @@ def test_client_errors_and_unconfirmed_storage_are_not_retried(backend, tmp_path
     photo = tmp_path / "x.jpg"
     photo.write_bytes(b"jpeg")
     Backend.responses = [(401, {"code": "GATEWAY_UNAUTHORIZED"})]
-    with pytest.raises(MediaUploadError, match="MEDIA_UPLOAD_HTTP_401"):
+    with pytest.raises(MediaUploadError, match="MEDIA_UPLOAD_HTTP_401_GATEWAY_UNAUTHORIZED"):
         uploader(backend).upload(41, photo, "image/jpeg")
     Backend.responses = [(200, {"data": {"uploadStatus": "FAILED"}})]
     with pytest.raises(MediaUploadError, match="NOT_AVAILABLE"):
@@ -120,6 +122,16 @@ def test_only_confirmation_for_the_reserved_media_is_accepted(backend, tmp_path,
     with pytest.raises(MediaUploadError, match="NOT_AVAILABLE"):
         uploader(backend).upload(41, photo, "image/jpeg")
     assert len(Backend.seen) == 1
+
+
+def test_upload_rejects_a_backend_checksum_that_does_not_match_submitted_bytes(backend, tmp_path):
+    photo = tmp_path / "x.jpg"
+    photo.write_bytes(b"jpeg")
+    Backend.responses = [(200, {"data": {"id": 41, "uploadStatus": "AVAILABLE",
+                                        "mimeType": "image/jpeg", "fileSize": 4,
+                                        "sha256": "0" * 64}})]
+    with pytest.raises(MediaUploadError, match="NOT_AVAILABLE"):
+        uploader(backend).upload(41, photo, "image/jpeg")
 
 
 @pytest.mark.parametrize("mime, expected_timeout, budget", [("image/jpeg", 10, 45), ("video/webm", 20, 75)])
