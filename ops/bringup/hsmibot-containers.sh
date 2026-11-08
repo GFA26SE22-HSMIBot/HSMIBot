@@ -53,7 +53,7 @@ create() {
         -v "$JOURNAL_DIR:/var/lib/hsmibot-mqtt" \
         "$GATEWAY_IMAGE" -lc "source /opt/ros/humble/setup.bash && exec python3 -B -m robot_mqtt_gateway.full_runtime --config /run/mqtt/gateway.full.json --run-full-navigation" >/dev/null
 
-    docker create --name "$TELEMETRY" "${HARDENED[@]}" --user 1000:1000 "${DDS[@]}" \
+    docker create --name "$TELEMETRY" --workdir /home/ubuntu "${HARDENED[@]}" --user 1000:1000 "${DDS[@]}" \
         -e PYTHONPATH=/opt/full-src/robot_mqtt_gateway \
         -v "$REPO/ros2_ws/src/robot_mqtt_gateway:/opt/full-src/robot_mqtt_gateway:ro" \
         -v "$TELEMETRY_DIR/telemetry.json:/run/mqtt/telemetry.json:ro" \
