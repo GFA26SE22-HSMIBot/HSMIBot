@@ -343,7 +343,9 @@ def evaluate(obs, phase='full'):
         elif motor is None or not _fresh(runtime, '/full/motor_status', 1.0):
             check('motor_chain', 'core', False, 'MOTOR_STATUS_SILENT')
         elif motor.get('faulted') is not False:
-            check('motor_chain', 'core', False, 'MOTOR_BRIDGE_FAULTED')
+            reason = motor.get('fault_reason')
+            check('motor_chain', 'core', False, 'MOTOR_BRIDGE_FAULTED' +
+                  (': ' + reason if isinstance(reason, str) and reason else ''))
         elif motor.get('execution') is not None and not gateway_active and report and not report.get('fresh'):
             # The Gateway container is up but its log is unreadable or silent: a log gap is not proof.
             row('motor_chain', 'core', 'UNKNOWN', 'MOTOR_ARMED_GATEWAY_EXECUTION_UNVERIFIED: no fresh Gateway report')
@@ -438,8 +440,11 @@ def evaluate(obs, phase='full'):
         foreign = ownership_problems((runtime or {}).get('ownership'))
         gate = (report.get('graph_ready') == 'True' and report.get('faulted') == 'False' and
                 motor.get('graph_ready') is True and not foreign)
-        check('motion_gate', 'motion', gate, 'Gateway graph_ready=%s faulted=%s; bridge graph_ready=%s%s' % (
+        bridge_reason = motor.get('fault_reason') or motor.get('readiness_reason')
+        check('motion_gate', 'motion', gate,
+              'Gateway graph_ready=%s faulted=%s; bridge graph_ready=%s%s%s' % (
             report.get('graph_ready'), report.get('faulted'), motor.get('graph_ready'),
+            '; bridge reason: ' + bridge_reason if isinstance(bridge_reason, str) and bridge_reason else '',
             '; endpoint mismatch: ' + ', '.join(foreign) if foreign else '; exact endpoint ownership'))
     failing = _failing(rows)
     unknown = [r['name'] for r in rows if r['status'] == 'UNKNOWN']

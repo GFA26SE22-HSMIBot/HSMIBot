@@ -103,10 +103,14 @@ class FullRos:
     def _status(self, msg):
         try:
             value = json.loads(msg.data)
-            if (set(value) != {'deadline', 'execution', 'faulted', 'graph_ready'} or
+            required = {'deadline', 'execution', 'faulted', 'graph_ready'}
+            optional = {'fault_reason', 'readiness_reason'}
+            if (not required <= set(value) or set(value) - required - optional or
                     type(value['deadline']) not in (int, float) or
                     not time.monotonic() < value['deadline'] <= time.monotonic() + 0.3 or
-                    type(value['faulted']) is not bool or type(value['graph_ready']) is not bool):
+                    type(value['faulted']) is not bool or type(value['graph_ready']) is not bool or
+                    any(value.get(key) is not None and not isinstance(value.get(key), str)
+                        for key in optional)):
                 raise ValueError()
             self.status = value
         except (ValueError, TypeError):

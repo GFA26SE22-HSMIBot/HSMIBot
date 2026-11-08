@@ -1125,9 +1125,12 @@ class StatusTests(FullSessionTestCase):
         self.assertIn('fresh and available', rows['environment']['detail'])
         # Core: the motor bridge is faulted.
         report, _ = self.mutated(host, lambda v: v['text'].__setitem__(
-            '/full/motor_status', json.dumps(dict(deadline=1, execution=None, faulted=True, graph_ready=True))))
+            '/full/motor_status', json.dumps(dict(deadline=1, execution=None, faulted=True,
+                graph_ready=True, fault_reason='SCAN_STAMP_STALE age=0.410s limit=0.350s'))))
         self.assertEqual(report['state'], 'FAILED')
         self.assertFalse(report['motion_ready'])
+        rows = {row['name']: row for row in report['rows']}
+        self.assertIn('SCAN_STAMP_STALE', rows['motor_chain']['detail'])
         # Core: localization is not confirmed.
         report, _ = self.mutated(host, lambda v: None, confirmed=False)
         self.assertFalse(report['motion_ready'])
