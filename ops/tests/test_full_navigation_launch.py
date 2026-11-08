@@ -107,12 +107,13 @@ class FullNavigationLaunchTests(unittest.TestCase):
                 self.assertNotIn("create_subscription(Twist, '/full/cmd_vel_smoothed'", source)
                 self.assertIn("lookup_transform('base_footprint', scan.frame", source)
                 self.assertIn("lookup_transform('odom', 'base_footprint'", source)
-                self.assertIn('scan.fresh(', source)
+                self.assertTrue('scan.fresh(' in source or 'scan.unready_reason(' in source)
 
     def test_real_bridge_requires_the_launched_lidar_as_sole_scan_publisher(self):
         bridge = (NAV.parent / 'driver/controller/controller/minimal_motor_bridge.py').read_text()
         lidar = (NAV.parent / 'bringup/launch/hsmibot_stationary.launch.py').read_text()
-        self.assertIn("one_owner(node, '/scan_raw', 'hsmibot_sllidar')", bridge)
+        self.assertIn("('/scan_raw', 'hsmibot_sllidar', False)", bridge)
+        self.assertIn('one_owner(node, topic, owner, subscriptions)', bridge)
         self.assertIn("name='hsmibot_sllidar'", lidar)
         self.assertIn("remappings=[('scan', '/scan_raw')]", lidar)
 

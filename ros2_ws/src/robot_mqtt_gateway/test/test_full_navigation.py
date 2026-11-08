@@ -18,6 +18,8 @@ for relative in ('robot_agent', 'driver/controller', 'driver/ros_robot_controlle
     sys.path.insert(0, str(ROOT / 'ros2_ws/src' / relative))
 
 from controller.navigation_gate import NavigationGate
+from controller.minimal_motor_bridge import bridge_readiness, shutdown_gate
+from controller.scan_safety import ScanSafety
 from robot_agent.full_navigation import NavigationExecution
 from ros_robot_controller.motor_watchdog import MotorWatchdog, ZERO
 from robot_mqtt_gateway import full_protocol
@@ -97,6 +99,8 @@ class GateTests(unittest.TestCase):
             self.gate.tick()
         self.assertIsNone(self.gate.execution)
         self.assertTrue(all(value == (0, 0, 0) for value in self.out))
+        self.assertFalse(self.gate.faulted)
+        self.assertIsNone(self.gate.fault_reason)
 
     def test_vector_speed_and_angular_speed_are_capped(self):
         self.arm()
@@ -131,6 +135,7 @@ class GateTests(unittest.TestCase):
         self.gate.tick()
         self.assertTrue(self.gate.faulted)
         self.assertEqual(self.out[-1], (0, 0, 0))
+        self.assertEqual(self.gate.fault_reason, 'COMMAND_TIMEOUT')
 
     def test_authority_timeout_despite_fresh_velocity(self):
         self.arm()
@@ -140,6 +145,7 @@ class GateTests(unittest.TestCase):
         self.gate.velocity(0.1, 0, 0)
         self.assertEqual(self.out[-1], (0, 0, 0))
         self.assertTrue(self.gate.faulted)
+        self.assertEqual(self.gate.fault_reason, 'LEASE_TIMEOUT')
 
     def test_cancel_zero_retires_token_and_allows_only_new_execution(self):
         self.arm()
@@ -157,6 +163,7 @@ class GateTests(unittest.TestCase):
         self.arm(sequence=2)
         self.assertIsNone(self.gate.execution)
         self.assertTrue(self.gate.faulted)
+        self.assertEqual(self.gate.fault_reason, 'LEASE_TIMEOUT')
 
     def test_bad_or_replayed_lease_fails_closed(self):
         for bad in ({'execution': 'x'}, dict(execution='x', sequence=True, deadline=100.2),
@@ -167,6 +174,150 @@ class GateTests(unittest.TestCase):
         self.arm()
         self.arm()
         self.assertTrue(self.gate.faulted)
+        self.assertEqual(self.gate.fault_reason, 'LEASE_SEQUENCE_REPLAY')
+
+    def test_invalid_lease_while_executing_has_distinct_reason(self):
+        self.arm()
+        self.gate.lease({'execution': 'owned-step'})
+        self.assertTrue(self.gate.faulted)
+        self.assertIsNone(self.gate.execution)
+        self.assertEqual(self.gate.fault_reason, 'INVALID_LEASE')
+
+    def test_first_fault_reason_is_latched_and_callback_runs_once(self):
+        faults = []
+        gate = NavigationGate(lambda *v: self.out.append(v), clock=lambda: self.now,
+                              on_fault=faults.append)
+        gate.lease(dict(execution='owned', sequence=1, deadline=self.now + 0.25))
+        gate.disarm(fault=True, reason='SCAN_STAMP_STALE age=0.410s limit=0.350s')
+        gate.disarm(fault=True, reason='TOPIC_OWNERSHIP_MISMATCH')
+        self.assertEqual(gate.fault_reason, 'SCAN_STAMP_STALE age=0.410s limit=0.350s')
+        self.assertEqual(faults, ['SCAN_STAMP_STALE age=0.410s limit=0.350s'])
+
+    def test_readiness_loss_faults_only_an_active_execution(self):
+        self.gate.disarm(fault=self.gate.execution is not None, reason='SCAN_RECEIVE_STALE')
+        self.assertFalse(self.gate.faulted)
+        self.arm()
+        self.gate.disarm(fault=self.gate.execution is not None, reason='SCAN_RECEIVE_STALE')
+        self.assertTrue(self.gate.faulted)
+        self.assertEqual(self.gate.fault_reason, 'SCAN_RECEIVE_STALE')
+
+
+class BridgeDiagnosticTests(unittest.TestCase):
+    @staticmethod
+    def scan(stamp=99.8):
+        seconds = int(stamp)
+        return SimpleNamespace(
+            header=SimpleNamespace(frame_id='lidar_frame', stamp=SimpleNamespace(
+                sec=seconds, nanosec=int(round((stamp - seconds) * 1e9)))),
+            range_min=0.15, range_max=12.0, ranges=(0.5, float('inf')))
+
+    @staticmethod
+    def node():
+        node = Mock()
+        node.get_node_names_and_namespaces.return_value = [('collision_monitor', '/')]
+        def info(name):
+            return [SimpleNamespace(node_name=name, node_namespace='/')]
+        publishers = {
+            '/scan_raw': 'hsmibot_sllidar',
+            '/full/execution_lease': 'robot_mqtt_gateway_full',
+            '/full/cmd_vel_smoothed': 'velocity_smoother',
+            '/full/cmd_vel_safe': 'collision_monitor',
+            '/full/set_motor': 'minimal_motor_bridge',
+        }
+        subscribers = {
+            '/full/cmd_vel_smoothed': 'collision_monitor',
+            '/full/cmd_vel_safe': 'minimal_motor_bridge',
+            '/full/set_motor': 'ros_robot_controller',
+        }
+        node.get_publishers_info_by_topic.side_effect = lambda topic: info(publishers[topic])
+        node.get_subscriptions_info_by_topic.side_effect = lambda topic: info(subscribers[topic])
+        return node
+
+    @staticmethod
+    def time_type():
+        class Time:
+            @classmethod
+            def from_msg(cls, stamp):
+                return stamp
+        return Time
+
+    def ready_inputs(self):
+        scan = ScanSafety()
+        self.assertTrue(scan.observe(self.scan(), 10.0))
+        tf = Mock()
+        tf.lookup_transform.side_effect = [SimpleNamespace(), SimpleNamespace(
+            header=SimpleNamespace(stamp=SimpleNamespace(sec=99, nanosec=900000000)))]
+        return self.node(), scan, tf
+
+    def test_scan_diagnostics_include_receive_and_source_stamp_age(self):
+        scan = ScanSafety()
+        scan.observe(self.scan(stamp=99.59), 10.0)
+        self.assertEqual(scan.unready_reason(10.0, 100.0),
+                         'SCAN_STAMP_STALE age=0.410s limit=0.350s')
+        scan.observe(self.scan(stamp=100.2), 10.0)
+        self.assertTrue(scan.unready_reason(10.0, 100.0).startswith('SCAN_STAMP_FUTURE'))
+        scan.observe(self.scan(), 10.0)
+        self.assertEqual(scan.unready_reason(10.351, 100.0),
+                         'SCAN_RECEIVE_STALE age=0.351s limit=0.350s')
+
+    def test_topic_owner_and_tf_failures_are_distinguished(self):
+        node, scan, tf = self.ready_inputs()
+        node.get_publishers_info_by_topic.side_effect = lambda topic: [] if topic == '/scan_raw' else [
+            SimpleNamespace(node_name={
+                '/full/execution_lease': 'robot_mqtt_gateway_full',
+                '/full/cmd_vel_smoothed': 'velocity_smoother',
+                '/full/cmd_vel_safe': 'collision_monitor',
+                '/full/set_motor': 'minimal_motor_bridge'}[topic], node_namespace='/')]
+        ok, reason = bridge_readiness(node, scan, tf, 100.0, 10.0, self.time_type())
+        self.assertFalse(ok)
+        self.assertEqual(reason,
+                         'TOPIC_OWNERSHIP_MISMATCH topic=/scan_raw endpoint=publisher expected=hsmibot_sllidar')
+
+        node, scan, tf = self.ready_inputs()
+        tf.lookup_transform.side_effect = RuntimeError('extrapolation into the past by 0.410 seconds')
+        ok, reason = bridge_readiness(node, scan, tf, 100.0, 10.0, self.time_type())
+        self.assertFalse(ok)
+        self.assertIn('SCAN_TF_UNAVAILABLE error=RuntimeError', reason)
+        self.assertIn('extrapolation into the past', reason)
+
+    def test_all_ready_evidence_remains_ready(self):
+        node, scan, tf = self.ready_inputs()
+        self.assertEqual(bridge_readiness(node, scan, tf, 100.0, 10.0, self.time_type()),
+                         (True, None))
+
+    def test_shutdown_zeroes_when_live_and_skips_ros_publish_when_context_invalid(self):
+        output, logger = [], Mock()
+        gate = NavigationGate(lambda *value: output.append(value), clock=lambda: 100.0)
+        gate.lease(dict(execution='owned', sequence=1, deadline=100.25))
+        output.clear()
+        shutdown_gate(gate, True, logger)
+        self.assertEqual(output, [(0.0, 0.0, 0.0)])
+        self.assertIsNone(gate.execution)
+
+        gate = NavigationGate(lambda *value: output.append(value), clock=lambda: 100.0)
+        gate.lease(dict(execution='other', sequence=1, deadline=100.25))
+        output.clear()
+        shutdown_gate(gate, False, logger)
+        self.assertEqual(output, [])
+        self.assertIsNone(gate.execution)
+
+    def test_shutdown_publish_error_falls_back_to_internal_disarm(self):
+        logger = Mock()
+        gate = NavigationGate(lambda *_: None, clock=lambda: 100.0)
+        gate.lease(dict(execution='owned', sequence=1, deadline=100.25))
+        gate.send = Mock(side_effect=RuntimeError('invalid ROS context'))
+        shutdown_gate(gate, True, logger)
+        self.assertIsNone(gate.execution)
+        logger.warning.assert_called_once()
+
+    def test_shutdown_diagnostics_cannot_raise_after_context_loss(self):
+        logger = Mock()
+        logger.warning.side_effect = RuntimeError('logger context invalid')
+        gate = NavigationGate(lambda *_: None, clock=lambda: 100.0)
+        gate.lease(dict(execution='owned', sequence=1, deadline=100.25))
+        gate.send = Mock(side_effect=RuntimeError('publisher context invalid'))
+        shutdown_gate(gate, True, logger)
+        self.assertIsNone(gate.execution)
 
 
 class WatchdogTests(unittest.TestCase):

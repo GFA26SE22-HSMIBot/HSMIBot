@@ -148,6 +148,14 @@ class StateTests(unittest.TestCase):
         self.state.on_navigation_status(json.dumps(dict(deadline=1, execution='s:step', faulted=False, graph_ready=True)))
         self.assertTrue(self.snapshot()['navigation']['armed'])
 
+    def test_motor_diagnostics_do_not_add_mqtt_navigation_fields(self):
+        self.state.on_navigation_status(json.dumps(dict(
+            deadline=1, execution=None, faulted=True, graph_ready=False,
+            fault_reason='SCAN_STAMP_STALE age=0.410s limit=0.350s',
+            readiness_reason='SCAN_STAMP_STALE age=0.410s limit=0.350s')))
+        self.assertEqual(self.snapshot()['navigation'],
+                         dict(armed=False, faulted=True, graphReady=False))
+
     def test_payload_within_wire_limit(self):
         self.state.on_pose('map', -999.999, 999.999, -0.7, 0.7)
         self.state.on_battery(65535)

@@ -246,6 +246,16 @@ class FullRosTests(unittest.TestCase):
         self.ros.status['faulted'] = True
         self.assertFalse(self.ros.ready())
 
+    def test_bridge_status_accepts_diagnostics_without_changing_motion_fields(self):
+        value = dict(deadline=time.monotonic() + 0.2, execution=None, faulted=True,
+                     graph_ready=False, fault_reason='SCAN_STAMP_STALE age=0.410s limit=0.350s',
+                     readiness_reason='SCAN_STAMP_STALE age=0.410s limit=0.350s')
+        self.ros._status(SimpleNamespace(data=json.dumps(value)))
+        self.assertEqual(self.ros.status, value)
+        self.assertFalse(self.ros.graph_ready())
+        self.ros._status(SimpleNamespace(data=json.dumps(dict(value, unexpected=True))))
+        self.assertEqual(self.ros.status, {})
+
     def test_unknown_execution_mode_keeps_the_real_graph(self):
         with patch.dict(os.environ, {'HSMIBOT_EXECUTION_MODE': 'true'}):
             self.assertTrue(self.ros.graph_ready())
