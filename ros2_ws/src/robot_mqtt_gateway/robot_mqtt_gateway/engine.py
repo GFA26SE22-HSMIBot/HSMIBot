@@ -21,6 +21,51 @@ class Engine:
     def required_seconds(self, command):
         return 1
 
+    def execution_bounded(self, command):
+        """False only for a step whose travel must not be cut by expiresAt or timeout_seconds."""
+        return True
+
+    def result_window_open(self, row):
+        if not self.execution_bounded(json.loads(row['command'])):
+            return True
+        return self.now() <= Decimal(row['deadline']) + SESSION_SECONDS
+
+    def on_execution_started(self, row):
+        return None
+
+    def on_execution_finished(self, row):
+        return None
+
+    def earlier_still_open(self, row):
+        for other in self.journal.rows('RECEIVED', 'IN_FLIGHT'):
+            if other['workflow'] == row['workflow'] and other['id'] < row['id']:
+                return True
+        return False
+
+    def earlier_finished(self, row):
+        for other in self.journal.rows('RESULT', 'ACKED'):
+            if other['workflow'] == row['workflow'] and other['id'] < row['id']:
+                return True
+        return False
+
+    def admit_execution(self, row, command, required):
+        """expiresAt limits delivery and bounded actions. It does not limit MOVE_TO_POINT travel,
+        and a later step does not spend that budget while an earlier step is still running."""
+        if not self.execution_bounded(command):
+            return True
+        remaining = Decimal(row['deadline']) - self.now()
+        if remaining > required + self.config.transit_margin_seconds:
+            return True
+        if self.earlier_still_open(row):
+            return False
+        if self.earlier_finished(row):
+            deadline = self.now() + required + self.config.transit_margin_seconds + 1
+            self.journal.extend_deadline(row['id'], deadline)
+            row['deadline'] = str(deadline)
+            return True
+        self.failure(row, self.insufficient_deadline_code)
+        return False
+
     def request(self, row):
         return dict(workflow_id=row['ros_workflow'], step_id=row['ros_step'],
                     type='CONDITION', action='WAIT', params={'duration_seconds': 1})
@@ -73,10 +118,11 @@ class Engine:
         return abs((self.clock() - wall) - (self.monotonic() - mono)) <= 0.5
 
     def failure(self, row, code):
-        if self.now() >= Decimal(row['deadline']):
+        command = json.loads(row['command'])
+        if self.execution_bounded(command) and self.now() >= Decimal(row['deadline']):
             self.journal.mark(row['id'], 'REVIEW')
             return
-        command = json.loads(row['command'])
+        self.on_execution_finished(row)
         self.journal.result(row['id'], self.message(command, 'STEP_RESULT',
                             status='FAILED', output=None, error=code))
 
@@ -111,13 +157,14 @@ class Engine:
         ack_sent = self.publish('COMMAND_ACK', self.message(value, 'COMMAND_ACK', status='RECEIVED'))
         if not new:
             # DUP flag and MQTT packet/client IDs have no role in idempotency.
-            if row['result'] and self.now() <= Decimal(row['deadline']) + SESSION_SECONDS:
+            if row['result'] and self.result_window_open(row):
                 self.publish('STEP_RESULT', json.loads(row['result']))
             return
         if not ack_sent:
             self.failure(row, 'COMMAND_ACK_DELIVERY_UNCERTAIN')
             return
-        if instant(value['expiresAt']) - self.now() <= self.required_seconds(value) + self.config.transit_margin_seconds:
+        if (self.execution_bounded(value) and instant(value['expiresAt']) - self.now()
+                <= self.required_seconds(value) + self.config.transit_margin_seconds):
             self.failure(row, self.insufficient_deadline_code)
 
     def pump(self, maximum=16):
@@ -140,34 +187,36 @@ class Engine:
         self.fence_pending()
         self.pump()
         for row in self.journal.rows('IN_FLIGHT'):
+            if not self.execution_bounded(json.loads(row['command'])):
+                continue
             if Decimal(row['deadline']) - self.now() <= self.config.transit_margin_seconds:
                 self.failure(row, self.result_deadline_code)
                 self.started.pop(row['id'], None)
         inflight = self.journal.rows('IN_FLIGHT')
         for row in self.journal.rows('RECEIVED', limit=16):
-            required = self.required_seconds(json.loads(row['command']))
-            remaining = Decimal(row['deadline']) - self.now()
-            if remaining <= required + self.config.transit_margin_seconds:
-                self.failure(row, self.insufficient_deadline_code)
+            command = json.loads(row['command'])
+            required = self.required_seconds(command)
+            if not self.admit_execution(row, command, required):
                 continue
             if (inflight or not self.transport.ready or not self.authority.permits() or
                     not self.clock_consistent() or not self.dispatchable(row)):
                 continue
             # Recheck the deadline after ROS graph observation, immediately before
             # the irreversible durable intent. Never retry this ROS publication.
-            if Decimal(row['deadline']) - self.now() <= required + self.config.transit_margin_seconds:
-                self.failure(row, self.insufficient_deadline_code)
+            if not self.admit_execution(row, command, required):
                 continue
             self.journal.mark_dispatch(row['id'])
             # FULL synchronous commit can itself consume deadline budget or race
             # with a disconnect/revocation. Fence again after the commit.
             with self.transport.gate:
-                if (Decimal(row['deadline']) - self.now() <= required + self.config.transit_margin_seconds or
-                        not self.transport.active(self.receipt_epochs.get(row['id'])) or
+                deadline_tight = (self.execution_bounded(command) and Decimal(row['deadline']) - self.now()
+                                  <= required + self.config.transit_margin_seconds)
+                if (deadline_tight or not self.transport.active(self.receipt_epochs.get(row['id'])) or
                         not self.authority.permits() or not self.clock_consistent()):
                     self.failure(row, 'DISPATCH_FENCED_AFTER_DURABLE_INTENT')
                     break
                 self.started[row['id']] = self.monotonic()
+                self.on_execution_started(row)
                 try:
                     self.ros.dispatch(self.request(row))
                 except Exception:
@@ -213,12 +262,13 @@ class Engine:
                 raise Rejected('UNOWNED_OR_DUPLICATE_ROS_RESULT')
             if self.isolation_lost(row):
                 raise Rejected('ROS_GRAPH_ISOLATION_LOST')
-            if self.now() >= Decimal(row['deadline']):
+            command = json.loads(row['command'])
+            if self.execution_bounded(command) and self.now() >= Decimal(row['deadline']):
                 self.journal.mark(row['id'], 'REVIEW')
                 raise Rejected('EXPIRED_ROS_RESULT')
             if value['status'] == 'SUCCEEDED':
                 output = self.success_output(row, value)
-                command = json.loads(row['command'])
+                self.on_execution_finished(row)
                 self.journal.result(row['id'], self.message(command, 'STEP_RESULT', status='SUCCEEDED',
                                     output=output, error=None))
             elif (value['status'] == 'FAILED' and isinstance(value['error'], str) and
@@ -236,8 +286,7 @@ class Engine:
 
     def retry_results(self):
         for row in self.journal.due_results(self.clock()):
-            now = self.now()
-            if now > Decimal(row['deadline']) + SESSION_SECONDS:
+            if not self.result_window_open(row):
                 self.journal.mark(row['id'], 'UNCONFIRMED')
                 self.note('RESULT_ACK_WINDOW_EXHAUSTED')
                 continue
