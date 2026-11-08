@@ -5,6 +5,8 @@ only the action-specific input and success output are checked here, mirroring do
 """
 
 from collections import namedtuple
+from datetime import datetime, timezone
+from decimal import Decimal
 import math
 
 from robot_mqtt_gateway.protocol import (
@@ -32,6 +34,26 @@ def topics(prefix):
     return value
 
 
+def _utc(seconds):
+    return datetime.fromtimestamp(float(seconds), timezone.utc).isoformat().replace('+00:00', 'Z')
+
+
+def teleop_time_code(sent, expires, now):
+    """The same 350 ms / 500 ms rules, with one code per failed comparison."""
+    window_ok = expires - sent <= Decimal('0.5')
+    sent_not_future = sent <= now
+    not_expired = now < expires
+    if not window_ok:
+        code = 'INVALID_TELEOP_VALIDITY_WINDOW'
+    elif not sent_not_future:
+        code = 'TELEOP_CLOCK_SKEW'
+    elif not not_expired:
+        code = 'EXPIRED_TELEOP'
+    else:
+        code = None
+    return code, window_ok, sent_not_future, not_expired
+
+
 def validate_teleop(value, now):
     """Validate one short-lived manual velocity command; zero is an unconditional stop."""
     required = {'schemaVersion', 'type', 'robotId', 'sessionId', 'sequence', 'sentAt',
@@ -43,10 +65,16 @@ def validate_teleop(value, now):
         raise Rejected('INVALID_TELEOP')
     try:
         sent, expires = instant(value['sentAt']), instant(value['expiresAt'])
+        if not isinstance(now, Decimal):
+            now = Decimal(str(now))
     except (KeyError, TypeError, ValueError):
         raise Rejected('INVALID_TELEOP_TIME') from None
-    if not sent <= now < expires or expires - sent > 0.5:
-        raise Rejected('EXPIRED_TELEOP')
+    code, window_ok, sent_not_future, not_expired = teleop_time_code(sent, expires, now)
+    print('TELEOP_TIME sentAt=%s expiresAt=%s piNow=%s skewSeconds=%s windowOk=%s sentNotFuture=%s notExpired=%s code=%s' % (
+        value['sentAt'], value['expiresAt'], _utc(now), format(now - sent, 'f'),
+        window_ok, sent_not_future, not_expired, code or 'OK'), flush=True)
+    if code is not None:
+        raise Rejected(code)
     linear, angular = value['linear'], value['angular']
     vector = {'x', 'y', 'z'}
     if (not isinstance(linear, dict) or not isinstance(angular, dict) or

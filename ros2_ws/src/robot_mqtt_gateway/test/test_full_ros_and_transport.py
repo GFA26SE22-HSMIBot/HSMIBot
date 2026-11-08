@@ -384,7 +384,7 @@ class FullRosTests(unittest.TestCase):
         self.ros.stop_teleop()
         self.ros.dispatch(request)
         self.assertIsNotNone(self.ros.active)
-        with self.assertRaisesRegex(Exception, 'TELEOP_NOT_READY_OR_NAVIGATION_ACTIVE'):
+        with self.assertRaisesRegex(Exception, 'NAVIGATION_ACTIVE'):
             self.ros.teleop(dict(sessionId='web-one', sequence=2, linear={'x': 0.2}, angular={'z': 0.0}))
 
     def test_nav2_merely_ready_and_idle_never_blocks_teleop(self):
@@ -403,7 +403,7 @@ class FullRosTests(unittest.TestCase):
         # Motor safety is not optional: losing the Collision Monitor stops admitting Teleop.
         self.ros.stop_teleop()
         self.nodes.remove(('collision_monitor', '/'))
-        with self.assertRaisesRegex(Exception, 'TELEOP_NOT_READY_OR_NAVIGATION_ACTIVE'):
+        with self.assertRaisesRegex(Exception, 'TELEOP_NOT_READY'):
             self.ros.teleop(dict(sessionId='web-one', sequence=2, linear={'x': 0.2}, angular={'z': 0.0}))
 
     def test_teleop_then_stop_then_navigate_without_restarting_anything(self):
@@ -451,7 +451,7 @@ class FullRosTests(unittest.TestCase):
         self.adapter.move_to_point.side_effect = lambda **_: time.sleep(1.0)
         self.ros.dispatch(dict(workflow_id='mission', step_id='step', type='NAVIGATE', params={}))
         self.assertIsNotNone(self.ros.active)
-        with self.assertRaisesRegex(Exception, 'TELEOP_NOT_READY_OR_NAVIGATION_ACTIVE'):
+        with self.assertRaisesRegex(Exception, 'NAVIGATION_ACTIVE'):
             self.ros.teleop(sample)
         # Backend CANCEL zeroes the motor lease before asking Nav2 to stop.
         self.ros.cancel('step')
