@@ -91,11 +91,11 @@ class SerialEnvironmentAdapter(EnvironmentAdapter):
             )
 
         return EnvironmentSample(
-            mq2_raw=SerialEnvironmentAdapter._required_int(
+            mq2_raw=SerialEnvironmentAdapter._nullable_adc(
                 payload,
                 "mq2_raw",
             ),
-            mq135_raw=SerialEnvironmentAdapter._required_int(
+            mq135_raw=SerialEnvironmentAdapter._nullable_adc(
                 payload,
                 "mq135_raw",
             ),
@@ -175,9 +175,20 @@ class SerialEnvironmentAdapter(EnvironmentAdapter):
 
         if value < 0:
             raise ValueError(
-                f"Arduino field '{key}' must be >= 0"
+                f"Arduino field '{key}' is outside its supported range"
             )
 
+        return value
+
+    @staticmethod
+    def _nullable_adc(payload: dict, key: str) -> Optional[int]:
+        if key not in payload:
+            raise ValueError(f"Arduino field '{key}' is required")
+        value = payload.get(key)
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 65535:
+            raise ValueError(f"Arduino field '{key}' must be a 0..65535 integer or null")
         return value
 
     @staticmethod
@@ -203,6 +214,16 @@ class SerialEnvironmentAdapter(EnvironmentAdapter):
         if not math.isfinite(value):
             raise ValueError(
                 f"Arduino field '{key}' must be finite"
+            )
+
+        bounds = {
+            "temperature_c": (-50.0, 150.0),
+            "humidity_pct": (0.0, 100.0),
+        }
+        lower, upper = bounds[key]
+        if not lower <= value <= upper:
+            raise ValueError(
+                f"Arduino field '{key}' is outside its supported range"
             )
 
         return value

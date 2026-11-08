@@ -9,8 +9,8 @@ from typing import Optional
 class EnvironmentSample:
     """One environment snapshot reported by the Arduino."""
 
-    mq2_raw: int
-    mq135_raw: int
+    mq2_raw: Optional[int]
+    mq135_raw: Optional[int]
     temperature_c: Optional[float]
     humidity_pct: Optional[float]
     uptime_ms: int

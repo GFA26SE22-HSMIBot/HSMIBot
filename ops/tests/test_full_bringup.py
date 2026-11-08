@@ -189,7 +189,8 @@ class FullLaunchTests(unittest.TestCase):
     def test_actuation_chain_is_singleton_and_fatal_on_exit(self):
         actions = self.timers[20.0]
         processes = {a.name: a for a in actions if isinstance(a, Process)}
-        self.assertEqual(set(processes), {'hsmibot_rrc', 'hsmibot_motor_bridge', 'hsmibot_effects'})
+        self.assertEqual(set(processes), {'hsmibot_rrc', 'hsmibot_motor_bridge',
+                                          'hsmibot_environment', 'hsmibot_effects'})
         rrc = processes['hsmibot_rrc'].kwargs['cmd']
         self.assertEqual(rrc[:4], ['flock', '-n', '-F', '/tmp/hsmibot-full-rrc.lock'])
         self.assertIn('full_navigation_only:=true', rrc)
@@ -198,6 +199,8 @@ class FullLaunchTests(unittest.TestCase):
         self.assertFalse(processes['hsmibot_rrc'].kwargs['respawn'])
         self.assertFalse(processes['hsmibot_motor_bridge'].kwargs['respawn'])
         self.assertTrue(processes['hsmibot_effects'].kwargs['respawn'])
+        self.assertTrue(processes['hsmibot_environment'].kwargs['respawn'])
+        self.assertIn('robot_agent.environment_monitor', processes['hsmibot_environment'].kwargs['cmd'])
         watched = [a.args[0].kwargs['target_action'].name for a in actions if not isinstance(a, Process)]
         self.assertEqual(sorted(watched), ['hsmibot_motor_bridge', 'hsmibot_rrc'])
 

@@ -85,6 +85,7 @@ ROLE_PATTERNS = (
     ('static_tf', 'static_transform_publisher'), ('camera', 'aurora930_node'),
     ('nav2', 'component_container'), ('nav2', '/lib/nav2_'), ('vision', '/vision/scripts/'),
     ('rrc', 'ros_robot_controller'), ('motor_bridge', 'minimal_motor_bridge'),
+    ('environment_monitor', 'robot_agent.environment_monitor'),
     ('legacy_controller', 'odom_publisher'), ('effects_agent', 'effects_agent'),
     ('effects_agent', 'robot_agent_effects'), ('gateway', 'robot_mqtt_gateway'), ('agent', 'robot_agent'))
 REPORT = re.compile(r'FULL_NAVIGATION graph_ready=(\S+) mqtt_ready=(\S+) active=(\S+) faulted=(\S+) '
@@ -242,6 +243,29 @@ def _failing(rows):
             for group in ('core', 'extra', 'backend', 'motion')}
 
 
+# Capabilities that are genuinely DEGRADED when they fail but are not motion gates: they touch no
+# Nav2 lifecycle node, localization, motor watchdog, execution lease, geofence or command
+# authorization. Only add a name here when losing it cannot make motion less safe.
+MOTION_NEUTRAL_EXTRA = ('environment',)
+
+
+def motion_ready(result):
+    """Motion readiness from the core and motion gates, never from the aggregate capability state.
+
+    An Arduino environment outage must report DEGRADED, but it is not a reason to call the motor
+    path unready. Every other failing capability, any core or motion failure, any missing evidence
+    and any conflict still blocks exactly as before."""
+    if result['state'] in ('WAITING_BACKEND', 'EXECUTING'):
+        return True
+    if result['state'] != 'DEGRADED':
+        return False
+    # DEGRADED already proves: no conflict, a managed session, no core failure, no UNKNOWN row.
+    # The state chain stops at 'extra', so the motion and backend groups are still unchecked here.
+    if result['failing']['motion'] or result['failing']['backend']:
+        return False
+    return not [name for name in result['failing']['extra'] if name not in MOTION_NEUTRAL_EXTRA]
+
+
 def evaluate(obs, phase='full'):
     """Pure readiness decision from one observation; phase 'local' ignores Gateway/telemetry/motion.
 
@@ -358,6 +382,19 @@ def evaluate(obs, phase='full'):
               % results)
         check('effects', 'extra', not once('/robot_agent_effects'), '/robot_agent_effects ' + (
             'running' if not once('/robot_agent_effects') else 'NOT_SINGLE'))
+        environment = None
+        try:
+            environment = json.loads((runtime.get('text') or {}).get('/environment/telemetry', ''))
+        except (TypeError, ValueError):
+            pass
+        monitor_missing = once('/environment_monitor')
+        environment_fresh = _fresh(runtime, '/environment/telemetry', 2.0)
+        environment_available = isinstance(environment, dict) and environment.get('available') is True
+        check('environment', 'extra', not monitor_missing and environment_fresh and environment_available,
+              'missing /environment_monitor' if monitor_missing else
+              'environment topic STALE_OR_MISSING' if not environment_fresh else
+              'Arduino serial unavailable' if not environment_available else
+              'single serial monitor; /environment/telemetry fresh and available')
     if phase == 'full':
         telemetry = inventory.get(TELEMETRY)
         telemetry_report = obs.get('telemetry') or {}
@@ -1140,17 +1177,18 @@ class FullSession:
     def status(self, as_json=False):
         session = self.load()
         result = evaluate(self.observe(session), phase='full')
+        # subsystem_ready stays a full capability summary, so an environment outage still shows here.
         subsystem_ready = not any(row['status'] in ('FAIL', 'UNKNOWN') and row['group'] in ('core', 'extra', 'backend')
                                   for row in result['rows'])
-        motion_ready = result['state'] in ('WAITING_BACKEND', 'EXECUTING')
+        ready_for_motion = motion_ready(result)
         if as_json:
             report = dict(schema_version='1.0', report_kind='full_runtime', profile='full',
                           observed_at_utc=_utc_now(), state=result['state'], exit_code=EXIT[result['state']],
                           managed_session=session is not None, subsystem_ready=subsystem_ready,
-                          motion_ready=motion_ready, control_authorized=False, rows=result['rows'])
+                          motion_ready=ready_for_motion, control_authorized=False, rows=result['rows'])
             print(json.dumps(report, sort_keys=True), file=self.out)
         else:
-            self.render(result, subsystem_ready, motion_ready)
+            self.render(result, subsystem_ready, ready_for_motion)
         return EXIT[result['state']]
 
     def render(self, result, subsystem_ready=None, motion_ready=None):

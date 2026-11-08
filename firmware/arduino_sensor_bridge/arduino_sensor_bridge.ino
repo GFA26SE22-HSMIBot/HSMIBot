@@ -36,13 +36,10 @@ void updateDht(unsigned long now)
   float newTemperature = dht.readTemperature();
   float newHumidity = dht.readHumidity();
 
-  if (!isnan(newTemperature)) {
-    temperatureC = newTemperature;
-  }
-
-  if (!isnan(newHumidity)) {
-    humidityPct = newHumidity;
-  }
+  // Publish the result of this DHT transaction, including failure. Keeping a previous
+  // good value here would incorrectly make a failed read look fresh downstream.
+  temperatureC = newTemperature;
+  humidityPct = newHumidity;
 }
 
 

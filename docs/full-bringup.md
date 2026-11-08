@@ -18,7 +18,8 @@ default profile; `--minimal` keeps the SB-01 offline plan and starts nothing.
    static TF, LiDAR, Aurora930 camera + Vision Worker, RF2O, EKF, Nav2 with the pinned map
    `map_apartment_20261104` and AMCL seeded from START (`start_pose:=auto`), Collision Monitor, RRC Lite
    (`full_navigation_only:=true`) with its
-   watchdog, the motor bridge (`READY_IDLE`, zero output) and `robot_agent_effects`. Log:
+   watchdog, the motor bridge (`READY_IDLE`, zero output), the single-owner Arduino environment monitor and
+   `robot_agent_effects`. Log:
    `/tmp/hsmibot-full/launch.log` inside
    the container. The launch PID is also written to `/tmp/hsmibot-full-launch.pid`, the file the systemd path
    (`ops/bringup/hsmibot-launch.sh`) checks, so the two paths refuse each other.
@@ -35,6 +36,12 @@ navigation executor (`/robot_agent_nav2_adapter`) and the 50 ms motor lease. `ro
 container) executes only non-motion effects (READ_ENVIRONMENT, ANALYZE_VISION, PLAY_AUDIO, CAPTURE_MEDIA) on
 `/full/effect_request`; it has no MQTT connection. The normal Robot Agent, the WAIT-only Agent and any
 legacy Gateway must not run; their nodes make FULL fail.
+
+`environment_monitor` is the only process allowed to open `/dev/arduino`. It publishes the latest validated
+sample or explicit unavailable state on `/environment/telemetry` with ROS history depth 1. Effects and MQTT
+telemetry subscribe to that topic; they never open a second serial reader. `robot-status` reports FULL as
+`DEGRADED` when the monitor node/topic is missing, stale, or explicitly unavailable. The MINIMAL/offline
+profile does not start this monitor or require Arduino hardware.
 
 Never done by the CLI: publishing goals or velocities, `/initialpose`, lifecycle transitions, edits to
 authority/START/map/journal/secrets or creating an execution lease. The sole mutating ROS call is the
@@ -79,7 +86,7 @@ Checked in this order; the first match wins.
 | `STOPPED` | 4 | No session, nothing running, and every check succeeded (no ROS participant is created) |
 | `FAILED` | 3 | Managed session, but a core part is missing, duplicated, faulted or the launch exited |
 | `UNVERIFIED` | 3 | Evidence missing: Docker, process scan, ROS graph probe, `systemctl` or container logs failed. Never reported as stopped or ready |
-| `DEGRADED` | 2 | Navigation core up; camera, vision, effects or telemetry not working |
+| `DEGRADED` | 2 | Navigation core up; camera, vision, effects, environment monitor or telemetry not working |
 | `LOCAL_READY` | 1 | Local robot ready; Gateway not reporting or not connected to the Broker |
 | `MOTION_BLOCKED` | 1 | Gateway is up, but START/localization or exact motion ownership is not verified; navigation is refused |
 | `EXECUTING` | 0 | Gateway reports an active execution; the bridge is ARMED only under its lease |
@@ -90,6 +97,8 @@ Core = container, launch, LiDAR, RF2O/EKF + odom TF, 10 Nav2 lifecycle nodes act
 nodes. Vision is judged by liveness, not detections: one `/hsmibot_vision_worker` as sole publisher of its three
 topics, its three inference processes alive in the session, and no `FAILED`/invalid last result. An empty room
 (no person, face or identity) is therefore not DEGRADED.
+Environment readiness requires exactly one `/environment_monitor`, a fresh `/environment/telemetry` message,
+and `available=true`; serial disconnect or invalid data is never reported healthy.
 
 Motion readiness needs all of: the exact Gateway localization status `START_POSE_CONFIGURED AMCL_ACTIVE
 LOCALIZATION_READY` received within 3 s, the Gateway's own `localization_ready=True`, the `map → base_footprint`

@@ -34,6 +34,18 @@ def test_parse_accepts_null_dht_values():
     assert sample.humidity_pct is None
 
 
+def test_parse_accepts_null_adc_values_without_coercion():
+    sample = SerialEnvironmentAdapter.parse_payload({
+        "mq2_raw": None,
+        "mq135_raw": None,
+        "temperature_c": 29.4,
+        "humidity_pct": 61.0,
+        "uptime_ms": 5000,
+    })
+    assert sample.mq2_raw is None
+    assert sample.mq135_raw is None
+
+
 def test_parse_rejects_missing_mq2():
     with pytest.raises(ValueError):
         SerialEnvironmentAdapter.parse_payload({

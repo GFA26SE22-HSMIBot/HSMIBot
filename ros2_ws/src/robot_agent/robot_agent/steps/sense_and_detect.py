@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import threading
 import time
 from typing import Any, Dict, List
 
@@ -20,6 +21,10 @@ from robot_agent.models import (
 from robot_agent.steps.base import BaseStep
 
 
+class EnvironmentSamplingCanceled(RuntimeError):
+    """A valid Gateway cancel arrived while READ_ENVIRONMENT was still sampling."""
+
+
 class SenseAndDetectStep(BaseStep):
     """Execute sensing and detection workflow actions."""
 
@@ -34,6 +39,12 @@ class SenseAndDetectStep(BaseStep):
     }
 
     DEFAULT_SAMPLE_INTERVAL_MS = 500
+    # Headroom over duration_seconds for read latency and scheduling; the Backend's own expiry
+    # budget for READ_ENVIRONMENT is duration + 20 s, so this stays inside it.
+    ENVIRONMENT_DEADLINE_MARGIN_SECONDS = 10.0
+    # Longest uninterruptible wait between two samples, so a cancel is acted on promptly even when
+    # sample_interval_ms is large.
+    SLEEP_SLICE_SECONDS = 0.25
 
     def __init__(
         self,
@@ -44,6 +55,7 @@ class SenseAndDetectStep(BaseStep):
         recognition=None,
         motion=None,
         evidence=None,
+        clock=time.monotonic,
     ) -> None:
         self._environment = environment
         self._evidence = evidence
@@ -52,6 +64,22 @@ class SenseAndDetectStep(BaseStep):
         self._recognition = recognition
         self._motion = motion
         self._sleep = sleep_fn
+        self._clock = clock
+        # One READ_ENVIRONMENT sampling run at a time, matching EvidenceCapture's cancel contract.
+        self._guard = threading.Lock()
+        self._sampling = None
+
+    def cancel(self, step_id):
+        """Stop the in-flight READ_ENVIRONMENT of this step. True only when that step was sampling.
+
+        This never touches the continuous environment monitor: that is a separate single-owner node
+        publishing /environment/telemetry, and a Workflow cancel must not interrupt it.
+        """
+        with self._guard:
+            if self._sampling is None or self._sampling[0] != step_id:
+                return False
+            self._sampling[1].set()
+            return True
 
     @property
     def step_type(self) -> str:
@@ -221,12 +249,31 @@ class SenseAndDetectStep(BaseStep):
                 sample_interval_ms,
             )
 
-            samples = self._collect_samples(
-                sample_count=sample_count,
-                sample_interval_ms=(
-                    sample_interval_ms
-                ),
-            )
+            stop = threading.Event()
+            with self._guard:
+                if self._sampling is not None:
+                    return StepResult.failure(
+                        step_id=request.step_id,
+                        error="READ_ENVIRONMENT_BUSY",
+                    )
+                self._sampling = (request.step_id, stop)
+            try:
+                samples = self._collect_samples(
+                    sample_count=sample_count,
+                    sample_interval_ms=(
+                        sample_interval_ms
+                    ),
+                    stop=stop,
+                    deadline=self._clock() + (
+                        (duration_seconds or 0)
+                        + self.ENVIRONMENT_DEADLINE_MARGIN_SECONDS
+                    ),
+                )
+            finally:
+                with self._guard:
+                    if (self._sampling is not None
+                            and self._sampling[0] == request.step_id):
+                        self._sampling = None
 
             output = self._build_environment_output(
                 sensors=sensors,
@@ -237,6 +284,13 @@ class SenseAndDetectStep(BaseStep):
                 sample_interval_ms=(
                     sample_interval_ms
                 ),
+            )
+
+        except EnvironmentSamplingCanceled:
+            # A canceled request never reports SUCCEEDED, and the partial samples are discarded.
+            return StepResult.canceled(
+                step_id=request.step_id,
+                error="READ_ENVIRONMENT_CANCELED",
             )
 
         except (
@@ -258,20 +312,49 @@ class SenseAndDetectStep(BaseStep):
         self,
         sample_count: int,
         sample_interval_ms: int,
+        stop: threading.Event | None = None,
+        deadline: float | None = None,
     ) -> List[EnvironmentSample]:
         samples = []
 
         for index in range(sample_count):
+            self._check_sampling(stop, deadline)
             samples.append(
                 self._environment.read_sample()
             )
 
             if index + 1 < sample_count:
-                self._sleep(
-                    sample_interval_ms / 1000.0
+                self._wait(
+                    sample_interval_ms / 1000.0,
+                    stop,
+                    deadline,
                 )
 
         return samples
+
+    def _check_sampling(self, stop, deadline) -> None:
+        if stop is not None and stop.is_set():
+            raise EnvironmentSamplingCanceled()
+        if deadline is not None and self._clock() > deadline:
+            raise RuntimeError(
+                "READ_ENVIRONMENT_DEADLINE_EXCEEDED"
+            )
+
+    def _wait(self, seconds: float, stop, deadline) -> None:
+        """Sleep in bounded slices so a cancel or the deadline is noticed during a long interval."""
+        if stop is None and deadline is None:
+            self._sleep(seconds)
+            return
+        remaining = seconds
+        while remaining > 0:
+            self._check_sampling(stop, deadline)
+            slice_seconds = min(
+                remaining,
+                self.SLEEP_SLICE_SECONDS,
+            )
+            self._sleep(slice_seconds)
+            remaining -= slice_seconds
+        self._check_sampling(stop, deadline)
 
     def _build_environment_output(
         self,
@@ -299,7 +382,13 @@ class SenseAndDetectStep(BaseStep):
             smoke_values = [
                 sample.mq2_raw
                 for sample in samples
+                if sample.mq2_raw is not None
             ]
+
+            if not smoke_values:
+                raise RuntimeError(
+                    "MQ2 smoke data is unavailable"
+                )
 
             output["smoke"] = max(
                 smoke_values
@@ -321,9 +410,17 @@ class SenseAndDetectStep(BaseStep):
                 temperature_values
             )
 
-        output["air_quality_raw"] = max(
+        air_quality_values = [
             sample.mq135_raw
             for sample in samples
+            if sample.mq135_raw is not None
+        ]
+        if not air_quality_values:
+            raise RuntimeError(
+                "MQ135 air-quality data is unavailable"
+            )
+        output["air_quality_raw"] = max(
+            air_quality_values
         )
 
         humidity_values = [

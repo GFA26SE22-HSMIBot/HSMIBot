@@ -96,7 +96,7 @@ def fake_ros_agent(standard=False):
                 return Step
 
             adapters = {
-                'nav2_navigation': 'Nav2NavigationAdapter', 'serial_environment': 'SerialEnvironmentAdapter',
+                'nav2_navigation': 'Nav2NavigationAdapter',
                 'ros_camera': 'RosCameraAdapter', 'vision_result': 'VisionResultAdapter',
                 'face_recognition_result': 'FaceRecognitionResultAdapter', 'motion_result': 'MotionResultAdapter',
                 'text_command': 'TextCommandAdapter', 'voice_command': 'WonderEchoVoiceAdapter',
@@ -106,6 +106,8 @@ def fake_ros_agent(standard=False):
             for suffix, name in adapters.items():
                 sys.modules['robot_agent.adapters.' + suffix] = module(
                     'robot_agent.adapters.' + suffix, **{name: mock.Mock(return_value=mock.Mock())})
+            sys.modules['robot_agent.environment_topic'] = module(
+                'robot_agent.environment_topic', RosEnvironmentAdapter=mock.Mock(return_value=mock.Mock()))
             for suffix, name, kind in (
                     ('navigate', 'NavigateStep', 'NAVIGATE'), ('sense_and_detect', 'SenseAndDetectStep', 'SENSE_AND_DETECT'),
                     ('communicate', 'CommunicateStep', 'COMMUNICATE'), ('execute_action', 'ExecuteActionStep', 'EXECUTE_ACTION'),

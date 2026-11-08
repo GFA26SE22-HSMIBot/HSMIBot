@@ -24,8 +24,8 @@ NAV2_LIFECYCLE = ('map_server', 'amcl', 'controller_server', 'smoother_server', 
 VISION_TOPICS = ('/robot_agent/vision/person_detections', '/robot_agent/vision/face_detections',
                  '/robot_agent/vision/face_recognition')
 SAMPLED = ('/scan_raw', '/odom_rf2o', '/odom', '/aurora/rgb/image_raw', '/aurora/depth/image_raw',
-           '/full/motor_status', '/full/localization_status') + VISION_TOPICS
-TEXT = ('/full/motor_status', '/full/localization_status')
+           '/full/motor_status', '/full/localization_status', '/environment/telemetry') + VISION_TOPICS
+TEXT = ('/full/motor_status', '/full/localization_status', '/environment/telemetry')
 # Introspection only (no subscription): every endpoint the Gateway/bridge single-owner checks rely on.
 OWNERSHIP = ('/full/cmd_vel_nav', '/full/cmd_vel_smoothed', '/full/cmd_vel_safe', '/full/set_motor',
              '/full/execution_lease', '/full/motor_status', '/full/disabled_goal_pose') + VISION_TOPICS

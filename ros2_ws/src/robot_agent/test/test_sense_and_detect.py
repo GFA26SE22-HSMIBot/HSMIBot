@@ -343,3 +343,146 @@ def test_smoke_still_works_without_dht():
 
     assert result.status == StepStatus.SUCCEEDED
     assert result.output["smoke"] == 350
+
+
+# ---- ENV-06B Fix 3: READ_ENVIRONMENT cancellation and bounded deadline ----
+
+
+def _request(step_id="sense-001", params=None):
+    return StepRequest(
+        step_id=step_id,
+        step_type="SENSE_AND_DETECT",
+        action="READ_ENVIRONMENT",
+        params=params or {"sensors": ["SMOKE"], "duration_seconds": 10},
+    )
+
+
+def _context():
+    return WorkflowContext(workflow_id="workflow-test")
+
+
+def test_a_cancel_stops_sampling_and_never_reports_succeeded():
+    adapter = FakeEnvironmentAdapter([make_sample() for _ in range(100)])
+    step = SenseAndDetectStep(adapter, sleep_fn=lambda _: None)
+
+    reads = []
+    original = adapter.read_sample
+
+    def read_sample():
+        reads.append(1)
+        # A valid Gateway cancel for this exact step arrives mid-run.
+        if len(reads) == 3:
+            assert step.cancel("sense-001") is True
+        return original()
+
+    adapter.read_sample = read_sample
+    result = step.execute(_request(), _context())
+
+    assert result.status is StepStatus.CANCELED
+    assert result.status is not StepStatus.SUCCEEDED
+    assert result.error == "READ_ENVIRONMENT_CANCELED"
+    assert result.output == {}
+    # Sampling really stopped instead of running out the 21-sample budget.
+    assert len(reads) == 3
+
+
+def test_a_cancel_for_another_step_is_ignored():
+    adapter = FakeEnvironmentAdapter([make_sample() for _ in range(5)])
+    step = SenseAndDetectStep(adapter, sleep_fn=lambda _: None)
+
+    def read_sample():
+        assert step.cancel("some-other-step") is False
+        return make_sample()
+
+    adapter.read_sample = read_sample
+    result = step.execute(
+        _request(params={"sensors": ["SMOKE"], "duration_seconds": 1}),
+        _context(),
+    )
+    assert result.status is StepStatus.SUCCEEDED
+
+
+def test_cancel_outside_a_sampling_run_reports_nothing_to_cancel():
+    step = SenseAndDetectStep(FakeEnvironmentAdapter([]), sleep_fn=lambda _: None)
+    assert step.cancel("sense-001") is False
+    # The registry is cleared after a completed run, so a late cancel is a no-op.
+    adapter = FakeEnvironmentAdapter([make_sample()])
+    step = SenseAndDetectStep(adapter, sleep_fn=lambda _: None)
+    assert step.execute(_request(params={"sensors": ["SMOKE"]}), _context()).status is StepStatus.SUCCEEDED
+    assert step.cancel("sense-001") is False
+
+
+def test_a_cancel_during_the_inter_sample_wait_is_noticed_without_another_read():
+    adapter = FakeEnvironmentAdapter([make_sample() for _ in range(50)])
+    slept = []
+
+    def sleep_fn(seconds):
+        slept.append(seconds)
+        if len(slept) == 1:
+            step.cancel("sense-001")
+
+    step = SenseAndDetectStep(adapter, sleep_fn=sleep_fn)
+    result = step.execute(
+        _request(params={"sensors": ["SMOKE"], "duration_seconds": 5, "sample_interval_ms": 2000}),
+        _context(),
+    )
+    assert result.status is StepStatus.CANCELED
+    assert adapter.calls == 1, "no further sample was read after the cancel"
+    # A long interval is waited in bounded slices, so the cancel is acted on promptly.
+    assert slept[0] <= SenseAndDetectStep.SLEEP_SLICE_SECONDS
+
+
+def test_sampling_has_a_bounded_deadline_and_fails_instead_of_succeeding():
+    adapter = FakeEnvironmentAdapter([make_sample() for _ in range(2000)])
+    ticks = iter([0.0] + [100.0] * 2000)
+    step = SenseAndDetectStep(adapter, sleep_fn=lambda _: None, clock=lambda: next(ticks))
+    result = step.execute(
+        _request(params={"sensors": ["SMOKE"], "duration_seconds": 10}),
+        _context(),
+    )
+    assert result.status is StepStatus.FAILED
+    assert result.error == "READ_ENVIRONMENT_DEADLINE_EXCEEDED"
+    assert result.status is not StepStatus.SUCCEEDED
+
+
+def test_max_aggregation_over_many_samples_is_unchanged():
+    adapter = FakeEnvironmentAdapter([
+        make_sample(mq2=100, mq135=10, temperature=20.0, humidity=30.0),
+        make_sample(mq2=900, mq135=70, temperature=35.5, humidity=80.0),
+        make_sample(mq2=400, mq135=50, temperature=25.0, humidity=55.0),
+    ])
+    step = SenseAndDetectStep(adapter, sleep_fn=lambda _: None)
+    result = step.execute(
+        _request(params={
+            "sensors": ["SMOKE", "TEMPERATURE", "HUMIDITY", "AIR_QUALITY"],
+            "duration_seconds": 1,
+            "sample_interval_ms": 500,
+        }),
+        _context(),
+    )
+    assert result.status is StepStatus.SUCCEEDED
+    assert result.output["sample_count"] == 3
+    assert result.output["smoke"] == 900
+    assert result.output["air_quality_raw"] == 70
+    assert result.output["temperature"] == 35.5
+    assert result.output["humidity"] == 80.0
+
+
+def test_two_concurrent_read_environment_runs_are_refused_not_interleaved():
+    adapter = FakeEnvironmentAdapter([make_sample() for _ in range(10)])
+    step = SenseAndDetectStep(adapter, sleep_fn=lambda _: None)
+    second = {}
+
+    def read_sample():
+        if not second:
+            second["result"] = step.execute(
+                _request(step_id="sense-002", params={"sensors": ["SMOKE"]}),
+                _context(),
+            )
+        return make_sample()
+
+    adapter.read_sample = read_sample
+    first = step.execute(_request(params={"sensors": ["SMOKE"]}), _context())
+    assert first.status is StepStatus.SUCCEEDED
+    assert second["result"].status is StepStatus.FAILED
+    assert second["result"].error == "READ_ENVIRONMENT_BUSY"
