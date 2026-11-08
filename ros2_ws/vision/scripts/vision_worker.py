@@ -349,7 +349,11 @@ def main():
     finally:
         node.close()
         node.destroy_node()
-        rclpy.shutdown()
+        # Humble's rclpy SIGINT handler shuts the global context down before KeyboardInterrupt
+        # reaches here, so an unguarded second shutdown raises RCLError('rcl_shutdown already
+        # called'). The guard makes this teardown idempotent however the spin ended.
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == '__main__':

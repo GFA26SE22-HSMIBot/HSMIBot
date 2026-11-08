@@ -70,6 +70,34 @@ class SerialOwnerLock:
             self._file = None
 
 
+class PublishGate:
+    """Serialise publishing against ROS teardown.
+
+    The reader publishes from its own thread while the main thread tears ROS down. Closing the gate
+    waits for an in-flight publish to finish and turns every later one into a no-op, so a sample can
+    never reach a destroyed publisher - including from a reader that wakes up from a blocked serial
+    read after the shutdown join expired.
+    """
+
+    def __init__(self, publish):
+        self._publish = publish
+        self._lock = threading.Lock()
+        self._open = True
+
+    def publish(self, raw):
+        with self._lock:
+            if self._open:
+                self._publish(raw)
+
+    def close(self):
+        with self._lock:
+            self._open = False
+
+    def is_open(self):
+        with self._lock:
+            return self._open
+
+
 class EnvironmentReader:
     """Reconnect on serial failures and publish unavailable exactly once per outage.
 
@@ -125,7 +153,8 @@ def main(args=None):
         message.data = raw
         publisher.publish(message)
 
-    reader = EnvironmentReader(SerialEnvironmentAdapter(), publish, stop)
+    gate = PublishGate(publish)
+    reader = EnvironmentReader(SerialEnvironmentAdapter(), gate.publish, stop)
     worker = threading.Thread(target=reader.run, name="environment-serial", daemon=True)
     worker.start()
     try:
@@ -133,21 +162,35 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
-        stop.set()
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
-        # A blocking serial read is bounded by the adapter's own timeout and retry budget, so the
-        # join is bounded too. If the worker is still reading when it expires, keep the lock: the
-        # port is still owned, and the kernel releases the lock when this process exits. Releasing
-        # it here would be the bug ENV-05 found.
-        released = stop_reader(worker, reader, SHUTDOWN_JOIN_SECONDS)
+        released = shutdown_runtime(stop, worker, reader, gate, node, rclpy)
         if released:
             owner.close()
         else:
             print('ENVIRONMENT_MONITOR_SERIAL_BUSY: reader still owns the port; '
                   'serial ownership is released by process exit, not here', flush=True)
     return 0 if released else 3
+
+
+def shutdown_runtime(stop, worker, reader, gate, node, ros, timeout=SHUTDOWN_JOIN_SECONDS):
+    """Stop the reader first, then tear ROS down; return True when the serial port is released.
+
+    The publisher must outlive the reader thread, otherwise a publish already under way lands on a
+    destroyed handle and raises InvalidHandle. So: stop the loop, wait for it (bounded), close the
+    gate so a still-blocked reader can no longer publish, and only then destroy the node and shut
+    the context down. Every wait is bounded, so shutdown cannot hang.
+
+    A blocking serial read is bounded by the adapter's own timeout and retry budget, so the join is
+    bounded too. If the worker is still reading when it expires, the lock is kept: the port is still
+    owned, and the kernel releases the lock when this process exits. Releasing it here would be the
+    bug ENV-05 found.
+    """
+    stop.set()
+    released = stop_reader(worker, reader, timeout)
+    gate.close()
+    node.destroy_node()
+    if ros.ok():
+        ros.shutdown()
+    return released
 
 
 def stop_reader(worker, reader, timeout):
