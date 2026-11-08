@@ -248,11 +248,13 @@ class FullRos:
                 self.cancel(self.active['step_id'])
             return 'STOPPED'
         now = time.monotonic()
+        if (self.active is not None or self.local is not None or self.patrol is not None or
+                not self.execution.idle()):
+            raise Rejected('NAVIGATION_ACTIVE')
         if (self.teleop_velocity is None or self.max_linear_speed == 0.0 or
                 abs(linear) > self.max_linear_speed or abs(angular) > 0.5 or
-                self.active is not None or self.local is not None or self.patrol is not None or
-                not self.execution.idle() or not self.graph_ready()):
-            raise Rejected('TELEOP_NOT_READY_OR_NAVIGATION_ACTIVE')
+                not self.graph_ready()):
+            raise Rejected('TELEOP_NOT_READY')
         session, sequence = value['sessionId'], value['sequence']
         if self.teleop_session is not None and self.teleop_session != session and now < self.teleop_expiry:
             raise Rejected('TELEOP_SESSION_BUSY')

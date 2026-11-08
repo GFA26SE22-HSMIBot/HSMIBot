@@ -1,6 +1,8 @@
 """Backend CANCEL offline tests: no ROS runtime, sockets or devices."""
 
 from dataclasses import replace
+from datetime import datetime, timezone
+from decimal import Decimal
 import json
 import sys
 import threading
@@ -262,6 +264,35 @@ class SubscriptionTests(unittest.TestCase):
         client.disconnect.assert_called_once()
         transport.on_subscribe(client, None, 7, granted + [SimpleNamespace(value=1)] * 3, None)
         self.assertTrue(transport.ready)
+
+
+class TeleopTimeTests(unittest.TestCase):
+    def message(self, sent, expires):
+        def stamp(seconds):
+            return datetime.fromtimestamp(seconds, timezone.utc).isoformat().replace('+00:00', 'Z')
+        return dict(schemaVersion=2, type='TELEOP', robotId='hsmibot', sessionId='web-one', sequence=1,
+                    sentAt=stamp(sent), expiresAt=stamp(expires),
+                    linear={'x': 0.1, 'y': 0.0, 'z': 0.0}, angular={'x': 0.0, 'y': 0.0, 'z': 0.0})
+
+    def test_350ms_window_is_accepted_and_half_second_remains_valid(self):
+        now = 1_700_000_000
+        self.assertEqual(full_protocol.validate_teleop(self.message(now, now + 0.35), now)['linear']['x'], 0.1)
+        code, window_ok, sent_ok, fresh = full_protocol.teleop_time_code(
+            Decimal('10'), Decimal('10.5'), Decimal('10.1'))
+        self.assertIsNone(code)
+        self.assertTrue(window_ok and sent_ok and fresh)
+
+    def test_timestamp_rejections_keep_separate_codes(self):
+        now = 1_700_000_000
+        cases = (
+            (now, now + 1, 'INVALID_TELEOP_VALIDITY_WINDOW'),
+            (now + 0.05, now + 0.40, 'TELEOP_CLOCK_SKEW'),
+            (now - 0.35, now, 'EXPIRED_TELEOP'),
+        )
+        for sent, expires, code in cases:
+            with self.subTest(code=code):
+                with self.assertRaisesRegex(Rejected, '^%s$' % code):
+                    full_protocol.validate_teleop(self.message(sent, expires), now)
 
 
 if __name__ == '__main__':
