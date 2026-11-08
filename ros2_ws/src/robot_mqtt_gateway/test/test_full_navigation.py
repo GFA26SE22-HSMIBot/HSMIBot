@@ -278,18 +278,26 @@ class FullEngineTests(GatewayCase):
         self.assertEqual(len(self.ros.requests), 1)
         self.assertEqual(self.journal.get(1)['state'], 'IN_FLIGHT')
 
-    def test_navigation_needs_no_backend_renewal_and_ends_at_its_own_timeout(self):
+    def test_navigation_renews_the_lease_past_timeout_until_nav2_returns(self):
         self.dispatch()
         leases = len(self.ros.leases)
         self.clock.advance(5)
         self.engine.tick()
         self.assertEqual(self.journal.get(1)['state'], 'IN_FLIGHT')
         self.assertGreater(len(self.ros.leases), leases, 'the Gateway renews the local motor lease itself')
-        self.assertLessEqual(self.ros.leases[-1][1], 5.0 + 1e-9)
-        self.clock.advance(5.01)
+        self.assertEqual(self.ros.leases[-1][1], 1.0)
+        # timeout_seconds and expiresAt are not a travel limit.
+        self.clock.advance(30)
         self.engine.tick()
-        self.assertEqual(json.loads(self.journal.get(1)['result'])['error'], 'NAVIGATION_EXECUTION_TIMEOUT')
+        self.assertEqual(self.journal.get(1)['state'], 'IN_FLIGHT')
+        self.assertIsNone(self.journal.get(1)['result'])
+        self.assertEqual(self.ros.leases[-1][1], 1.0)
         self.assertEqual(len(self.ros.requests), 1)
+        self.engine.ros_result(canonical(self.success()))
+        timing = self.journal.execution_timing(1)
+        self.assertIsNotNone(timing['started'])
+        self.assertIsNotNone(timing['completed'])
+        self.assertGreater(float(timing['duration']), 30)
 
     def test_conflicting_duplicate_is_rejected_and_changes_nothing(self):
         self.dispatch()
@@ -413,12 +421,31 @@ class FullEngineTests(GatewayCase):
         self.engine.tick()
         self.assertEqual(json.loads(self.journal.get(1)['result'])['error'], 'ROS_GRAPH_ISOLATION_LOST')
 
-    def test_execution_timeout_despite_fresh_backend_duplicates(self):
+    def test_fresh_duplicates_do_not_timeout_a_move(self):
         self.cmd['input']['timeout_seconds'] = 1
         self.dispatch()
-        self.clock.advance(1.01)
+        self.clock.advance(30)
+        self.receive()
         self.engine.tick()
-        self.assertEqual(json.loads(self.journal.get(1)['result'])['error'], 'NAVIGATION_EXECUTION_TIMEOUT')
+        self.assertEqual(self.journal.get(1)['state'], 'IN_FLIGHT')
+        self.assertIsNone(self.journal.get(1)['result'])
+
+    def test_second_move_waits_and_is_not_expired_by_the_first_deadline(self):
+        self.cmd['expiresAt'] = command(self.clock)['expiresAt']  # wall + 30s
+        self.dispatch()
+        second = dict(self.cmd, commandId=2, missionStepId=4)
+        self.receive(second)
+        self.clock.advance(40)
+        self.engine.tick()
+        self.assertEqual(self.journal.get(1)['state'], 'IN_FLIGHT')
+        self.assertEqual(self.journal.get(2)['state'], 'RECEIVED')
+        self.assertIsNone(self.journal.get(2)['result'])
+        self.assertEqual(len(self.ros.requests), 1)
+        self.engine.ros_result(canonical(self.success()))
+        self.engine.tick()
+        self.assertEqual(self.journal.get(1)['state'], 'RESULT')
+        self.assertEqual(self.journal.get(2)['state'], 'IN_FLIGHT')
+        self.assertEqual(len(self.ros.requests), 2)
 
     def test_success_persists_and_duplicate_replays_without_goal(self):
         self.dispatch()

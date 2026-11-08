@@ -1,5 +1,6 @@
 """Durable at-most-once dispatch intent and immutable application-result outbox."""
 
+from decimal import Decimal
 import fcntl
 import hashlib
 import json
@@ -68,6 +69,9 @@ class Journal:
                 # A CANCEL may arrive before its COMMAND; the tombstone prevents a later dispatch.
                 self.db.execute('''CREATE TABLE IF NOT EXISTS cancels (
                     id INTEGER PRIMARY KEY, workflow INTEGER NOT NULL, step INTEGER NOT NULL)''')
+                # Monitoring only. Not a timeout and not part of the MQTT contract.
+                self.db.execute('''CREATE TABLE IF NOT EXISTS execution_timing (
+                    id INTEGER PRIMARY KEY, started TEXT, completed TEXT, duration_seconds TEXT)''')
             self.db.execute('CREATE INDEX IF NOT EXISTS result_due ON commands(state,next_retry,id)')
             fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
             try:
@@ -119,6 +123,32 @@ class Journal:
         except sqlite3.IntegrityError:
             raise Rejected('RUN_STEP_OWNERSHIP_CONFLICT') from None
         return self.get(command['commandId']), True
+
+    def extend_deadline(self, ident, deadline):
+        with self.db:
+            self.db.execute("UPDATE commands SET deadline=? WHERE id=? AND state='RECEIVED'", (str(deadline), ident))
+
+    def record_execution_start(self, ident, wall):
+        """Wall time when Nav2 was actually dispatched. Not an execution limit."""
+        with self.db:
+            self.db.execute('''INSERT INTO execution_timing(id, started) VALUES(?,?)
+                ON CONFLICT(id) DO UPDATE SET started=excluded.started''', (ident, str(wall)))
+
+    def record_execution_finish(self, ident, wall):
+        row = self.db.execute('SELECT started FROM execution_timing WHERE id=?', (ident,)).fetchone()
+        if row is None or row[0] is None:
+            return
+        duration = Decimal(str(wall)) - Decimal(row[0])
+        with self.db:
+            self.db.execute('''UPDATE execution_timing SET completed=?, duration_seconds=? WHERE id=?''',
+                            (str(wall), str(duration), ident))
+
+    def execution_timing(self, ident):
+        row = self.db.execute('SELECT started, completed, duration_seconds FROM execution_timing WHERE id=?',
+                              (ident,)).fetchone()
+        if row is None:
+            return None
+        return {'started': row[0], 'completed': row[1], 'duration': row[2]}
 
     def mark_dispatch(self, ident):
         self.capacity()

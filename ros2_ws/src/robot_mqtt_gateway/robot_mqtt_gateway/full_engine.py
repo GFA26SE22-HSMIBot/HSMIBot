@@ -152,11 +152,26 @@ class FullEngine(Engine):
                 Engine.failure(self, queued, reason)
                 self.started.pop(queued['id'], None)
 
+    def execution_bounded(self, command):
+        # PATROL_ZONE and every other action keep their own timeout. Only MOVE_TO_POINT runs until Nav2 returns.
+        return command.get('action') != 'MOVE_TO_POINT'
+
+    def on_execution_started(self, row):
+        if json.loads(row['command']).get('action') == 'MOVE_TO_POINT':
+            self.journal.record_execution_start(row['id'], self.clock())
+
+    def on_execution_finished(self, row):
+        if json.loads(row['command']).get('action') == 'MOVE_TO_POINT':
+            self.journal.record_execution_finish(row['id'], self.clock())
+
     def fence_pending(self):
         super().fence_pending()
         for row in self.journal.rows('IN_FLIGHT'):
+            command = json.loads(row['command'])
+            if not self.execution_bounded(command):
+                continue
             began = self.started.get(row['id'])
-            timeout = self.required_seconds(json.loads(row['command']))
+            timeout = self.required_seconds(command)
             if began is None or self.monotonic() - began >= timeout:
                 navigation = self.row_kind(row) in ('navigation', 'patrol')
                 self.failure(row, 'NAVIGATION_EXECUTION_TIMEOUT' if navigation else 'EXECUTION_TIMEOUT')
@@ -206,7 +221,13 @@ class FullEngine(Engine):
             with self.transport.gate:
                 self.fence_pending()
                 if self.journal.get(row['id'])['state'] == 'IN_FLIGHT':
-                    left = self.required_seconds(json.loads(row['command'])) - (self.monotonic() - self.started[row['id']])
+                    command = json.loads(row['command'])
+                    # MOVE_TO_POINT keeps a short repeating lease for the whole Nav2 run.
+                    # The lease is not a maximum travel time; renew stops when the step ends or this loop dies.
+                    if command.get('action') == 'MOVE_TO_POINT':
+                        left = 1.0
+                    else:
+                        left = self.required_seconds(command) - (self.monotonic() - self.started[row['id']])
                     self.ros.renew(row['ros_step'], left)
 
     def close(self):
