@@ -10,5 +10,7 @@
   "period_seconds": 1.0,
   "pose_topic": "/amcl_pose",
   "battery_topic": "/ros_robot_controller/battery",
-  "navigation_status_topic": "/full/motor_status"
+  "navigation_status_topic": "/full/motor_status",
+  "plan_topic": "/plan",
+  "environment_topic": "/environment/telemetry"
 }

@@ -71,13 +71,13 @@ def _node_class():
             from robot_agent.adapters.espeak_dynamic_tts import EspeakDynamicTTSAdapter
             from robot_agent.adapters.face_recognition_result import FaceRecognitionResultAdapter
             from robot_agent.adapters.motion_result import MotionResultAdapter
-            from robot_agent.adapters.serial_environment import SerialEnvironmentAdapter
+            from robot_agent.environment_topic import RosEnvironmentAdapter
             from robot_agent.adapters.vision_result import VisionResultAdapter
             from robot_agent.adapters.wonderecho_preset_audio import WonderEchoPresetAudioAdapter
             from robot_agent.registry import StepRegistry
             from robot_agent.steps.execute_action import ExecuteActionStep
             from robot_agent.steps.sense_and_detect import SenseAndDetectStep
-            self._environment = SerialEnvironmentAdapter()
+            self._environment = RosEnvironmentAdapter(self)
             self._vision = VisionResultAdapter(self)
             self._face = VisionResultAdapter(self, topic='/robot_agent/vision/face_detections',
                                              model='scrfd_500m', detection_class='face', count_field='face_count')
@@ -111,9 +111,10 @@ def _node_class():
                 self.get_logger().warning(f'WonderEcho backend unavailable: {exc}')
                 echo = None
             registry = StepRegistry()
-            registry.register(SenseAndDetectStep(self._environment, vision=self._vision, face=self._face,
-                                                 recognition=self._recognition, motion=self._motion,
-                                                 evidence=self._evidence))
+            self._sensing = SenseAndDetectStep(self._environment, vision=self._vision, face=self._face,
+                                               recognition=self._recognition, motion=self._motion,
+                                               evidence=self._evidence)
+            registry.register(self._sensing)
             registry.register(ExecuteActionStep(self._camera, audio_adapter=WonderEchoPresetAudioAdapter(
                 echo, dynamic_tts=EspeakDynamicTTSAdapter()), uploader=uploader))
             self._initialize_request_pipeline(registry)
@@ -124,8 +125,14 @@ def _node_class():
 
         def _on_effect_cancel(self, message):
             step = cancelled_step(message.data)
-            if step is not None and self._evidence is not None and self._evidence.cancel(step):
+            if step is None:
+                return
+            if self._evidence is not None and self._evidence.cancel(step):
                 self.get_logger().info(f'Evidence capture canceled for step {step}')
+            # READ_ENVIRONMENT sampling stops too; the continuous environment monitor is a separate
+            # node and is never stopped by a Workflow cancel.
+            if self._sensing.cancel(step):
+                self.get_logger().info(f'Environment sampling canceled for step {step}')
 
         def _decode_request(self, raw):
             return decode_request(raw)

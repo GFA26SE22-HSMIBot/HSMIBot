@@ -2,7 +2,8 @@
 
 Sensors/odometry (+ camera and Vision Worker), the pinned registered map with AMCL seeded at the
 measured start pose, Nav2 (autostart) on the private /full graph, RRC with its watchdog, the motor
-bridge and the non-motion effects agent. The FULL Gateway and telemetry run in their own containers.
+bridge, the single-owner environment monitor and the non-motion effects agent. The FULL Gateway and
+telemetry run in their own containers.
 
 Nothing here moves the robot: the motor chain starts READY_IDLE and writes zero. Motion still needs verified
 localization in this Gateway session,
@@ -48,6 +49,8 @@ def generate_launch_description():
         '-r', '/ros_robot_controller/set_motor:=/full/set_motor'])
     bridge = process('hsmibot_motor_bridge', [
         'flock', '-n', '-F', '/tmp/hsmibot-full-bridge.lock', 'python3', '-B', '-m', 'controller.minimal_motor_bridge'])
+    environment = process('hsmibot_environment', [
+        'python3', '-B', '-m', 'robot_agent.environment_monitor'], respawn=True)
     effects = process('hsmibot_effects', ['python3', '-B', '-m', 'robot_agent.effects_agent'], respawn=True)
     return LaunchDescription([
         DeclareLaunchArgument('camera', default_value='true'),
@@ -60,6 +63,6 @@ def generate_launch_description():
             PythonLaunchDescriptionSource(ROS_ROOT + '/src/navigation/launch/hsmibot_registered_map.launch.py'),
             launch_arguments={'full_navigation': 'true', 'autostart': 'true', 'start_pose': 'auto'}.items())]),
         TimerAction(period=ACTUATION_DELAY_SECONDS, actions=[
-            rrc, bridge, effects, shutdown_when_exits(rrc, 'hsmibot_rrc'),
+            rrc, bridge, environment, effects, shutdown_when_exits(rrc, 'hsmibot_rrc'),
             shutdown_when_exits(bridge, 'hsmibot_motor_bridge')]),
     ])

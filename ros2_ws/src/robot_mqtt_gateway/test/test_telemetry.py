@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -15,7 +16,7 @@ from unittest.mock import Mock, patch
 from helpers import ROOT
 from robot_mqtt_gateway.protocol import SCHEMA, Rejected, canonical
 from robot_mqtt_gateway.telemetry import (
-    MESSAGE_EXPIRY_SECONDS, PLAN_FRESH_SECONDS, PLAN_MAX_POINTS, PLAN_MIN_SPACING_M, TelemetryConfig,
+    ENVIRONMENT_FRESH_SECONDS, MESSAGE_EXPIRY_SECONDS, PLAN_FRESH_SECONDS, PLAN_MAX_POINTS, PLAN_MIN_SPACING_M, TelemetryConfig,
     TelemetryLoop, TelemetryPublisher, TelemetryState, main, simplify,
 )
 
@@ -47,6 +48,7 @@ class ConfigTests(unittest.TestCase):
         base = asdict(TelemetryConfig.load(EXAMPLE))
         for changes in (dict(broker_port=1883), dict(period_seconds=0.1), dict(period_seconds=True),
                         dict(pose_topic='amcl_pose'), dict(battery_topic='/bad topic'), dict(plan_topic='plan'),
+                        dict(environment_topic='environment'),
                         dict(ca_file='relative.pem'), dict(topic_prefix='/bad'), dict(enabled='yes'),
                         dict(base_frame='/base_footprint'), dict(base_frame='map'), dict(base_frame='')):
             with self.subTest(changes=changes), self.assertRaises(Rejected):
@@ -157,6 +159,44 @@ class StateTests(unittest.TestCase):
     def test_no_plan_omits_the_key(self):
         self.assertNotIn('plan', self.snapshot())
 
+    def test_no_environment_source_omits_the_key(self):
+        self.assertNotIn('environment', self.snapshot())
+
+    def test_configured_environment_source_without_sample_is_null(self):
+        state = TelemetryState(monotonic=lambda: self.now, environment_source=True)
+        self.assertIsNone(state.snapshot('b' * 32, 7, 1800000000.25)['environment'])
+
+    def test_environment_object_is_complete_aged_and_allows_dht_null(self):
+        state = TelemetryState(monotonic=lambda: self.now, environment_source=True)
+        state.on_environment(json.dumps(dict(available=True, mq2RawAdc=None, mq135RawAdc=198,
+                                             temperatureC=None, humidityPct=61.04, uptimeMs=2000)))
+        self.now += 0.42
+        environment = state.snapshot('b' * 32, 7, 1800000000.25)['environment']
+        self.assertEqual(environment, dict(ageMs=420, mq2RawAdc=None, mq135RawAdc=198,
+                                           temperatureC=None, humidityPct=61.0))
+        self.assertEqual(set(environment), {'ageMs', 'mq2RawAdc', 'mq135RawAdc', 'temperatureC', 'humidityPct'})
+
+    def test_environment_unavailable_invalid_and_stale_are_null(self):
+        state = TelemetryState(monotonic=lambda: self.now, environment_source=True)
+        valid = json.dumps(dict(available=True, mq2RawAdc=1, mq135RawAdc=2,
+                                temperatureC=27.4, humidityPct=61, uptimeMs=2))
+        state.on_environment(valid)
+        state.on_environment(json.dumps(dict(available=False)))
+        self.assertIsNone(state.snapshot('b' * 32, 7, 1800000000.25)['environment'])
+        state.on_environment(valid)
+        state.on_environment('{')
+        self.assertIsNone(state.snapshot('b' * 32, 7, 1800000000.25)['environment'])
+        state.on_environment(valid)
+        self.now += ENVIRONMENT_FRESH_SECONDS + 0.01
+        self.assertIsNone(state.snapshot('b' * 32, 7, 1800000000.25)['environment'])
+
+    def test_environment_matches_backend_compatible_schema(self):
+        branch = next(b for b in SCHEMA['oneOf'] if b['properties']['type'].get('const') == 'TELEMETRY')
+        self.assertNotIn('environment', branch['required'])
+        schema = branch['properties']['environment']['oneOf'][1]
+        self.assertEqual(set(schema['required']), {'ageMs', 'mq2RawAdc', 'mq135RawAdc', 'temperatureC', 'humidityPct'})
+        self.assertFalse(schema['additionalProperties'])
+
     def test_plan_is_reduced_keeps_both_ends_and_reports_age(self):
         points = [(i * 0.01, 0.5 + i * 0.002) for i in range(401)]  # 4 m at 1 cm spacing
         self.state.on_plan('map', points)
@@ -262,6 +302,23 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual((loop.published, loop.dropped, loop.sequence), (1, 1, 2))
         sent = json.loads(self.mqtt.client.publish.call_args.args[1])
         self.assertEqual((sent['sequence'], sent['bootId']), (2, loop.boot_id))
+
+    def test_telemetry_tick_is_independent_of_a_waiting_workflow(self):
+        waiting, release = threading.Event(), threading.Event()
+        worker = threading.Thread(target=lambda: (waiting.set(), release.wait(1.0)))
+        worker.start()
+        self.assertTrue(waiting.wait(0.2))
+        self.publisher.on_connect(None, None, None, SimpleNamespace(is_failure=False), None)
+        state = TelemetryState(environment_source=True)
+        state.on_environment(json.dumps(dict(available=True, mq2RawAdc=3, mq135RawAdc=4,
+                                             temperatureC=25, humidityPct=50, uptimeMs=1)))
+        loop = TelemetryLoop(state, self.publisher, clock=lambda: 1800000000.0)
+        loop.tick()
+        release.set()
+        worker.join(1.0)
+        sent = json.loads(self.mqtt.client.publish.call_args.args[1])
+        self.assertEqual(sent['environment']['mq2RawAdc'], 3)
+        self.assertFalse(worker.is_alive())
 
 
 if __name__ == '__main__':

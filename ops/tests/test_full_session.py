@@ -26,6 +26,7 @@ CHILDREN = (
     ['flock', '-n', '-F', '/tmp/hsmibot-full-rrc.lock', 'python3', '-B', '-m',
      'ros_robot_controller.ros_robot_controller_node', '--ros-args'],
     ['flock', '-n', '-F', '/tmp/hsmibot-full-bridge.lock', 'python3', '-B', '-m', 'controller.minimal_motor_bridge'],
+    ['python3', '-B', '-m', 'robot_agent.environment_monitor'],
     ['python3', '-B', '-m', 'robot_agent.effects_agent'],
     ['python3', '-B', '/home/ubuntu/ros2_ws/vision/scripts/vision_worker.py', '--fps', '1'],
 ) + tuple(['/home/ubuntu/ros2_ws/vision/.venv/bin/python', '-u', '/home/ubuntu/ros2_ws/vision/scripts/' + server]
@@ -50,7 +51,8 @@ def healthy_runtime(confirmed=False, execution=None):
     nodes = {'/' + name: 1 for name in fs.NAV2}
     nodes.update({name: 1 for name in (
         '/hsmibot_sllidar', '/hsmibot_rf2o', '/ekf_filter_node', '/ros_robot_controller', '/minimal_motor_bridge',
-        '/hsmibot_vision_worker', '/robot_agent_effects', '/aurora/aurora930_node', '/nav2_container',
+        '/hsmibot_vision_worker', '/environment_monitor', '/robot_agent_effects',
+        '/aurora/aurora930_node', '/nav2_container',
         '/hsmibot_robot_status', '/robot_mqtt_gateway_full', '/robot_agent_nav2_adapter')})
     ownership = {topic: dict(publishers=list(publishers), subscribers=list(subscribers or []))
                  for topic, (publishers, subscribers) in fs.OWNERS.items()}
@@ -64,7 +66,9 @@ def healthy_runtime(confirmed=False, execution=None):
                 topics={topic: dict(count=20, age=0.1) for topic in full_probe.SAMPLED},
                 text={'/full/motor_status': json.dumps(dict(deadline=1, execution=execution, faulted=False,
                                                             graph_ready=True)),
-                      '/full/localization_status': 'START_POSE_CONFIGURED AMCL_ACTIVE ' + status},
+                      '/full/localization_status': 'START_POSE_CONFIGURED AMCL_ACTIVE ' + status,
+                      '/environment/telemetry': json.dumps(dict(available=True, mq2RawAdc=213,
+                          mq135RawAdc=198, temperatureC=27.4, humidityPct=61.0, uptimeMs=2000))},
                 vision={topic: 'SUCCEEDED' for topic, _ in fs.VISION},
                 ownership=ownership, transforms={'map>base_footprint': True, 'odom>base_footprint': True})
 
@@ -1092,6 +1096,73 @@ class StatusTests(FullSessionTestCase):
         self.assertEqual(report['state'], 'DEGRADED')
         self.assertIn('face_recognition inference process absent', rows['vision']['detail'])
 
+    # ENV-06B Fix 1: an environment outage is DEGRADED, but it is not a motion gate.
+    def test_environment_outage_is_degraded_without_blocking_motion(self):
+        host = self.started()
+        report, rows = self.mutated(host, lambda v: v['text'].__setitem__(
+            '/environment/telemetry', json.dumps(dict(available=False))))
+        self.assertEqual(report['state'], 'DEGRADED')
+        self.assertIn('Arduino serial unavailable', rows['environment']['detail'])
+        self.assertFalse(report['subsystem_ready'], 'the capability summary still reports the outage')
+        self.assertTrue(report['motion_ready'], 'Nav2, localization, watchdog and lease all still pass')
+        # A silent topic and a missing monitor are the same kind of non-motion failure.
+        report, rows = self.mutated(host, lambda v: v['topics'].__setitem__(
+            '/environment/telemetry', dict(count=0, age=None)))
+        self.assertEqual(report['state'], 'DEGRADED')
+        self.assertTrue(report['motion_ready'])
+        host.procs = [r for r in host.procs if 'robot_agent.environment_monitor' not in ' '.join(r['argv'])]
+        report, rows = self.mutated(host, lambda v: v['nodes'].pop('/environment_monitor', None))
+        self.assertEqual(report['state'], 'DEGRADED')
+        self.assertIn('missing /environment_monitor', rows['environment']['detail'])
+        self.assertTrue(report['motion_ready'])
+
+    def test_a_motion_or_core_failure_still_blocks_motion_with_environment_ready(self):
+        host = self.started()
+        # Core: Nav2 is not active. Environment is healthy and must not rescue readiness.
+        report, rows = self.mutated(host, lambda v: v['lifecycle'].__setitem__('amcl', 'inactive'))
+        self.assertEqual(report['state'], 'FAILED')
+        self.assertFalse(report['motion_ready'])
+        self.assertIn('fresh and available', rows['environment']['detail'])
+        # Core: the motor bridge is faulted.
+        report, _ = self.mutated(host, lambda v: v['text'].__setitem__(
+            '/full/motor_status', json.dumps(dict(deadline=1, execution=None, faulted=True, graph_ready=True))))
+        self.assertEqual(report['state'], 'FAILED')
+        self.assertFalse(report['motion_ready'])
+        # Core: localization is not confirmed.
+        report, _ = self.mutated(host, lambda v: None, confirmed=False)
+        self.assertFalse(report['motion_ready'])
+
+    def test_another_degraded_capability_still_blocks_motion(self):
+        host = self.started()
+        # Camera is also an 'extra' capability, and it is deliberately NOT motion-neutral.
+        report, _ = self.mutated(host, lambda v: v['topics'].__setitem__(
+            '/aurora/rgb/image_raw', dict(count=0, age=None)))
+        self.assertEqual(report['state'], 'DEGRADED')
+        self.assertFalse(report['motion_ready'], 'only the environment row is motion-neutral')
+        # Environment plus camera: still blocked, because camera is blocking.
+        def both(value):
+            value['topics']['/aurora/rgb/image_raw'] = dict(count=0, age=None)
+            value['text']['/environment/telemetry'] = json.dumps(dict(available=False))
+        report, _ = self.mutated(host, both)
+        self.assertEqual(report['state'], 'DEGRADED')
+        self.assertFalse(report['motion_ready'])
+
+    def test_motion_readiness_truth_table_is_decided_by_core_and_motion_groups(self):
+        clean = {'core': [], 'extra': [], 'backend': [], 'motion': []}
+
+        def result(state, **failing):
+            return dict(state=state, rows=[], failing={**clean, **failing})
+        self.assertTrue(fs.motion_ready(result('WAITING_BACKEND')))
+        self.assertTrue(fs.motion_ready(result('EXECUTING')))
+        self.assertTrue(fs.motion_ready(result('DEGRADED', extra=['environment'])))
+        self.assertFalse(fs.motion_ready(result('DEGRADED', extra=['camera'])))
+        self.assertFalse(fs.motion_ready(result('DEGRADED', extra=['environment', 'vision'])))
+        # DEGRADED stops the state chain at 'extra', so these groups must be checked explicitly.
+        self.assertFalse(fs.motion_ready(result('DEGRADED', extra=['environment'], motion=['geofence'])))
+        self.assertFalse(fs.motion_ready(result('DEGRADED', extra=['environment'], backend=['telemetry'])))
+        for state in ('FAILED', 'UNVERIFIED', 'CONFLICT', 'STOPPED', 'LOCAL_READY', 'MOTION_BLOCKED'):
+            self.assertFalse(fs.motion_ready(result(state)), state)
+
     def test_human_output_states_no_control_authority(self):
         host = self.started()
         session = self.make(host)
@@ -1250,7 +1321,8 @@ class ProbeTests(unittest.TestCase):
             tuple(STATIONARY_ARGV): 'launch:hsmibot_stationary.launch.py',
             ('ros2', 'launch', 'foxglove_bridge', 'foxglove_bridge_launch.xml'): 'launch:foxglove_bridge foxglove_bridge_launch.xml',
             tuple(FOXGLOVE_ARGV): 'foxglove_bridge',
-            tuple(CHILDREN[2]): 'rrc', tuple(CHILDREN[3]): 'motor_bridge', tuple(CHILDREN[4]): 'effects_agent',
+            tuple(CHILDREN[2]): 'rrc', tuple(CHILDREN[3]): 'motor_bridge',
+            tuple(CHILDREN[4]): 'environment_monitor', tuple(CHILDREN[5]): 'effects_agent',
             ('/home/ubuntu/ros2_ws/vision/.venv/bin/python', '-u', '/home/ubuntu/ros2_ws/vision/scripts/infer_person_server.py'): 'vision',
             ('python3', '-B', '-m', 'robot_mqtt_gateway.full_runtime', '--run-full-navigation'): 'gateway',
             ('ros2', 'run', 'robot_agent', 'robot_agent_node'): 'agent',

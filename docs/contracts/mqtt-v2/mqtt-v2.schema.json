@@ -1566,6 +1566,79 @@
               }
             }
           }
+        },
+        "environment": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "ageMs",
+                "mq2RawAdc",
+                "mq135RawAdc",
+                "temperatureC",
+                "humidityPct"
+              ],
+              "properties": {
+                "ageMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 60000
+                },
+                "mq2RawAdc": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 65535
+                    }
+                  ]
+                },
+                "mq135RawAdc": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 65535
+                    }
+                  ]
+                },
+                "temperatureC": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "number",
+                      "minimum": -50,
+                      "maximum": 150
+                    }
+                  ]
+                },
+                "humidityPct": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    }
+                  ]
+                }
+              }
+            }
+          ]
         }
       }
     },

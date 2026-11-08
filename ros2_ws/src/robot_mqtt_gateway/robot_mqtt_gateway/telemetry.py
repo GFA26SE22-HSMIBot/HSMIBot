@@ -27,6 +27,7 @@ BATTERY_FRESH_SECONDS = 30.0
 NAVIGATION_FRESH_SECONDS = 1.0
 # Nav2 replans about once per second while a goal is active; an older plan is a finished or abandoned goal.
 PLAN_FRESH_SECONDS = 3.0
+ENVIRONMENT_FRESH_SECONDS = 5.0
 PLAN_MAX_POINTS = 32
 PLAN_MIN_SPACING_M = 0.05
 MESSAGE_EXPIRY_SECONDS = 5
@@ -50,6 +51,8 @@ class TelemetryConfig:
     battery_topic: str = '/ros_robot_controller/battery'
     navigation_status_topic: str = '/full/motor_status'
     plan_topic: str = '/plan'
+    # Null disables the optional source and omits environment from MQTT entirely.
+    environment_topic: str | None = '/environment/telemetry'
     # AMCL only publishes pose_topic after an update, so a stationary robot reads map -> base_frame from TF instead.
     base_frame: str = 'base_footprint'
 
@@ -72,6 +75,9 @@ class TelemetryConfig:
         for value in (self.pose_topic, self.battery_topic, self.navigation_status_topic, self.plan_topic):
             if not isinstance(value, str) or not ROS_TOPIC.fullmatch(value):
                 raise Rejected('INVALID_ROS_TOPIC')
+        if self.environment_topic is not None and (not isinstance(self.environment_topic, str)
+                                                   or not ROS_TOPIC.fullmatch(self.environment_topic)):
+            raise Rejected('INVALID_ROS_TOPIC')
         if not isinstance(self.base_frame, str) or not TF_FRAME.fullmatch(self.base_frame) or self.base_frame == 'map':
             raise Rejected('INVALID_TF_FRAME')
         topics(self.topic_prefix)
@@ -105,9 +111,11 @@ def simplify(points, max_points=PLAN_MAX_POINTS, min_spacing=PLAN_MIN_SPACING_M)
 class TelemetryState:
     """Latest observations only; stale values are reported as null, never guessed."""
 
-    def __init__(self, monotonic=time.monotonic):
+    def __init__(self, monotonic=time.monotonic, environment_source=False):
         self.monotonic = monotonic
         self.pose = self.battery = self.navigation = self.plan = None
+        self.environment_source = environment_source
+        self.environment = None
 
     def on_plan(self, frame_id, points):
         """Nav2 global plan in the map frame; an empty or invalid plan clears the previous one."""
@@ -147,6 +155,39 @@ class TelemetryState:
         except (ValueError, TypeError):
             return
 
+    def on_environment(self, raw):
+        """Accept only the monitor's strict depth-one topic representation."""
+        try:
+            value = json.loads(raw)
+            if not isinstance(value, dict) or type(value.get('available')) is not bool:
+                raise ValueError
+            if not value['available']:
+                if set(value) != {'available'}:
+                    raise ValueError
+                self.environment = None
+                return
+            fields = {'available', 'mq2RawAdc', 'mq135RawAdc', 'temperatureC', 'humidityPct', 'uptimeMs'}
+            if set(value) != fields:
+                raise ValueError
+            for key in ('mq2RawAdc', 'mq135RawAdc'):
+                item = value[key]
+                if item is not None and (type(item) is not int or not 0 <= item <= 65535):
+                    raise ValueError
+            if type(value['uptimeMs']) is not int or value['uptimeMs'] < 0:
+                raise ValueError
+            for key, lower, upper in (('temperatureC', -50, 150), ('humidityPct', 0, 100)):
+                item = value[key]
+                if item is not None and (type(item) not in (int, float) or not math.isfinite(item)
+                                         or not lower <= item <= upper):
+                    raise ValueError
+            sample = dict(mq2RawAdc=value['mq2RawAdc'], mq135RawAdc=value['mq135RawAdc'],
+                          temperatureC=None if value['temperatureC'] is None else round(value['temperatureC'], 1),
+                          humidityPct=None if value['humidityPct'] is None else round(value['humidityPct'], 1))
+            self.environment = (sample, self.monotonic())
+        except (TypeError, ValueError, json.JSONDecodeError):
+            # A malformed or unavailable source must never preserve an older healthy sample.
+            self.environment = None
+
     def _fresh(self, item, limit):
         if item is None:
             return None, None
@@ -166,6 +207,10 @@ class TelemetryState:
         if plan is not None:
             # Optional key: omitted (not null) so Backends that predate it keep accepting idle telemetry.
             value['plan'] = dict(frameId='map', ageMs=int(plan_age * 1000), points=plan)
+        if self.environment_source:
+            environment, environment_age = self._fresh(self.environment, ENVIRONMENT_FRESH_SECONDS)
+            value['environment'] = (None if environment is None else
+                                    dict(ageMs=max(0, int(environment_age * 1000)), **environment))
         canonical(value)
         return value
 
@@ -263,7 +308,7 @@ def run(config):
     node = None
     try:
         node = Node('robot_mqtt_telemetry', enable_rosout=False, start_parameter_services=False)
-        state = TelemetryState()
+        state = TelemetryState(environment_source=config.environment_topic is not None)
         loop = TelemetryLoop(state, publisher)
 
         def pose(msg):
@@ -275,6 +320,9 @@ def run(config):
                                  lambda msg: state.on_navigation_status(msg.data), 1)
         node.create_subscription(NavPath, config.plan_topic, lambda msg: state.on_plan(
             msg.header.frame_id, ((p.pose.position.x, p.pose.position.y) for p in msg.poses)), 1)
+        if config.environment_topic is not None:
+            node.create_subscription(String, config.environment_topic,
+                                     lambda msg: state.on_environment(msg.data), 1)
         # Read-only TF listener on the node's own executor; it publishes nothing.
         transforms = Buffer()
         TransformListener(transforms, node, spin_thread=False)

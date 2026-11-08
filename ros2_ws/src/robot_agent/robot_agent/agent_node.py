@@ -12,7 +12,7 @@ from tf2_ros import TransformException
 from tf2_ros import TransformListener
 
 from robot_agent.adapters.nav2_navigation import Nav2NavigationAdapter
-from robot_agent.adapters.serial_environment import SerialEnvironmentAdapter
+from robot_agent.environment_topic import RosEnvironmentAdapter
 from robot_agent.adapters.ros_camera import RosCameraAdapter
 from robot_agent.adapters.vision_result import VisionResultAdapter
 from robot_agent.adapters.face_recognition_result import FaceRecognitionResultAdapter
@@ -42,7 +42,8 @@ class RobotAgentNode(AgentRequestPipeline):
         super().__init__("robot_agent")
 
         self._navigation = Nav2NavigationAdapter()
-        self._environment = SerialEnvironmentAdapter()
+        # The continuous monitor is the only serial owner. Legacy execution consumes its ROS cache.
+        self._environment = RosEnvironmentAdapter(self)
         self._camera = RosCameraAdapter(self)
         self._vision = VisionResultAdapter(self)
         self._face = VisionResultAdapter(
