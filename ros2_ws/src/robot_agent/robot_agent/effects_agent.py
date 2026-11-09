@@ -3,7 +3,8 @@
 It never registers NavigateStep and publishes only /full/effect_result; the FULL Gateway admits it by node
 identity before sending any request. CAPTURE_MEDIA is only the Backend-reserved upload form (with media_id);
 STREAM is never admitted. Live view is separate from Missions: when HSMIBOT_STREAM_HOST is set, the node opens
-the tailnet MJPEG listener at startup for the Backend relay. It publishes no ROS topic, so admission is unchanged.
+the tailnet MJPEG listener at startup for the Backend relay, which must present the X-Robot-Camera-Key shared
+secret. It publishes no ROS topic, so admission is unchanged.
 PERSON_DETECTION with on_detect captures BEST_SHOT evidence (SCRFD face ranking only, never recognition) and
 uploads it to the Backend-reserved media IDs; /full/effect_cancel (subscription only) stops such a capture.
 """
@@ -43,7 +44,11 @@ def cancelled_step(raw):
 
 
 def start_live_stream(camera, logger):
-    """Opt-in live MJPEG for the Backend relay; a bad config is logged and never blocks other effects."""
+    """Opt-in live MJPEG for the Backend relay; a bad config is logged and never blocks other effects.
+
+    Streaming-enabled with a missing or invalid shared secret fails closed: no listener opens, and
+    Missions, CAPTURE_MEDIA and Vision keep running on the same camera subscription.
+    """
     if not os.environ.get('HSMIBOT_STREAM_HOST', '').strip():
         logger.info('Live camera stream off: HSMIBOT_STREAM_HOST is not set')
         return False

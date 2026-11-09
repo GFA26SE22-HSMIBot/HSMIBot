@@ -118,15 +118,19 @@ def _stream_camera(module):
     return camera
 
 
+SECRET = 'camera-shared-secret-32-characters'
+
+
 def test_serve_stream_opens_listener_once_without_waiting_for_a_frame(camera_module, monkeypatch):
     monkeypatch.setenv('HSMIBOT_STREAM_HOST', '100.101.138.78')
     monkeypatch.setenv('HSMIBOT_STREAM_PORT', '8081')
+    monkeypatch.setenv('HSMIBOT_STREAM_KEY', SECRET)
     server_class = camera_module.MjpegStreamServer
     server_class.reset_mock()
     camera = _stream_camera(camera_module)
     assert camera.serve_stream() == ('100.101.138.78', 8081)
     assert camera.serve_stream() == ('100.101.138.78', 8081)
-    server_class.assert_called_once_with(camera, '100.101.138.78', 8081)
+    server_class.assert_called_once_with(camera, '100.101.138.78', SECRET, 8081)
     server_class.return_value.start.assert_called_once()
 
 
@@ -136,10 +140,38 @@ def test_serve_stream_opens_listener_once_without_waiting_for_a_frame(camera_mod
 def test_serve_stream_binds_only_a_tailnet_address(camera_module, monkeypatch, host, port, error):
     monkeypatch.setenv('HSMIBOT_STREAM_HOST', host)
     monkeypatch.setenv('HSMIBOT_STREAM_PORT', port)
+    monkeypatch.setenv('HSMIBOT_STREAM_KEY', SECRET)
     camera_module.MjpegStreamServer.reset_mock()
     with pytest.raises(error):
         _stream_camera(camera_module).serve_stream()
     camera_module.MjpegStreamServer.assert_not_called()
+
+
+@pytest.mark.parametrize('secret', ['', '   ', 'too-short'])
+def test_serve_stream_fails_closed_without_a_usable_shared_secret(camera_module, monkeypatch, secret):
+    """Streaming enabled plus absent or invalid auth config must never open a listener."""
+    monkeypatch.setenv('HSMIBOT_STREAM_HOST', '100.101.138.78')
+    monkeypatch.setenv('HSMIBOT_STREAM_PORT', '8081')
+    monkeypatch.setenv('HSMIBOT_STREAM_KEY', secret)
+    monkeypatch.delenv('HSMIBOT_STREAM_KEY_FILE', raising=False)
+    camera_module.MjpegStreamServer.reset_mock()
+    with pytest.raises(RuntimeError) as failure:
+        _stream_camera(camera_module).serve_stream()
+    assert not secret.strip() or secret.strip() not in str(failure.value)
+    camera_module.MjpegStreamServer.assert_not_called()
+
+
+def test_serve_stream_reads_the_shared_secret_from_a_private_file(camera_module, monkeypatch, tmp_path):
+    key_file = tmp_path / 'camera.key'
+    key_file.write_text(SECRET + '\n', encoding='utf-8')
+    monkeypatch.setenv('HSMIBOT_STREAM_HOST', '100.101.138.78')
+    monkeypatch.setenv('HSMIBOT_STREAM_PORT', '8081')
+    monkeypatch.delenv('HSMIBOT_STREAM_KEY', raising=False)
+    monkeypatch.setenv('HSMIBOT_STREAM_KEY_FILE', str(key_file))
+    camera_module.MjpegStreamServer.reset_mock()
+    camera = _stream_camera(camera_module)
+    assert camera.serve_stream() == ('100.101.138.78', 8081)
+    camera_module.MjpegStreamServer.assert_called_once_with(camera, '100.101.138.78', SECRET, 8081)
 
 
 def test_effects_live_stream_is_opt_in_and_never_raises(monkeypatch):
@@ -164,5 +196,9 @@ def test_effects_env_template_stream_address_passes_validation(camera_module, mo
                   if line and not line.startswith('#'))
     monkeypatch.setenv('HSMIBOT_STREAM_HOST', values['HSMIBOT_STREAM_HOST'])
     monkeypatch.setenv('HSMIBOT_STREAM_PORT', values['HSMIBOT_STREAM_PORT'])
+    # The template points at a private host file that only exists on the Pi; its presence is the
+    # contract being checked, so the test supplies the secret the same way the file would.
+    assert values['HSMIBOT_STREAM_KEY_FILE'].startswith('/run/secrets/')
+    monkeypatch.setenv('HSMIBOT_STREAM_KEY', SECRET)
     camera_module.MjpegStreamServer.reset_mock()
     assert _stream_camera(camera_module).serve_stream() == (values['HSMIBOT_STREAM_HOST'], 8081)

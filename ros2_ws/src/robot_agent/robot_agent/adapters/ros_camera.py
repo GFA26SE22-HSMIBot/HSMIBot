@@ -284,6 +284,28 @@ class RosCameraAdapter:
                 pass
         raise RuntimeError("No browser-playable video encoder available (avc1, VP80)")
 
+    #: Matches the Backend's app.robot.camera.shared-secret minimum, so one value fits both sides.
+    MIN_STREAM_SECRET_LENGTH = 16
+
+    @classmethod
+    def _stream_secret(cls):
+        """The shared secret every /stream and /health request must present.
+
+        Streaming is opt-in, but once enabled it fails closed: a missing, unreadable or too short
+        secret raises instead of opening an unauthenticated listener. The value is never logged.
+        """
+        secret = os.environ.get("HSMIBOT_STREAM_KEY", "")
+        if not secret.strip():
+            key_file = os.environ.get("HSMIBOT_STREAM_KEY_FILE", "").strip()
+            secret = Path(key_file).read_text(encoding="utf-8") if key_file else ""
+        secret = secret.strip()
+        if len(secret) < cls.MIN_STREAM_SECRET_LENGTH:
+            raise RuntimeError(
+                "Live camera stream needs HSMIBOT_STREAM_KEY or HSMIBOT_STREAM_KEY_FILE with at "
+                f"least {cls.MIN_STREAM_SECRET_LENGTH} characters"
+            )
+        return secret
+
     @staticmethod
     def _stream_address():
         host = os.environ.get("HSMIBOT_STREAM_HOST", "").strip()
@@ -300,15 +322,18 @@ class RosCameraAdapter:
     def serve_stream(self):
         """Open the tailnet-only MJPEG listener without waiting for a frame.
 
-        Viewers wait for frames; with none for 3 s the connection closes, so a stopped
-        camera never serves a stale image. Returns the bound (host, port).
+        Every /stream and /health request must carry the X-Robot-Camera-Key shared secret, so a
+        missing or too short secret refuses to open the listener. Viewers wait for frames; with
+        none for 3 s the connection closes, so a stopped camera never serves a stale image.
+        Returns the bound (host, port).
         """
         host, port = self._stream_address()
+        secret = self._stream_secret()
         with self._condition:
             if self._closed:
                 raise RuntimeError("Camera adapter is closed")
         if self._stream_server is None:
-            server = MjpegStreamServer(self, host, port)
+            server = MjpegStreamServer(self, host, secret, port)
             try:
                 server.start()
             except Exception:
@@ -320,6 +345,7 @@ class RosCameraAdapter:
     def start_stream(self, timeout_seconds=5.0):
         """Start a tailnet-only MJPEG server after receiving a fresh frame."""
         host, port = self._stream_address()
+        self._stream_secret()  # fail closed on bad auth config before waiting for a frame
         with self._condition:
             if self._closed:
                 raise RuntimeError("Camera adapter is closed")
