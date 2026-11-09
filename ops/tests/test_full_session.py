@@ -83,6 +83,7 @@ class FakeHost:
         self.confirmed = False
         self.runtime = lambda host: healthy_runtime(confirmed=host.confirmed)
         self.checks = [dict(code=code, ok=True, detail='ok') for code in full_probe.PREFLIGHT_CHECKS]
+        self.media_capture_enabled = False
         self.logs = {fs.GATEWAY: READY_GATEWAY, fs.TELEMETRY: 'TELEMETRY connected=True published=3 dropped=0\n'}
         self.mounts = {fs.CONTAINER: [dict(Source='/srv/repo/ros2_ws', Destination=fs.WS, RW=True)],
                        fs.GATEWAY: [
@@ -182,6 +183,9 @@ class FakeHost:
                 return 0, '', ''
             self.procs.append(proc(leader, list(LAUNCH_ARGV), pgid=group, ppid=0))
             self.procs += [proc(leader + 1 + i, list(child), pgid=group, ppid=leader) for i, child in enumerate(CHILDREN)]
+            if self.media_capture_enabled:
+                self.procs.append(proc(leader + len(CHILDREN) + 1, ['python3', '-B', '-m', 'robot_agent.media.node'],
+                                       pgid=group, ppid=leader))
             if self.after_launch:
                 self.after_launch(self)
             return 0, '', ''
@@ -202,7 +206,9 @@ class FakeHost:
                 return 1, '', ''
             return 0, json.dumps(dict(processes=self.procs)), ''
         if ' preflight ' in argv[-1]:
-            return 0, json.dumps(dict(checks=self.checks)), ''
+            return 0, json.dumps(dict(checks=self.checks, media_capture_enabled=self.media_capture_enabled,
+                                      media_capture_storage=dict(root='/capture-ssd/media', ssd_mount='/capture-ssd')
+                                      if self.media_capture_enabled else None)), ''
         if ' runtime ' in argv[-1]:
             value = self.runtime(self)
             return (0, 'ros log noise\n' + json.dumps(value), '') if value is not None else (1, '', '')
@@ -258,6 +264,151 @@ class FullSessionTestCase(unittest.TestCase):
         self.assertEqual(report['exit_code'], code)
         self.assertFalse(report['control_authorized'])
         return report
+
+
+class ManagedMediaCaptureTests(FullSessionTestCase):
+    def make(self, host, effects=None):
+        session = super().make(host, effects)
+        # This host boundary is exercised separately with real temporary directories/stat doubles.
+        session.capture_mount_problems = lambda storage: getattr(host, 'media_mount_problems', [])
+        return session
+
+    def media_host(self):
+        host = FakeHost()
+        host.media_capture_enabled = True
+
+        def runtime(current):
+            value = healthy_runtime(confirmed=current.confirmed)
+            value['nodes']['/robot_media_capture'] = 1
+            value['ownership']['/media/capture/status'] = dict(publishers=['/robot_media_capture'], subscribers=[])
+            value['text']['/media/capture/status'] = json.dumps(dict(
+                schema_version='1.0', state='RUNNING', progress_age_seconds=0.5))
+            return value
+        host.runtime = runtime
+        return host
+
+    def test_managed_media_is_recorded_and_stopped_with_its_session(self):
+        host = self.media_host()
+        self.assertEqual(self.up(host), 0)
+        self.assertTrue(self.record()['media_capture_enabled'])
+        self.assertIn('HSMIBOT_CAPTURE_ENABLED=true', host.launch_args)
+        self.assertIn('HSMIBOT_CAPTURE_ROOT=/capture-ssd/media', host.launch_args)
+        self.assertIn('HSMIBOT_CAPTURE_SSD_MOUNT=/capture-ssd', host.launch_args)
+        report = self.status(host)
+        self.assertEqual(report['state'], 'WAITING_BACKEND')
+        self.assertEqual(next(r for r in report['rows'] if r['name'] == 'media_capture')['status'], 'OK')
+        self.assertEqual(self.make(host).down(), 0)
+        self.assertFalse(any(fs.process_role(p['argv']) == 'media_capture' for p in host.procs))
+
+    def test_standalone_media_remains_an_unmanaged_conflict(self):
+        host = FakeHost()
+        host.procs.append(proc(42, ['python3', '-m', 'robot_agent.media.node']))
+        with self.assertRaisesRegex(fs.Refused, 'PREFLIGHT_FAILED'):
+            self.up(host)
+        self.assertIn('media_capture(pid 42)', self.out.getvalue())
+        self.assertEqual(host.mutations(), [])
+
+    def test_bad_ssd_preflight_blocks_start_before_launch(self):
+        host = self.media_host()
+        next(c for c in host.checks if c['code'] == 'MEDIA_CAPTURE').update(ok=False, detail='SSD missing')
+        with self.assertRaisesRegex(fs.Refused, 'PREFLIGHT_FAILED'):
+            self.up(host)
+        self.assertIsNone(host.launch_args)
+        self.assertEqual(host.mutations(), [])
+
+    def test_host_system_disk_fallback_blocks_even_after_container_preflight_passes(self):
+        host = self.media_host()
+        host.media_mount_problems = ['MEDIA_HOST_SSD_UNVERIFIED']
+        with self.assertRaisesRegex(fs.Refused, 'PREFLIGHT_FAILED'):
+            self.up(host)
+        self.assertIsNone(host.launch_args)
+        self.assertEqual(host.mutations(), [])
+
+    def test_enabled_flag_is_frozen_in_launch_and_default_remains_disabled(self):
+        host = FakeHost()
+        self.assertEqual(self.up(host), 0)
+        self.assertFalse(self.record()['media_capture_enabled'])
+        self.assertIn('HSMIBOT_CAPTURE_ENABLED=false', host.launch_args)
+        self.assertFalse(any(r['name'] == 'media_capture' for r in self.status(host)['rows']))
+
+    def test_heartbeat_failures_are_degraded_and_do_not_bypass_motion_gates(self):
+        mutations = [
+            lambda v: v['text'].__setitem__('/media/capture/status', '{bad json'),
+            lambda v: v['text'].__setitem__('/media/capture/status', json.dumps(dict(
+                schema_version='1.0', state='RUNNING', progress_age_seconds=121))),
+            lambda v: v['text'].__setitem__('/media/capture/status', json.dumps(dict(
+                schema_version='1.0', state='PAUSED_LOW_SPACE', progress_age_seconds=1))),
+            lambda v: v['topics'].__setitem__('/media/capture/status', dict(count=0, age=None)),
+            lambda v: v['ownership']['/media/capture/status'].update(publishers=['/wrong_node']),
+            lambda v: v['nodes'].pop('/robot_media_capture'),
+        ]
+        host = self.media_host()
+        self.assertEqual(self.up(host), 0)
+        healthy = host.runtime
+        for mutate in mutations:
+            with self.subTest(mutation=mutate):
+                def runtime(current):
+                    value = healthy(current)
+                    mutate(value)
+                    return value
+                host.runtime = runtime
+                report = self.status(host)
+                self.assertEqual(report['state'], 'DEGRADED')
+                self.assertTrue(report['motion_ready'])
+                self.assertFalse(report['subsystem_ready'])
+                self.assertFalse(report['control_authorized'])
+        host.runtime = healthy
+        host.confirmed = False
+        report = self.status(host)
+        self.assertFalse(report['motion_ready'])
+
+    def test_missing_worker_and_respawn_restore_capability(self):
+        host = self.media_host()
+        self.assertEqual(self.up(host), 0)
+        process = next(p for p in host.procs if fs.process_role(p['argv']) == 'media_capture')
+        host.procs.remove(process)
+        self.assertEqual(self.status(host)['state'], 'DEGRADED')
+        # ROS launch respawn inherits the same session group, with a new PID/ticks.
+        host.procs.append(proc(process['pid'] + 100, process['argv'], pgid=process['pgid'], ppid=process['ppid']))
+        self.assertEqual(self.status(host)['state'], 'WAITING_BACKEND')
+
+    def test_down_escalates_owned_media_and_leaves_unmanaged_process_untouched(self):
+        host = self.media_host()
+        self.assertEqual(self.up(host), 0)
+        owned = next(p for p in host.procs if fs.process_role(p['argv']) == 'media_capture')
+        host.stubborn.add(owned['pid'])
+        outsider = proc(42, ['python3', '-m', 'robot_agent.media.node'])
+        host.procs.append(outsider)
+        self.assertEqual(self.make(host).down(), 0)
+        self.assertIn(outsider, host.procs)
+        self.assertNotIn(owned, host.procs)
+        killed = [a for a in host.calls if 'kill' in a]
+        self.assertTrue(any('-KILL' in a and str(owned['pid']) in a for a in killed))
+        self.assertFalse(any('42' in a for a in killed))
+
+    def test_preflight_and_launch_use_private_env_by_path_not_credentials(self):
+        host = self.media_host()
+        env = self.tmp / 'effects.env'
+        env.write_text('HSMIBOT_CAPTURE_ENABLED=true\nHSMIBOT_ROBOT_GATEWAY_KEY=synthetic-secret\n')
+        env.chmod(0o600)
+        self.assertEqual(self.up(host, effects=env), 0)
+        probes = [a for a in host.calls if ' preflight ' in a[-1]]
+        self.assertTrue(probes)
+        self.assertTrue(all('--env-file' in a and str(env) in a for a in probes))
+        self.assertNotIn('synthetic-secret', repr(host.calls) + self.out.getvalue())
+
+    def test_duplicate_media_node_still_hits_existing_singleton_guard(self):
+        host = self.media_host()
+        self.assertEqual(self.up(host), 0)
+        healthy = host.runtime
+        def runtime(current):
+            value = healthy(current)
+            value['nodes']['/robot_media_capture'] = 2
+            return value
+        host.runtime = runtime
+        report = self.status(host)
+        self.assertEqual(report['state'], 'FAILED')
+        self.assertFalse(report['motion_ready'])
 
 
 class DockerLogFallbackTests(FullSessionTestCase):
@@ -453,7 +604,7 @@ class PreflightTests(FullSessionTestCase):
 
     def test_incomplete_preflight_after_starting_the_container_rolls_it_back(self):
         host = FakeHost(ros_state='exited')
-        host.checks.pop()
+        host.checks = [c for c in host.checks if c['code'] != 'DEVICES']
         self.assertEqual(self.up(host), 3)
         self.assertIn('IN_CONTAINER_PREFLIGHT_INCOMPLETE: missing DEVICES', self.out.getvalue())
         self.assertIsNone(host.launch_args)
@@ -1368,7 +1519,7 @@ class ProbeTests(unittest.TestCase):
         checks = full_probe.preflight(fs.EXPECTED_MAP)['checks']
         self.assertEqual([c['code'] for c in checks], [
             'ROS_HUMBLE', 'NO_TMP_OVERLAY', 'LAUNCH_FILES', 'ROS_PACKAGES', 'RF2O_ROBUST_INSTALLED',
-            'COLLISION_MONITOR_HUMBLE', 'FOOTPRINT_ZONES', 'MAP_AND_START', 'VISION_MODELS', 'DEVICES'])
+            'COLLISION_MONITOR_HUMBLE', 'FOOTPRINT_ZONES', 'MAP_AND_START', 'VISION_MODELS', 'DEVICES', 'MEDIA_CAPTURE'])
         rows = {c['code']: c for c in checks}
         for code in ('LAUNCH_FILES', 'RF2O_ROBUST_INSTALLED', 'MAP_AND_START', 'VISION_MODELS'):
             self.assertFalse(rows[code]['ok'])

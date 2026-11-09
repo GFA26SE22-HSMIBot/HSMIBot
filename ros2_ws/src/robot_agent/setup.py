@@ -37,6 +37,7 @@ setup(
             'robot_agent_wait_only_test_node = robot_agent.wait_only_test_node:main',
             'robot_agent_effects = robot_agent.effects_agent:main',
             'robot_environment_monitor = robot_agent.environment_monitor:main',
+            'robot_media_capture = robot_agent.media.node:main',
         ],
     },
 )

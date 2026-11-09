@@ -15,8 +15,9 @@ import argparse
 from datetime import datetime, timezone
 import fcntl
 import json
+import math
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import signal
 import stat
@@ -86,6 +87,7 @@ ROLE_PATTERNS = (
     ('nav2', 'component_container'), ('nav2', '/lib/nav2_'), ('vision', '/vision/scripts/'),
     ('rrc', 'ros_robot_controller'), ('motor_bridge', 'minimal_motor_bridge'),
     ('environment_monitor', 'robot_agent.environment_monitor'),
+    ('media_capture', 'robot_agent.media.node'), ('media_capture', 'robot_media_capture'),
     ('legacy_controller', 'odom_publisher'), ('effects_agent', 'effects_agent'),
     ('effects_agent', 'robot_agent_effects'), ('gateway', 'robot_mqtt_gateway'), ('agent', 'robot_agent'))
 REPORT = re.compile(r'FULL_NAVIGATION graph_ready=(\S+) mqtt_ready=(\S+) active=(\S+) faulted=(\S+) '
@@ -246,14 +248,87 @@ def _failing(rows):
 # Capabilities that are genuinely DEGRADED when they fail but are not motion gates: they touch no
 # Nav2 lifecycle node, localization, motor watchdog, execution lease, geofence or command
 # authorization. Only add a name here when losing it cannot make motion less safe.
-MOTION_NEUTRAL_EXTRA = ('environment',)
+MOTION_NEUTRAL_EXTRA = ('environment', 'media_capture')
+
+
+def capture_health(runtime, managed):
+    """Passive, exact single-owner media status; never an upload/AI success assertion."""
+    topic = '/media/capture/status'
+    processes = [p for p in managed if process_role(p['argv']) == 'media_capture']
+    if len(processes) != 1 or runtime.get('nodes', {}).get('/robot_media_capture') != 1:
+        return False, 'MEDIA_PROCESS_OR_NODE_NOT_SINGLE'
+    if ((runtime.get('ownership', {}).get(topic) or {}).get('publishers') != ['/robot_media_capture']):
+        return False, 'MEDIA_STATUS_OWNER_MISMATCH'
+    if not _fresh(runtime, topic, 3.0):
+        return False, 'MEDIA_HEARTBEAT_STALE_OR_MISSING'
+    try:
+        status = json.loads(runtime.get('text', {}).get(topic, ''))
+        age = status['progress_age_seconds']
+        valid = (status['schema_version'] == '1.0' and type(age) in (int, float)
+                 and math.isfinite(age) and 0 <= age <= 120 and status['state'] == 'RUNNING')
+    except (ValueError, KeyError, TypeError):
+        valid = False
+    return (True, 'single SSD worker progressing; not proof of AI/upload completion') if valid else (
+        False, 'MEDIA_STORAGE_PAUSED_OR_WORKER_NOT_PROGRESSING')
+
+
+def capture_host_mount(mounts, storage):
+    """A container bind is not proof of an SSD: verify its host source before launch."""
+    try:
+        if (not isinstance(storage, dict) or not {'root', 'ssd_mount'} <= set(storage)
+                or set(storage) - {'root', 'ssd_mount', 'host_fs_uuid'}):
+            raise ValueError()
+        root, mount = (PurePosixPath(storage[key]) for key in ('root', 'ssd_mount'))
+        if (not root.is_absolute() or not mount.is_absolute() or '..' in root.parts or '..' in mount.parts
+                or mount == PurePosixPath('/')):
+            raise ValueError()
+        relative = root.relative_to(mount)
+        found = [m for m in mounts or () if m.get('Destination') == str(mount)]
+        if len(found) != 1 or found[0].get('Type') != 'bind' or found[0].get('RW') is not True:
+            raise ValueError()
+        source = Path(found[0]['Source'])
+        if not source.is_absolute() or not source.is_dir():
+            raise ValueError()
+        mapped_root = source.joinpath(*relative.parts)
+        if any(p.is_symlink() for p in (mapped_root, *mapped_root.parents)):
+            raise ValueError()
+        ancestor = next((p for p in (source, *source.parents) if os.path.ismount(p)), None)
+        pinned = storage.get('host_fs_uuid')
+        root_disk = source.stat().st_dev == Path(source.anchor).stat().st_dev
+        if (ancestor is None or ((ancestor == Path(ancestor.anchor) or root_disk) and not pinned)
+                or (pinned is not None and not capture_nvme_uuid(source, pinned))
+                or mapped_root.stat().st_dev != source.stat().st_dev
+                or not mapped_root.is_dir() or mapped_root.stat().st_mode & 0o077):
+            raise ValueError()
+    except (OSError, ValueError, KeyError, TypeError):
+        return ['MEDIA_HOST_SSD_UNVERIFIED: require a writable SSD bind and private root; refusing system-disk fallback']
+    return []
+
+
+def capture_nvme_uuid(path, expected):
+    """Explicitly permit a Pi booting from NVMe; UUID alone must not admit an SD clone."""
+    if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', expected):
+        return False
+    try:
+        result = subprocess.run(['findmnt', '--json', '--target', str(path), '--output', 'SOURCE,FSTYPE,UUID'],
+                                capture_output=True, timeout=5)
+        rows = json.loads(result.stdout)['filesystems']
+        if result.returncode or len(rows) != 1:
+            return False
+        row = rows[0]
+        device = row['source'].split('[', 1)[0]
+        return (str(row.get('uuid') or '').lower() == expected.lower() and row.get('fstype') == 'ext4'
+                and re.fullmatch(r'/dev/nvme\d+n\d+(?:p\d+)?', device) is not None
+                and stat.S_ISBLK(Path(device).stat().st_mode))
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        return False
 
 
 def motion_ready(result):
     """Motion readiness from the core and motion gates, never from the aggregate capability state.
 
-    An Arduino environment outage must report DEGRADED, but it is not a reason to call the motor
-    path unready. Every other failing capability, any core or motion failure, any missing evidence
+    An environment or independent media outage reports DEGRADED without changing the motor path.
+    Every other failing capability, any core or motion failure, any missing evidence
     and any conflict still blocks exactly as before."""
     if result['state'] in ('WAITING_BACKEND', 'EXECUTING'):
         return True
@@ -395,6 +470,12 @@ def evaluate(obs, phase='full'):
               'environment topic STALE_OR_MISSING' if not environment_fresh else
               'Arduino serial unavailable' if not environment_available else
               'single serial monitor; /environment/telemetry fresh and available')
+    if session and session.get('media_capture_enabled', False):
+        if runtime is None:
+            row('media_capture', 'extra', 'UNKNOWN', 'MEDIA_RUNTIME_UNOBSERVED')
+        else:
+            capture_ok, detail = capture_health(runtime, managed)
+            check('media_capture', 'extra', capture_ok, detail)
     if phase == 'full':
         telemetry = inventory.get(TELEMETRY)
         telemetry_report = obs.get('telemetry') or {}
@@ -478,6 +559,8 @@ class FullSession:
         self.state_dir = Path(state_dir)
         self.session_file = self.state_dir / 'session.json'
         self.effects_env_path = Path(effects_env)
+        self.media_capture_enabled = False
+        self.media_capture_storage = None
         self.repo = Path(repo)
         self.clock = clock
         self.sleep = sleep
@@ -506,6 +589,10 @@ class FullSession:
             argv = ['exec', '-i', '-u', 'ubuntu', '-w', WS]
             for item in DDS_ENV:
                 argv += ['-e', item]
+            if mode == 'preflight':
+                env = self.effects_env()
+                if env:
+                    argv += ['--env-file', env]
             argv += [CONTAINER, 'bash', '-c',
                      'set +u; ' + SOURCE_ROS + ' && exec python3 -B - ' + ' '.join((mode,) + args)]
         else:
@@ -699,6 +786,7 @@ class FullSession:
                      isinstance(value['ros_container']['id'], str) and
                      type(value['ros_container']['started_by_session']) is bool and
                      type(value['launch_requested']) is bool and
+                     type(value.get('media_capture_enabled', False)) is bool and
                      (launch is None or (type(launch['pid']) is int and type(launch['ticks']) is int)) and
                      all(isinstance(k, str) and isinstance(v, str) for k, v in value['containers'].items()))
         except (KeyError, TypeError, AttributeError):
@@ -772,7 +860,10 @@ class FullSession:
         _, unmanaged = split_processes(processes, None, None)
         if unmanaged:
             blockers.append('UNMANAGED_RUNTIME_IN_ROS_CONTAINER: ' + roles(unmanaged))
-        result = self.probe('preflight', EXPECTED_MAP, timeout=60)
+        try:
+            result = self.probe('preflight', EXPECTED_MAP, timeout=60)
+        except Refused as exc:
+            return blockers + [str(exc)]
         checks = result.get('checks') if result else None
         if not isinstance(checks, list) or not all(
                 isinstance(c, dict) and set(c) == {'code', 'ok', 'detail'} and isinstance(c['code'], str) and
@@ -785,8 +876,19 @@ class FullSession:
             ('unexpected', sorted(set(codes) - set(PREFLIGHT_CHECKS)))) if items]
         if problems:
             blockers.append('IN_CONTAINER_PREFLIGHT_INCOMPLETE: ' + '; '.join(problems))
+        enabled = result.get('media_capture_enabled')
+        if type(enabled) is not bool:
+            blockers.append('IN_CONTAINER_PREFLIGHT_INVALID: capture enable flag missing/invalid')
+        else:
+            self.media_capture_enabled = enabled
+            self.media_capture_storage = result.get('media_capture_storage') if enabled else None
+            if enabled:
+                blockers += self.capture_mount_problems(self.media_capture_storage)
         blockers += ['%s: %s' % (c['code'], c['detail']) for c in checks if not c['ok']]
         return blockers
+
+    def capture_mount_problems(self, storage):
+        return capture_host_mount(self.mounts(CONTAINER), storage)
 
     # ---- robot-up ----------------------------------------------------------------------------------
     def up(self, approved, timeout):
@@ -811,6 +913,8 @@ class FullSession:
             session = dict(schema_version='1.0', profile='full', created_at_utc=_utc_now(),
                            ros_container=dict(id=inventory[CONTAINER]['id'], started_by_session=not running),
                            launch_requested=False, launch=None, containers={})
+            session['media_capture_enabled'] = self.media_capture_enabled
+            session['media_capture_storage'] = self.media_capture_storage
             self.save(session)
             return self._start(session, inventory, running, timeout, approved)
         finally:
@@ -833,6 +937,9 @@ class FullSession:
                     for blocker in blockers:
                         self.say('  blocker: ' + blocker)
                     raise Failed('IN_CONTAINER_PREFLIGHT_FAILED')
+                session['media_capture_enabled'] = self.media_capture_enabled
+                session['media_capture_storage'] = self.media_capture_storage
+                self.save(session)
             self._start_launch(session)
             local = self._wait_local(session, self.clock() + timeout)
             self._start_containers(session)
@@ -876,6 +983,14 @@ class FullSession:
         env = self.effects_env()
         if env:
             argv += ['--env-file', env]
+        # Freeze this capability's enable flag from the successful preflight/session.
+        argv += ['-e', 'HSMIBOT_CAPTURE_ENABLED=' + ('true' if session.get('media_capture_enabled') else 'false')]
+        if session.get('media_capture_enabled'):
+            storage = session['media_capture_storage']
+            # Freeze the exact container paths whose host bind was validated, despite env-file edits.
+            argv += ['-e', 'HSMIBOT_CAPTURE_ROOT=' + storage['root'],
+                     '-e', 'HSMIBOT_CAPTURE_SSD_MOUNT=' + storage['ssd_mount']]
+            argv += ['-e', 'HSMIBOT_CAPTURE_HOST_FS_UUID=' + storage.get('host_fs_uuid', '')]
         # setsid: the launch leads its own process group, so robot-down can find every child it spawned.
         argv += [CONTAINER, 'setsid', 'bash', '-c', LAUNCH_SCRIPT]
         session['launch_requested'] = True
