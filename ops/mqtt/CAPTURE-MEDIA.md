@@ -37,6 +37,22 @@ a bind/config error is logged and other effects keep working. The listener publi
 FULL Gateway's effects admission is unchanged. Only the Backend VPS should reach it (Tailscale ACL); browsers
 use the Backend relay. See BE-HSMIBot `docs/camera-live-stream.md`.
 
+Both endpoints are authenticated:
+
+| | |
+|---|---|
+| `GET /stream` | MJPEG, `multipart/x-mixed-replace; boundary=frame`, each part `image/jpeg` with `Content-Length` |
+| `GET /health` | `200` with body `ok` |
+| Required header | `X-Robot-Camera-Key: <shared secret>`, compared in constant time |
+| Missing or wrong key | `401`, with no hint of the expected value; the secret is never logged |
+| Any other path | `404` |
+
+The secret comes from `HSMIBOT_STREAM_KEY`, or from the private file named by
+`HSMIBOT_STREAM_KEY_FILE`, and must be at least 16 characters — the same value as the Backend's
+`ROBOT_CAMERA_SHARED_SECRET`. Streaming fails closed: with `HSMIBOT_STREAM_HOST` set but the secret
+missing, unreadable or too short, no listener opens at all. CAPTURE_MEDIA, ANALYZE_VISION and Mission
+execution are unaffected either way, and a viewer connecting or disconnecting never touches a Mission.
+
 ## Completion and failures
 
 - File limit: 26,214,400 bytes. Uploads retry at most three times on connection/timeouts,

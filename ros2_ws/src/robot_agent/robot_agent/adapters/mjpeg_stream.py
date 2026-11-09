@@ -2,27 +2,40 @@
 
 from __future__ import annotations
 
+import hmac
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cv2
 
+SECRET_HEADER = "X-Robot-Camera-Key"
+ENDPOINTS = ("/health", "/stream")
+
 
 class MjpegStreamServer:
-    """One TCP listener serving multiple viewers of an existing camera."""
+    """One TCP listener serving multiple viewers of an existing camera.
 
-    def __init__(self, camera, host, port=8081):
+    Every request to ``/stream`` and ``/health`` must present ``SECRET_HEADER`` with the shared
+    secret; the secret is required at construction so a listener can never open unauthenticated.
+    """
+
+    def __init__(self, camera, host, secret, port=8081):
         """Configure listener without subscribing to another ROS image topic."""
+        if not isinstance(secret, str) or not secret.strip():
+            raise ValueError("MJPEG stream requires a non-empty shared secret")
         self._camera = camera
         self._host = host
         self._port = port
+        # Bytes once, so request handling only does a constant-time compare.
+        self._secret = secret.strip().encode("utf-8")
         self._server = None
         self._thread = None
 
     def start(self):
         """Bind and start the server, failing if port/IP is unavailable."""
         camera = self._camera
+        secret = self._secret
 
         class Handler(BaseHTTPRequestHandler):
             """Serve frames with bounded waits and no stale-frame loop."""
@@ -30,16 +43,25 @@ class MjpegStreamServer:
             def log_message(self, format, *args):
                 """Avoid writing a log line for every HTTP connection."""
 
+            def authorized(self):
+                """Constant-time check of the shared secret; the value is never logged or returned."""
+                presented = self.headers.get(SECRET_HEADER) or ""
+                return hmac.compare_digest(presented.strip().encode("utf-8", "replace"), secret)
+
             def do_GET(self):
                 """Return a health response or continuous JPEG frames."""
+                if self.path not in ENDPOINTS:
+                    self.send_error(404)
+                    return
+                if not self.authorized():
+                    # No hint about the expected value, and no body that echoes the request.
+                    self.send_error(401, "Unauthorized")
+                    return
                 if self.path == "/health":
                     self.send_response(200)
                     self.send_header("Content-Type", "text/plain")
                     self.end_headers()
                     self.wfile.write(b"ok\n")
-                    return
-                if self.path != "/stream":
-                    self.send_error(404)
                     return
                 self.send_response(200)
                 self.send_header(

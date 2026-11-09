@@ -1276,9 +1276,12 @@ class StatusTests(FullSessionTestCase):
         self.assertIn('fresh and available', rows['environment']['detail'])
         # Core: the motor bridge is faulted.
         report, _ = self.mutated(host, lambda v: v['text'].__setitem__(
-            '/full/motor_status', json.dumps(dict(deadline=1, execution=None, faulted=True, graph_ready=True))))
+            '/full/motor_status', json.dumps(dict(deadline=1, execution=None, faulted=True,
+                graph_ready=True, fault_reason='SCAN_STAMP_STALE age=0.410s limit=0.350s'))))
         self.assertEqual(report['state'], 'FAILED')
         self.assertFalse(report['motion_ready'])
+        rows = {row['name']: row for row in report['rows']}
+        self.assertIn('SCAN_STAMP_STALE', rows['motor_chain']['detail'])
         # Core: localization is not confirmed.
         report, _ = self.mutated(host, lambda v: None, confirmed=False)
         self.assertFalse(report['motion_ready'])
@@ -1493,13 +1496,18 @@ class ProbeTests(unittest.TestCase):
                 Path(root, str(pid), 'stat').write_text(stat)
                 Path(root, str(pid), 'cmdline').write_bytes(cmdline)
             tail = ' '.join(['0'] * 15) + ' 4242 0 0'  # fields 7..21, then starttime (22)
-            add(10, '10 (ros2 (launch)) S 1 10 10 ' + tail, b'ros2\0launch\0x.launch.py\0')
-            add(11, '11 (z) Z 10 10 10 ' + tail, b'')
-            add(12, '12 (kthreadd) S 2 0 0 ' + tail, b'')
+            # A container can give pytest PID 10, 11 or 12. Keep every fake PID
+            # distinct from this process so the self-exclusion case remains real.
+            launch_pid, zombie_pid, kernel_pid = range(os.getpid() + 1, os.getpid() + 4)
+            add(launch_pid, f'{launch_pid} (ros2 (launch)) S 1 {launch_pid} {launch_pid} ' + tail,
+                b'ros2\0launch\0x.launch.py\0')
+            add(zombie_pid, f'{zombie_pid} (z) Z {launch_pid} {launch_pid} {launch_pid} ' + tail, b'')
+            add(kernel_pid, f'{kernel_pid} (kthreadd) S 2 0 0 ' + tail, b'')
             add(os.getpid(), '%d (python) S 1 1 1 %s' % (os.getpid(), tail), b'python3\0')
             os.mkdir(os.path.join(root, 'self'))
             rows = full_probe.processes(root)['processes']
-        self.assertEqual(rows, [dict(pid=10, ppid=1, pgid=10, sid=10, ticks=4242, argv=['ros2', 'launch', 'x.launch.py'])])
+        self.assertEqual(rows, [dict(pid=launch_pid, ppid=1, pgid=launch_pid, sid=launch_pid,
+                                    ticks=4242, argv=['ros2', 'launch', 'x.launch.py'])])
 
     def test_footprint_zones_and_pinned_map_match_the_committed_configuration(self):
         import yaml
@@ -1599,7 +1607,8 @@ class RrcStartupTests(unittest.TestCase):
 
         modules = {}
         for name, attributes in {
-            'rclpy': dict(init=lambda *a: None), 'rclpy.node': dict(Node=Node),
+            'rclpy': dict(init=lambda *a: None, ok=lambda: True), 'rclpy.node': dict(Node=Node),
+            'rclpy._rclpy_pybind11': dict(RCLError=RuntimeError, InvalidHandle=RuntimeError),
             'std_srvs': {}, 'std_srvs.srv': dict(Trigger=object),
             'sensor_msgs': {}, 'sensor_msgs.msg': dict(Imu=object, Joy=object),
             'std_msgs': {}, 'std_msgs.msg': dict(UInt16=object, Bool=object),
@@ -1620,7 +1629,7 @@ class RrcStartupTests(unittest.TestCase):
             spec.loader.exec_module(module)
             with mock.patch.object(module.RosRobotController, 'load_servo_offsets') as offsets:
                 node = module.RosRobotController('ros_robot_controller')
-                node.running = False
+                node.stop_publishers()
                 node.stop_motors()
         return offsets.called, writes
 

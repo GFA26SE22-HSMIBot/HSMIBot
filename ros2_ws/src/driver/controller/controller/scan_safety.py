@@ -13,6 +13,7 @@ class ScanSafety:
         self.received = float('-inf')
         self.stamp = None
         self.frame = None
+        self.invalid_reason = 'SCAN_UNAVAILABLE'
 
     @staticmethod
     def _seconds(stamp):
@@ -39,8 +40,10 @@ class ScanSafety:
             valid = False
         if not valid:
             self.received, self.stamp, self.frame = float('-inf'), None, None
+            self.invalid_reason = 'SCAN_INVALID'
             return False
         self.received, self.stamp, self.frame = now, message.header.stamp, message.header.frame_id
+        self.invalid_reason = None
         return True
 
     @classmethod
@@ -52,6 +55,23 @@ class ScanSafety:
         return seconds > 0 and -cls.FUTURE_TOLERANCE <= age <= cls.SOURCE_TIMEOUT
 
     def fresh(self, now, ros_now):
-        age = now - self.received
-        return (self.frame is not None and 0 <= age <= self.SOURCE_TIMEOUT and
-                self.stamp_fresh(self.stamp, ros_now))
+        return self.unready_reason(now, ros_now) is None
+
+    def unready_reason(self, now, ros_now):
+        """Explain freshness failure without changing the fail-closed thresholds."""
+        if self.frame is None:
+            return self.invalid_reason or 'SCAN_UNAVAILABLE'
+        receive_age = now - self.received
+        if not math.isfinite(receive_age) or receive_age < 0:
+            return 'SCAN_RECEIVE_TIME_INVALID'
+        if receive_age > self.SOURCE_TIMEOUT:
+            return 'SCAN_RECEIVE_STALE age=%.3fs limit=%.3fs' % (receive_age, self.SOURCE_TIMEOUT)
+        seconds = self._seconds(self.stamp)
+        if seconds is None or not math.isfinite(ros_now) or seconds <= 0:
+            return 'SCAN_STAMP_INVALID'
+        stamp_age = ros_now - seconds
+        if stamp_age < -self.FUTURE_TOLERANCE:
+            return 'SCAN_STAMP_FUTURE age=%.3fs tolerance=%.3fs' % (stamp_age, self.FUTURE_TOLERANCE)
+        if stamp_age > self.SOURCE_TIMEOUT:
+            return 'SCAN_STAMP_STALE age=%.3fs limit=%.3fs' % (stamp_age, self.SOURCE_TIMEOUT)
+        return None

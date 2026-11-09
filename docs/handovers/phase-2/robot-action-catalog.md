@@ -340,9 +340,11 @@ encoded duration, which can differ from request. Missing frames, conversion/writ
 codec/decoding/length verification failure produce FAILED, with partial file cleanup.
 
 STREAM requires HSMIBOT_STREAM_HOST in Tailscale IPv4 100.64.0.0/10; port defaults
-8081, environment override 1024..65535. Output is HTTP `/stream` on that address,
-not a public authenticated browser URL. No workflow stop-stream action exists;
-Agent camera close stops its listener. BE relay/auth/freshness remains PROPOSED.
+8081, environment override 1024..65535. It also requires HSMIBOT_STREAM_KEY or
+HSMIBOT_STREAM_KEY_FILE (>= 16 characters); without it no listener opens. Output is
+HTTP `/stream` on that address, authenticated by X-Robot-Camera-Key, not a public
+browser URL. No workflow stop-stream action exists; Agent camera close stops its
+listener. BE relay and auth are IMPLEMENTED; live camera-to-browser is unverified.
 Capture success does not establish upload or processing success. Gateway only
 queues successful SNAPSHOT/VIDEO file events; STREAM is never a file-upload job.
 

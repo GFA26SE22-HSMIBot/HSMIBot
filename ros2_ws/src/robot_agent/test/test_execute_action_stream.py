@@ -1,5 +1,6 @@
 """Test STREAM validation and actual MJPEG HTTP endpoints."""
 
+import concurrent.futures
 import threading
 import time
 import urllib.error
@@ -8,8 +9,33 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from robot_agent.adapters.mjpeg_stream import MjpegStreamServer
+from robot_agent.adapters.mjpeg_stream import SECRET_HEADER, MjpegStreamServer
 from robot_agent.steps.execute_action import ExecuteActionStep
+
+SECRET = "camera-shared-secret-32-characters"
+
+
+def serve(camera):
+    """Start an authenticated local MJPEG listener on an ephemeral port."""
+    server = MjpegStreamServer(camera, "127.0.0.1", SECRET, 0)
+    server.start()
+    return server, server._server.server_address[1]
+
+
+def get(port, path, secret=SECRET, timeout=3):
+    """Open an authenticated request against the local listener."""
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}")
+    if secret is not None:
+        request.add_header(SECRET_HEADER, secret)
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def push(camera):
+    """Publish one synthetic frame to every waiting viewer."""
+    with camera._condition:
+        camera._latest_message = np.zeros((24, 32, 3), dtype=np.uint8)
+        camera._sequence += 1
+        camera._condition.notify_all()
 
 
 class Camera:
@@ -52,22 +78,13 @@ def test_stream_rejects_storage():
 def test_http_stream_reads_real_jpeg():
     """Serve a decodable JPEG to a real local HTTP client."""
     camera = Camera()
-    server = MjpegStreamServer(camera, "127.0.0.1", 0)
-    server.start()
-    port = server._server.server_address[1]
+    server, port = serve(camera)
     try:
-        with urllib.request.urlopen(
-            f"http://127.0.0.1:{port}/health", timeout=2
-        ) as response:
+        with get(port, "/health", timeout=2) as response:
             assert response.read() == b"ok\n"
-        with urllib.request.urlopen(
-            f"http://127.0.0.1:{port}/stream", timeout=3
-        ) as response:
+        with get(port, "/stream") as response:
             time.sleep(0.05)
-            with camera._condition:
-                camera._latest_message = np.zeros((24, 32, 3), dtype=np.uint8)
-                camera._sequence += 1
-                camera._condition.notify_all()
+            push(camera)
             payload = response.read(512)
             assert b"image/jpeg" in payload
             assert b"\xff\xd8" in payload
@@ -81,12 +98,10 @@ def test_http_stream_reads_real_jpeg():
 def test_http_unknown_path_returns_404():
     """Avoid exposing unknown HTTP endpoints."""
     camera = Camera()
-    server = MjpegStreamServer(camera, "127.0.0.1", 0)
-    server.start()
-    port = server._server.server_address[1]
+    server, port = serve(camera)
     try:
         try:
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/missing", timeout=2)
+            get(port, "/missing", timeout=2)
             assert False, "Unexpected HTTP success"
         except urllib.error.HTTPError as exc:
             assert exc.code == 404
@@ -97,14 +112,65 @@ def test_http_unknown_path_returns_404():
 def test_listener_opened_before_any_frame_serves_no_stale_image():
     """A startup listener with no camera frames closes the stream without a JPEG."""
     camera = Camera()
-    server = MjpegStreamServer(camera, "127.0.0.1", 0)
-    server.start()
-    port = server._server.server_address[1]
+    server, port = serve(camera)
     try:
-        with urllib.request.urlopen(
-            f"http://127.0.0.1:{port}/stream", timeout=6
-        ) as response:
+        with get(port, "/stream", timeout=6) as response:
             assert response.headers["Content-Type"].startswith("multipart/x-mixed-replace")
             assert b"\xff\xd8" not in response.read()
     finally:
         server.stop()
+
+
+def test_server_refuses_to_open_without_a_shared_secret():
+    """Construction fails closed, so no code path can expose an unauthenticated listener."""
+    for secret in (None, "", "   ", 12345):
+        try:
+            MjpegStreamServer(Camera(), "127.0.0.1", secret, 0)
+            assert False, f"Unexpected acceptance of {secret!r}"
+        except ValueError:
+            pass
+
+
+def test_both_endpoints_reject_a_missing_or_wrong_secret():
+    """/stream and /health answer 401 unless the exact shared secret is presented."""
+    camera = Camera()
+    server, port = serve(camera)
+    try:
+        for path in ("/health", "/stream"):
+            for secret in (None, "", "wrong-secret", SECRET + "x", SECRET.upper()):
+                try:
+                    get(port, path, secret=secret, timeout=2)
+                    assert False, f"Unexpected HTTP success for {path} with {secret!r}"
+                except urllib.error.HTTPError as exc:
+                    assert exc.code == 401, (path, secret, exc.code)
+                    assert SECRET.encode() not in exc.read()
+        with get(port, "/health", timeout=2) as response:
+            assert response.read() == b"ok\n"
+    finally:
+        server.stop()
+
+
+def test_concurrent_viewers_each_receive_frames_and_cleanup_leaves_no_threads():
+    """Two authenticated viewers share the one camera subscription; closing them frees the threads."""
+    camera = Camera()
+    server, port = serve(camera)
+    before = threading.active_count()
+    try:
+        with get(port, "/stream") as first, get(port, "/stream") as second:
+            time.sleep(0.05)
+            for _ in range(3):
+                push(camera)
+                time.sleep(0.02)
+            with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                payloads = list(pool.map(lambda r: r.read(512), (first, second)))
+            for payload in payloads:
+                assert b"image/jpeg" in payload and b"\xff\xd8" in payload
+    finally:
+        with camera._condition:
+            camera._closed = True
+            camera._condition.notify_all()
+        server.stop()
+    deadline = time.monotonic() + 5
+    while threading.active_count() > before and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert threading.active_count() <= before

@@ -6,11 +6,13 @@ from types import ModuleType, SimpleNamespace
 import sys
 import tempfile
 import threading
+import time
 
 import pytest
 
 from robot_agent.adapters.environment import EnvironmentSample
-from robot_agent.environment_monitor import EnvironmentReader, SerialOwnerLock, stop_reader
+from robot_agent.environment_monitor import (
+    EnvironmentReader, PublishGate, SerialOwnerLock, shutdown_runtime, stop_reader)
 from robot_agent.environment_topic import LatestEnvironmentBuffer, RosEnvironmentAdapter, decode_sample, encode_sample
 
 
@@ -270,6 +272,197 @@ def test_the_port_is_closed_and_ownership_released_even_if_publishing_raises():
         reader.run()
     assert adapter.closed
     assert reader.released.is_set()
+
+
+class FakePublisher:
+    """A ROS publisher that raises like a destroyed handle once the node is destroyed."""
+
+    def __init__(self):
+        self.destroyed = False
+        self.published = []
+
+    def publish(self, raw):
+        if self.destroyed:
+            raise RuntimeError('cannot use Destroyable because destruction was requested')
+        self.published.append(raw)
+
+
+class FakeNode:
+    def __init__(self, publisher):
+        self.publisher = publisher
+        self.destroys = 0
+
+    def destroy_node(self):
+        self.publisher.destroyed = True
+        self.destroys += 1
+
+
+class FakeRos:
+    """rclpy stand-in whose second shutdown fails exactly as rcl does."""
+
+    def __init__(self, alive=True):
+        self.alive = alive
+        self.shutdowns = 0
+
+    def ok(self):
+        return self.alive
+
+    def shutdown(self):
+        if not self.alive:
+            raise RuntimeError('rcl_shutdown already called on the given context')
+        self.alive = False
+        self.shutdowns += 1
+
+
+def test_publish_gate_waits_for_an_in_flight_publish_then_blocks_later_ones():
+    entered, release, done = threading.Event(), threading.Event(), []
+
+    def slow(raw):
+        entered.set()
+        release.wait(5.0)
+        done.append(raw)
+
+    gate = PublishGate(slow)
+    publishing = threading.Thread(target=gate.publish, args=('a',), daemon=True)
+    publishing.start()
+    assert entered.wait(5.0)
+    closing = threading.Thread(target=gate.close, daemon=True)
+    closing.start()
+    closing.join(0.2)
+    assert closing.is_alive(), 'close must wait for the publish already under way'
+    assert done == []
+    release.set()
+    publishing.join(5.0)
+    closing.join(5.0)
+    assert done == ['a'], 'the in-flight publish still completes against a live publisher'
+    gate.publish('b')
+    assert done == ['a'], 'a publish after close is a no-op, not a destroyed-handle error'
+
+
+class FakeRCLError(RuntimeError):
+    pass
+
+
+class FakeInvalidHandle(RuntimeError):
+    pass
+
+
+@pytest.mark.parametrize('error_type', [FakeRCLError, FakeInvalidHandle])
+def test_context_shutdown_before_cleanup_stops_after_the_first_failed_publish(error_type):
+    """Reproduce both environment-monitor traceback sites before finally starts cleanup."""
+    alive = {'value': True}
+    calls = []
+
+    class Adapter:
+        def __init__(self):
+            self.closed = False
+
+        def read_sample(self):
+            return sample()
+
+        def close(self):
+            self.closed = True
+
+    def publish(_raw):
+        calls.append('publish')
+        alive['value'] = False  # Humble's SIGINT handler wins the race with cleanup.
+        raise error_type("publisher's context is invalid")
+
+    adapter = Adapter()
+    stop = threading.Event()  # cleanup has not called stop.set() or gate.close().
+    gate = PublishGate(publish, lambda: alive['value'], (FakeRCLError, FakeInvalidHandle))
+    reader = EnvironmentReader(adapter, gate.publish, stop)
+    reader.run()
+
+    assert calls == ['publish'], 'the failed sample publish must not trigger unavailable publish'
+    assert not gate.is_open(), 'the invalid context closes the gate before cleanup reaches it'
+    assert not stop.is_set(), 'the regression occurs before shutdown_runtime begins'
+    assert adapter.closed and reader.released.is_set()
+
+
+@pytest.mark.parametrize('error_type', [FakeRCLError, FakeInvalidHandle])
+def test_publish_errors_are_not_suppressed_while_ros_context_is_live(error_type):
+    calls = []
+
+    def publish(_raw):
+        calls.append('publish')
+        raise error_type('runtime publisher failure')
+
+    gate = PublishGate(publish, lambda: True, (FakeRCLError, FakeInvalidHandle))
+    reader = EnvironmentReader(SimpleNamespace(read_sample=sample, close=lambda: None),
+                               gate.publish, threading.Event())
+    with pytest.raises(error_type, match='runtime publisher failure'):
+        reader.run()
+    assert calls == ['publish'], 'a publisher fault is not reclassified as a serial outage'
+    assert gate.is_open()
+
+
+def test_shutdown_closes_the_gate_before_destroying_the_publisher():
+    """The bug: a reader blocked in read_sample woke up and published into a destroyed handle."""
+    publisher, adapter, stop = FakePublisher(), BlockingAdapter(), threading.Event()
+    node, ros = FakeNode(publisher), FakeRos()
+    gate = PublishGate(publisher.publish)
+    reader = EnvironmentReader(adapter, gate.publish, stop)
+    worker = threading.Thread(target=reader.run, daemon=True)
+    worker.start()
+    assert adapter.entered.wait(5.0), 'the reader must be inside the blocking read'
+
+    released = shutdown_runtime(stop, worker, reader, gate, node, ros, timeout=0.2)
+    assert released is False, 'a still-blocked reader keeps serial ownership'
+    assert not gate.is_open()
+    assert publisher.destroyed and node.destroys == 1
+    assert ros.shutdowns == 1
+
+    adapter.release.set()
+    assert stop_reader(worker, reader, 5.0) is True
+    assert publisher.published == [], 'nothing may be published after the publisher is destroyed'
+    assert adapter.closed.is_set()
+
+
+def test_shutdown_joins_the_reader_before_teardown_and_never_shuts_ros_down_twice():
+    publisher, stop = FakePublisher(), threading.Event()
+    node = FakeNode(publisher)
+
+    class Adapter:
+        def __init__(self):
+            self.closes = 0
+
+        def read_sample(self):
+            return sample()
+
+        def close(self):
+            self.closes += 1
+
+    adapter = Adapter()
+    gate = PublishGate(publisher.publish)
+    reader = EnvironmentReader(adapter, gate.publish, stop)
+    worker = threading.Thread(target=reader.run, daemon=True)
+    worker.start()
+    while not publisher.published:
+        time.sleep(0.01)
+
+    # The context is already down, exactly as after Humble's own SIGINT handler ran.
+    ros = FakeRos(alive=False)
+    assert shutdown_runtime(stop, worker, reader, gate, node, ros, timeout=5.0) is True
+    assert ros.shutdowns == 0, 'shutting an already-shut context down again raises RCLError'
+    assert not worker.is_alive(), 'the reader is joined before the node is destroyed'
+    assert adapter.closes >= 1 and reader.released.is_set()
+    assert all(json.loads(raw)['available'] for raw in publisher.published)
+
+
+def test_shutdown_is_bounded_even_when_the_reader_never_returns():
+    publisher, adapter, stop = FakePublisher(), BlockingAdapter(), threading.Event()
+    node, ros = FakeNode(publisher), FakeRos()
+    gate = PublishGate(publisher.publish)
+    reader = EnvironmentReader(adapter, gate.publish, stop)
+    worker = threading.Thread(target=reader.run, daemon=True)
+    worker.start()
+    assert adapter.entered.wait(5.0)
+    started = time.monotonic()
+    assert shutdown_runtime(stop, worker, reader, gate, node, ros, timeout=0.2) is False
+    assert time.monotonic() - started < 3.0, 'teardown must never wait unbounded on the reader'
+    assert ros.shutdowns == 1 and publisher.destroyed
+    adapter.release.set()
 
 
 def test_effect_cancel_routes_to_both_evidence_capture_and_environment_sampling():
