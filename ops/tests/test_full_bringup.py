@@ -171,6 +171,24 @@ class FullLaunchTests(unittest.TestCase):
     def test_parses_on_the_pi_python(self):
         ast.parse(FULL_LAUNCH.read_text(), feature_version=(3, 10))
 
+    def test_media_capture_is_opt_in_respawned_in_the_launch_group(self):
+        with fake_full_launch(), mock.patch.dict(os.environ, {'HSMIBOT_CAPTURE_ENABLED': 'true'}):
+            actions = runpy.run_path(str(FULL_LAUNCH))['generate_launch_description']().args[0]
+        timer = next(a for a in actions if a.kwargs.get('period') == 20.0)
+        media = next(a for a in timer.kwargs['actions'] if isinstance(a, Process)
+                     and a.name == 'hsmibot_media_capture')
+        self.assertEqual(media.kwargs['cmd'], ['python3', '-B', '-m', 'robot_agent.media.node'])
+        self.assertTrue(media.kwargs['respawn'])
+        self.assertEqual(media.kwargs['respawn_delay'], 5.0)
+        self.assertEqual(media.kwargs['sigterm_timeout'], '10')
+        self.assertNotIn('setsid', media.kwargs['cmd'])
+        self.assertNotIn('hsmibot_media_capture', [a.name for a in self.timers[20.0] if isinstance(a, Process)])
+
+    def test_invalid_capture_enable_flag_rejects_launch(self):
+        with fake_full_launch(), mock.patch.dict(os.environ, {'HSMIBOT_CAPTURE_ENABLED': 'yes'}):
+            with self.assertRaisesRegex(ValueError, 'HSMIBOT_CAPTURE_ENABLED'):
+                runpy.run_path(str(FULL_LAUNCH))['generate_launch_description']()
+
     def test_sensors_camera_and_vision_start_first(self):
         include, = self.includes
         self.assertTrue(include.args[0].args[0].endswith('bringup/launch/hsmibot_stationary.launch.py'))

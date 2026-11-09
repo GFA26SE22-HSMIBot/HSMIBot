@@ -25,15 +25,19 @@ VISION_TOPICS = ('/robot_agent/vision/person_detections', '/robot_agent/vision/f
                  '/robot_agent/vision/face_recognition')
 SAMPLED = ('/scan_raw', '/odom_rf2o', '/odom', '/aurora/rgb/image_raw', '/aurora/depth/image_raw',
            '/full/motor_status', '/full/localization_status', '/environment/telemetry') + VISION_TOPICS
-TEXT = ('/full/motor_status', '/full/localization_status', '/environment/telemetry')
+MEDIA_STATUS = '/media/capture/status'
+SAMPLED += (MEDIA_STATUS,)
+TEXT = ('/full/motor_status', '/full/localization_status', '/environment/telemetry', MEDIA_STATUS)
 # Introspection only (no subscription): every endpoint the Gateway/bridge single-owner checks rely on.
 OWNERSHIP = ('/full/cmd_vel_nav', '/full/cmd_vel_smoothed', '/full/cmd_vel_safe', '/full/set_motor',
              '/full/execution_lease', '/full/motor_status', '/full/disabled_goal_pose') + VISION_TOPICS
+OWNERSHIP += (MEDIA_STATUS,)
 # Node parameter (wrapper) and ScanPreprocessor rejection code (static library) of the robust build.
 RF2O_MARKERS = (b'normalized_beams', b'INSUFFICIENT_VALID_SCAN_COVERAGE')
 # Exactly these checks, once each and in this order; robot-up rejects any other result shape.
 PREFLIGHT_CHECKS = ('ROS_HUMBLE', 'NO_TMP_OVERLAY', 'LAUNCH_FILES', 'ROS_PACKAGES', 'RF2O_ROBUST_INSTALLED',
-                    'COLLISION_MONITOR_HUMBLE', 'FOOTPRINT_ZONES', 'MAP_AND_START', 'VISION_MODELS', 'DEVICES')
+                    'COLLISION_MONITOR_HUMBLE', 'FOOTPRINT_ZONES', 'MAP_AND_START', 'VISION_MODELS', 'DEVICES',
+                    'MEDIA_CAPTURE')
 # Footprint 0.30 x 0.25 m (half extents 0.15/0.125) plus the reviewed 0.20/0.33 m zone margins.
 ZONES = {'stop_zone': (0.35, 0.325), 'slowdown_zone': (0.48, 0.455)}
 VISION = (WS + '/vision/.venv/bin/python', WS + '/vision/scripts/vision_worker.py',
@@ -68,6 +72,7 @@ def processes(proc='/proc'):
 
 def preflight(expected_map):
     checks = []
+    capture_enabled = False
 
     def check(code, test):
         try:
@@ -170,12 +175,34 @@ def preflight(expected_map):
                    if not os.path.exists(path)]
         return not missing, ','.join(missing) or 'present'
 
+    def media_capture():
+        nonlocal capture_enabled
+        # Disabled by default; old deployments need no new package/configuration.
+        value = os.environ.get('HSMIBOT_CAPTURE_ENABLED', 'false')
+        if value == 'false':
+            return True, 'disabled'
+        if value != 'true':
+            return False, 'invalid HSMIBOT_CAPTURE_ENABLED; use true or false'
+        sys.path.insert(0, WS + '/src/robot_agent')
+        try:
+            from robot_agent.media.supervision import preflight as capture_preflight
+            capture_enabled = capture_preflight()
+        except Exception:
+            # Credentials can be in exception arguments from third-party code.
+            return False, 'capture SSD/config check failed; verify mount, private root and uploader settings'
+        return True, 'enabled; SSD/config validated, no camera/HTTP acceptance implied'
+
     tests = dict(ROS_HUMBLE=humble, NO_TMP_OVERLAY=no_tmp_overlay, LAUNCH_FILES=launch_files, ROS_PACKAGES=packages,
                  RF2O_ROBUST_INSTALLED=rf2o_robust, COLLISION_MONITOR_HUMBLE=collision_monitor,
-                 FOOTPRINT_ZONES=footprint, MAP_AND_START=map_and_start, VISION_MODELS=vision, DEVICES=devices)
+                 FOOTPRINT_ZONES=footprint, MAP_AND_START=map_and_start, VISION_MODELS=vision, DEVICES=devices,
+                 MEDIA_CAPTURE=media_capture)
     for code in PREFLIGHT_CHECKS:
         check(code, tests[code])
-    return dict(checks=checks)
+    storage = dict(root=os.environ.get('HSMIBOT_CAPTURE_ROOT'),
+                   ssd_mount=os.environ.get('HSMIBOT_CAPTURE_SSD_MOUNT')) if capture_enabled else None
+    if storage is not None and os.environ.get('HSMIBOT_CAPTURE_HOST_FS_UUID'):
+        storage['host_fs_uuid'] = os.environ['HSMIBOT_CAPTURE_HOST_FS_UUID']
+    return dict(checks=checks, media_capture_enabled=capture_enabled, media_capture_storage=storage)
 
 
 def runtime(window):

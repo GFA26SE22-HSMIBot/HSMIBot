@@ -52,6 +52,11 @@ def generate_launch_description():
     environment = process('hsmibot_environment', [
         'python3', '-B', '-m', 'robot_agent.environment_monitor'], respawn=True)
     effects = process('hsmibot_effects', ['python3', '-B', '-m', 'robot_agent.effects_agent'], respawn=True)
+    capture_flag = os.environ.get('HSMIBOT_CAPTURE_ENABLED', 'false')
+    if capture_flag not in ('true', 'false'):
+        raise ValueError('HSMIBOT_CAPTURE_ENABLED must be true or false')
+    media = ([process('hsmibot_media_capture', ['python3', '-B', '-m', 'robot_agent.media.node'], respawn=True)]
+             if capture_flag == 'true' else [])
     return LaunchDescription([
         DeclareLaunchArgument('camera', default_value='true'),
         DeclareLaunchArgument('vision', default_value='true'),
@@ -64,5 +69,5 @@ def generate_launch_description():
             launch_arguments={'full_navigation': 'true', 'autostart': 'true', 'start_pose': 'auto'}.items())]),
         TimerAction(period=ACTUATION_DELAY_SECONDS, actions=[
             rrc, bridge, environment, effects, shutdown_when_exits(rrc, 'hsmibot_rrc'),
-            shutdown_when_exits(bridge, 'hsmibot_motor_bridge')]),
+            shutdown_when_exits(bridge, 'hsmibot_motor_bridge'), *media]),
     ])
