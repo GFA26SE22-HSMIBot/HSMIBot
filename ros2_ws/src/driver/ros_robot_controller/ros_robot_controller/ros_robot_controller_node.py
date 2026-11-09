@@ -5,11 +5,11 @@
 # stm32 ros2 package
 
 import math
-import time
 import rclpy
 import signal
 import threading
 import yaml  # 已导入 PyYAML
+from rclpy._rclpy_pybind11 import InvalidHandle, RCLError
 from rclpy.node import Node
 from std_srvs.srv import Trigger
 from sensor_msgs.msg import Imu, Joy
@@ -69,7 +69,9 @@ class RosRobotController(Node):
         self.motor_watchdog.stop()
 
         self.clock = self.get_clock()
-        threading.Thread(target=self.pub_callback, daemon=True).start()
+        self.publisher_stop = threading.Event()
+        self.publisher_thread = threading.Thread(target=self.pub_callback, daemon=True)
+        self.publisher_thread.start()
         self.create_service(Trigger, '~/init_finish', self.get_node_state)
         self.get_logger().info('\033[1;32m%s\033[0m' % 'start')
 
@@ -108,16 +110,28 @@ class RosRobotController(Node):
         return response
 
     def pub_callback(self):
-        while self.running:
+        while self.running and not self.publisher_stop.is_set():
+            if not rclpy.ok():
+                return
             if getattr(self, 'enable_reception', False):
-                self.pub_button_data(self.button_pub)
-                self.pub_joy_data(self.joy_pub)
-                self.pub_imu_data(self.imu_pub)
-                self.pub_sbus_data(self.sbus_pub)
-                self.pub_battery_data(self.battery_pub)
-                time.sleep(0.02)
-            else:
-                time.sleep(0.02)
+                try:
+                    self.pub_button_data(self.button_pub)
+                    self.pub_joy_data(self.joy_pub)
+                    self.pub_imu_data(self.imu_pub)
+                    self.pub_sbus_data(self.sbus_pub)
+                    self.pub_battery_data(self.battery_pub)
+                except (RCLError, InvalidHandle):
+                    # SIGINT can invalidate the context before the main thread reaches cleanup.
+                    # Only that shutdown race is normal; never hide publisher faults while live.
+                    if self.publisher_stop.is_set() or not rclpy.ok():
+                        return
+                    raise
+            self.publisher_stop.wait(0.02)
+
+    def stop_publishers(self):
+        self.running = False
+        self.publisher_stop.set()
+        self.publisher_thread.join(timeout=0.5)
 
     def enable_reception(self, msg):
         self.get_logger().info('\033[1;32m%s\033[0m' % ('enable_reception ' + str(msg.data)))
@@ -378,7 +392,7 @@ def main():
         try:
             node.stop_motors()
         finally:
-            node.running = False
+            node.stop_publishers()
             node.destroy_node()
             if rclpy.ok():
                 rclpy.shutdown()

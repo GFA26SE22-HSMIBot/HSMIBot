@@ -79,15 +79,28 @@ class PublishGate:
     read after the shutdown join expired.
     """
 
-    def __init__(self, publish):
+    def __init__(self, publish, context_ok=lambda: True, shutdown_exceptions=()):
         self._publish = publish
+        self._context_ok = context_ok
+        self._shutdown_exceptions = shutdown_exceptions
         self._lock = threading.Lock()
         self._open = True
 
     def publish(self, raw):
         with self._lock:
-            if self._open:
+            if not self._open:
+                return False
+            try:
                 self._publish(raw)
+            except self._shutdown_exceptions:
+                # Humble's SIGINT handler can invalidate the context before spin returns and
+                # cleanup closes this gate. Suppress only that shutdown race; the same exception
+                # while ROS is live is a real runtime fault and must remain visible.
+                if self._context_ok():
+                    raise
+                self._open = False
+                return False
+            return True
 
     def close(self):
         with self._lock:
@@ -115,15 +128,21 @@ class EnvironmentReader:
         try:
             while not self.stop.is_set():
                 try:
-                    self.publish(encode_sample(self.adapter.read_sample()))
-                    unavailable = False
+                    raw = encode_sample(self.adapter.read_sample())
                 except (OSError, RuntimeError, TypeError, ValueError):
                     self.adapter.close()
                     if not unavailable:
-                        self.publish(encode_sample(None))
+                        if self.publish(encode_sample(None)) is False:
+                            break
                         unavailable = True
                     if not self.stop.is_set():
                         self.sleep(RECONNECT_SECONDS)
+                else:
+                    # Keep publisher failures outside the serial-error handler. In particular,
+                    # an RCLError must never trigger a second "unavailable" publish.
+                    if self.publish(raw) is False:
+                        break
+                    unavailable = False
         finally:
             # Runs even if publishing raises, so the port is never left open behind a dead loop.
             try:
@@ -134,6 +153,7 @@ class EnvironmentReader:
 
 def main(args=None):
     import rclpy
+    from rclpy._rclpy_pybind11 import InvalidHandle, RCLError
     from rclpy.node import Node
     from std_msgs.msg import String
 
@@ -153,7 +173,7 @@ def main(args=None):
         message.data = raw
         publisher.publish(message)
 
-    gate = PublishGate(publish)
+    gate = PublishGate(publish, rclpy.ok, (RCLError, InvalidHandle))
     reader = EnvironmentReader(SerialEnvironmentAdapter(), gate.publish, stop)
     worker = threading.Thread(target=reader.run, name="environment-serial", daemon=True)
     worker.start()

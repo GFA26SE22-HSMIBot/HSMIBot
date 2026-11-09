@@ -1451,7 +1451,8 @@ class RrcStartupTests(unittest.TestCase):
 
         modules = {}
         for name, attributes in {
-            'rclpy': dict(init=lambda *a: None), 'rclpy.node': dict(Node=Node),
+            'rclpy': dict(init=lambda *a: None, ok=lambda: True), 'rclpy.node': dict(Node=Node),
+            'rclpy._rclpy_pybind11': dict(RCLError=RuntimeError, InvalidHandle=RuntimeError),
             'std_srvs': {}, 'std_srvs.srv': dict(Trigger=object),
             'sensor_msgs': {}, 'sensor_msgs.msg': dict(Imu=object, Joy=object),
             'std_msgs': {}, 'std_msgs.msg': dict(UInt16=object, Bool=object),
@@ -1472,7 +1473,7 @@ class RrcStartupTests(unittest.TestCase):
             spec.loader.exec_module(module)
             with mock.patch.object(module.RosRobotController, 'load_servo_offsets') as offsets:
                 node = module.RosRobotController('ros_robot_controller')
-                node.running = False
+                node.stop_publishers()
                 node.stop_motors()
         return offsets.called, writes
 

@@ -339,6 +339,64 @@ def test_publish_gate_waits_for_an_in_flight_publish_then_blocks_later_ones():
     assert done == ['a'], 'a publish after close is a no-op, not a destroyed-handle error'
 
 
+class FakeRCLError(RuntimeError):
+    pass
+
+
+class FakeInvalidHandle(RuntimeError):
+    pass
+
+
+@pytest.mark.parametrize('error_type', [FakeRCLError, FakeInvalidHandle])
+def test_context_shutdown_before_cleanup_stops_after_the_first_failed_publish(error_type):
+    """Reproduce both environment-monitor traceback sites before finally starts cleanup."""
+    alive = {'value': True}
+    calls = []
+
+    class Adapter:
+        def __init__(self):
+            self.closed = False
+
+        def read_sample(self):
+            return sample()
+
+        def close(self):
+            self.closed = True
+
+    def publish(_raw):
+        calls.append('publish')
+        alive['value'] = False  # Humble's SIGINT handler wins the race with cleanup.
+        raise error_type("publisher's context is invalid")
+
+    adapter = Adapter()
+    stop = threading.Event()  # cleanup has not called stop.set() or gate.close().
+    gate = PublishGate(publish, lambda: alive['value'], (FakeRCLError, FakeInvalidHandle))
+    reader = EnvironmentReader(adapter, gate.publish, stop)
+    reader.run()
+
+    assert calls == ['publish'], 'the failed sample publish must not trigger unavailable publish'
+    assert not gate.is_open(), 'the invalid context closes the gate before cleanup reaches it'
+    assert not stop.is_set(), 'the regression occurs before shutdown_runtime begins'
+    assert adapter.closed and reader.released.is_set()
+
+
+@pytest.mark.parametrize('error_type', [FakeRCLError, FakeInvalidHandle])
+def test_publish_errors_are_not_suppressed_while_ros_context_is_live(error_type):
+    calls = []
+
+    def publish(_raw):
+        calls.append('publish')
+        raise error_type('runtime publisher failure')
+
+    gate = PublishGate(publish, lambda: True, (FakeRCLError, FakeInvalidHandle))
+    reader = EnvironmentReader(SimpleNamespace(read_sample=sample, close=lambda: None),
+                               gate.publish, threading.Event())
+    with pytest.raises(error_type, match='runtime publisher failure'):
+        reader.run()
+    assert calls == ['publish'], 'a publisher fault is not reclassified as a serial outage'
+    assert gate.is_open()
+
+
 def test_shutdown_closes_the_gate_before_destroying_the_publisher():
     """The bug: a reader blocked in read_sample woke up and published into a destroyed handle."""
     publisher, adapter, stop = FakePublisher(), BlockingAdapter(), threading.Event()
