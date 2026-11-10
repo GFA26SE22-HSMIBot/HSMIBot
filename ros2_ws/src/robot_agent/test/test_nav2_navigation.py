@@ -2,6 +2,7 @@ import threading
 from types import SimpleNamespace
 
 from action_msgs.msg import GoalStatus
+from builtin_interfaces.msg import Time
 
 from robot_agent.adapters.nav2_navigation import (
     Nav2NavigationAdapter,
@@ -14,6 +15,16 @@ class FakeFuture:
 
     def result(self):
         return self._result
+
+
+class FakeClock:
+    """std_msgs/Header.stamp only accepts builtin_interfaces/Time, never None."""
+
+    def now(self):
+        """Return a stamp the Header setter accepts."""
+        return SimpleNamespace(
+            to_msg=lambda: Time(sec=0, nanosec=0)
+        )
 
 
 class FakeGoalHandle:
@@ -60,11 +71,7 @@ def test_send_goal_timeout_reports_an_unverified_goal(
     monkeypatch.setattr(
         adapter,
         "_node",
-        SimpleNamespace(
-            get_clock=lambda: SimpleNamespace(
-                now=lambda: SimpleNamespace(to_msg=lambda: None)
-            )
-        ),
+        SimpleNamespace(get_clock=FakeClock),
         raising=False,
     )
     # The send-goal future never completes.
@@ -251,6 +258,83 @@ def test_timeout_records_unconfirmed_goal_if_final_state_times_out(
 
     # Do not allow another goal to replace this one yet.
     assert adapter._current_goal_handle is goal_handle
+
+
+def test_an_unconfirmed_timeout_keeps_the_public_fencing_true(
+    monkeypatch,
+):
+    """has_active_goal() is what NavigationExecution.clear_fault() reads."""
+    goal_handle = FakeGoalHandle(cancel_response=None)
+
+    adapter = make_adapter(goal_handle)
+
+    monkeypatch.setattr(
+        adapter,
+        "_wait_future",
+        lambda future, timeout: False,
+    )
+    monkeypatch.setattr(
+        adapter,
+        "_watch_goal_completion",
+        lambda goal, future, speed_limit_applied: None,
+    )
+
+    result = adapter._handle_navigation_timeout(
+        goal_handle=goal_handle,
+        result_future=FakeFuture(),
+        feedback_data={},
+        started_at=100.0,
+        timeout_seconds=600.0,
+        speed_limit_applied=False,
+    )
+
+    assert result.data["goal_may_still_be_active"] is True
+    # The owner stays fenced through the public accessor, not just the private handle.
+    assert adapter.has_active_goal() is True
+
+
+def test_a_rejected_goal_is_never_reported_as_possibly_active(
+    monkeypatch,
+):
+    """Nav2 refused the goal, so nothing is running and the owner may be reused."""
+    adapter = make_adapter(None)
+    adapter._server_timeout = 1.0
+    adapter._result_timeout = 600.0
+
+    monkeypatch.setattr(
+        adapter,
+        "_action_client",
+        SimpleNamespace(
+            wait_for_server=lambda timeout_sec: True,
+            send_goal_async=lambda goal, feedback_callback: FakeFuture(
+                SimpleNamespace(accepted=False)
+            ),
+        ),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        adapter,
+        "_node",
+        SimpleNamespace(get_clock=FakeClock),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        adapter,
+        "_wait_future",
+        lambda future, timeout: True,
+    )
+
+    result = adapter.move_to_point(
+        x=1.0,
+        y=2.0,
+        yaw=0.0,
+        timeout_seconds=600,
+    )
+
+    assert result.success is False
+    assert result.message == "Nav2 goal was rejected"
+    assert "goal_may_still_be_active" not in result.data
+    assert adapter.has_active_goal() is False
 
 
 def test_publish_speed_limit_uses_absolute_meters_per_second():
