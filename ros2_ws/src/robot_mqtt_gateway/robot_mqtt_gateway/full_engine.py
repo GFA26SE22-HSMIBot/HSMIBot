@@ -188,6 +188,10 @@ class FullEngine(Engine):
             self.ros.cancel(row['ros_step'])  # revoke motor authority before persistence
             Engine.failure(self, row, full_protocol.CANCELED_BY_BACKEND)
             self.started.pop(row['id'], None)
+            # A CANCEL stops the whole Mission: its queued steps never start, even before their own CANCEL arrives.
+            for queued in self.journal.rows('RECEIVED'):
+                if queued['workflow'] == row['workflow']:
+                    Engine.failure(self, queued, full_protocol.CANCELED_BY_BACKEND)
 
     def failure(self, row, code):
         current = self.journal.get(row['id'])

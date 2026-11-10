@@ -126,7 +126,8 @@ Success outputs (fixed keys, `null` when not measured):
   PLAY_AUDIO 20 s, CAPTURE_MEDIA snapshot 45 s or video duration + 75 s) and never latch the navigation fault. The Gateway compacts the Agent's detailed output
   into the fixed shape above before the 4096-byte envelope. CANCEL is validated strictly, tombstoned
   durably before PUBACK, zeroes the motor lease, cancels Nav2 (an effect cannot be interrupted; its late
-  result is ignored) and yields `FAILED / CANCELED_BY_BACKEND`. CANCEL before COMMAND makes that later
+  result is ignored) and yields `FAILED / CANCELED_BY_BACKEND`; the Mission's still-queued steps fail with the same
+  error without running, even before their own CANCEL arrives. CANCEL before COMMAND makes that later
   COMMAND fail without dispatch.
 - Operations channel (FULL profile; [navigation operations v1](../navigation-ops-v1.md) section 2). An OPERATION
   `{schemaVersion:2,type:"OPERATION",robotId,requestId (lower-case UUID),operation,sentAt,expiresAt,params}` with
