@@ -111,6 +111,55 @@ class DefaultConfigurationTests(unittest.TestCase):
             self.assertIn(needle, text)
 
 
+class UnknownSpaceTests(unittest.TestCase):
+    """Multi-Map: map UNKNOWN cells stay NO_INFORMATION in the global costmap and the planner never uses them."""
+
+    def setUp(self):
+        self.params, _ = load()
+        self.global_costmap = costmaps(self.params)['global_costmap']
+        self.local_costmap = costmaps(self.params)['local_costmap']
+
+    def test_planner_never_plans_through_unknown(self):
+        planner = self.params['planner_server']['ros__parameters']
+        self.assertEqual(planner['planner_plugins'], ['GridBased'])
+        self.assertEqual(planner['GridBased']['plugin'], 'nav2_navfn_planner/NavfnPlanner')
+        self.assertIs(planner['GridBased']['allow_unknown'], False)
+
+    def test_global_static_layer_keeps_unknown_as_no_information(self):
+        costmap = self.global_costmap
+        self.assertEqual(costmap['plugins'][0], 'static_layer')
+        self.assertEqual(costmap['static_layer']['plugin'], 'nav2_costmap_2d::StaticLayer')
+        # Humble StaticLayer::interpretValue: value == unknown_cost_value -> NO_INFORMATION only when tracking
+        # unknown space (FREE_SPACE otherwise); >= lethal_cost_threshold -> LETHAL; trinary -> FREE_SPACE.
+        self.assertIs(costmap['track_unknown_space'], True)
+        self.assertIs(costmap['trinary_costmap'], True)
+        self.assertEqual(costmap['unknown_cost_value'], 255)  # OccupancyGrid -1 read as an unsigned byte
+        self.assertEqual(costmap['lethal_cost_threshold'], 100)
+        self.assertNotIn('use_maximum', costmap)
+        self.assertNotIn('use_maximum', costmap['static_layer'])
+
+    def test_local_costmap_has_no_static_map_layer(self):
+        self.assertEqual(self.local_costmap['plugins'], ['voxel_layer', 'inflation_layer'])
+        self.assertIs(self.local_costmap['rolling_window'], True)
+
+    def test_profiles_never_touch_unknown_handling(self):
+        source = launch()
+        result = source['costmap_params'](self.params, 'narrow_passage')
+        for key in ('track_unknown_space', 'trinary_costmap', 'unknown_cost_value', 'lethal_cost_threshold'):
+            self.assertEqual(costmaps(result)['global_costmap'][key], self.global_costmap[key])
+        self.assertEqual(result['planner_server'], self.params['planner_server'])
+
+    def test_saved_and_official_thresholds_and_document(self):
+        official = yaml.safe_load((ROOT / 'ros2_ws/src/slam/maps/map_apartment_20261104.yaml').read_text())
+        self.assertEqual((official['free_thresh'], official['occupied_thresh'], official['negate']), (0.25, 0.65, 0))
+        gateway = (SRC / 'robot_mqtt_gateway/robot_mqtt_gateway/mapping.py').read_text()
+        self.assertIn("'occupied_thresh: 0.65\\nfree_thresh: 0.196\\n'", gateway)
+        text = (ROOT / 'docs/navigation-tuning-t04.md').read_text()
+        for needle in ('allow_unknown: false', 'track_unknown_space', 'free_thresh', '0.196', '0.25', '205',
+                       'not a geofence', 'occupied_thresh', 'negate', 'origin', 'NO_INFORMATION'):
+            self.assertIn(needle, text)
+
+
 class ProfileTests(unittest.TestCase):
     def setUp(self):
         self.launch = launch()

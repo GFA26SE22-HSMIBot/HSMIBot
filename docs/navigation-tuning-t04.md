@@ -1,8 +1,10 @@
 # T04 — Costmap, footprint and velocity audit (2026-11-10)
 
 Source audit only. No ROS, Nav2, motor or hardware run was performed; nothing here is evidence of safe
-powered motion. Default behaviour is unchanged: the shipped YAML files are not edited and both profiles
-below are OFF unless explicitly selected. Offline checks: `ops/tests/test_navigation_tuning.py`.
+powered motion. Speeds, footprint and inflation defaults are unchanged and both profiles below are OFF
+unless explicitly selected. The only edit to the shipped `nav2_params.yaml` is the Multi-Map UNKNOWN-space
+hardening of section 6 (planner `allow_unknown: false`, explicit static-layer unknown handling).
+Offline checks: `ops/tests/test_navigation_tuning.py`, `robot_mqtt_gateway/test/test_multimap.py`.
 
 Files audited: `ros2_ws/src/navigation/config/nav2_params.yaml`, `nav2_controller_dwb.yaml`
 (collision monitor parameters live in `nav2_params.yaml`), `navigation/launch/include/navigation_base.launch.py`,
@@ -92,3 +94,45 @@ third, separate copy of `HSMIBOT_MAX_LINEAR_SPEED` in the Gateway container.
 - No live Nav2, costmap visualisation, doorway trial or braking-distance measurement was performed.
 - The `base_footprint` → physical body offset and the LiDAR mount must be measured (section 2).
 - Default speed limits, footprint, collision polygons, watchdog, leases and NavigationGate are unchanged.
+
+## 6. Map format and UNKNOWN space (Multi-Map, 2026-11-10)
+
+**Saved map format** (what Nav2 Humble `map_saver` / `slam_toolbox` save and what the Gateway writes for a
+Mapping Studio `SAVE_MAP`, `robot_mqtt_gateway/mapping.py` `to_pgm` + `map_yaml`):
+
+- Image: binary PGM P5, 8-bit (`maxval 255`), **trinary** pixels only: `0` occupied, `254` free, `205` unknown.
+  Image row 0 is the top (highest y); OccupancyGrid row 0 is the bottom, so rows are flipped on save and load.
+- Save rule (map_saver trinary, thresholds ×100): cell `-1` → 205; `0..25` (≤ `free_thresh` 0.25) → 254;
+  `≥ 65` (≥ `occupied_thresh` 0.65) → 0; anything in between → 205. The Gateway maps 101..127 (invalid
+  OccupancyGrid values) to 0 (occupied), where map_saver writes 205: both are non-free.
+- YAML: `image`, `mode: trinary`, `resolution` (m/cell), `origin: [x, y, yaw]` = the pose of the lower-left pixel
+  (the bottom-left corner of OccupancyGrid cell (0, 0)) in the `map` frame, `negate: 0`, `occupied_thresh: 0.65`,
+  `free_thresh`.
+- Load rule (Nav2 Humble `map_io.cpp`): `occ = 1 − pixel/255` (negate 0); `occ > occupied_thresh` → 100,
+  `occ < free_thresh` → 0, otherwise −1 (UNKNOWN; strict comparisons, equality is UNKNOWN).
+- `free_thresh` default differs: Nav2 `map_saver` writes **0.25**, ROS 1 `map_server` wrote **0.196**. With 0.25 a
+  205 pixel (`occ = 1 − 205/255 = 0.19608`) loads **FREE**; with 0.196 it loads **UNKNOWN**. Maps saved by Mapping
+  Studio use `free_thresh: 0.196` (decision 2026-11-10), so unexplored space stays UNKNOWN after save → reload.
+  The official `map_apartment_20261104.yaml` keeps `free_thresh: 0.25` and is not modified: its 1511 pixels of 205
+  load FREE (0 UNKNOWN cells, 950 occupied, 6569 free in a 73 × 103 raster).
+- **`free_thresh` is not a geofence.** It only decides how unexplored pixels load. Zones (`KEEP_OUT` etc.) are
+  Backend metadata, not Nav2 costmap masks, and nothing here keeps the robot inside an area.
+
+**Costmap / planner (`nav2_params.yaml`)**:
+
+| Item | Setting | Effect |
+| --- | --- | --- |
+| global costmap | `track_unknown_space: true`, `trinary_costmap: true`, `unknown_cost_value: 255`, `lethal_cost_threshold: 100` (Humble defaults, now explicit) | static layer: map −1 → `NO_INFORMATION`, ≥ 100 → LETHAL, else FREE |
+| planner `GridBased` (NavFn) | `allow_unknown: false` (was `true`) | `NO_INFORMATION` cells are treated as obstacles: no global path through UNKNOWN |
+| local costmap | rolling window, `voxel_layer` + `inflation_layer` only | no static map layer; obstacles from `/scan_raw` |
+
+Admission is independent of the costmap: every MOVE_TO_POINT goal and every PATROL_ZONE leg (at admission and
+again before each leg starts) must be a FREE cell of the hash-verified registered map
+(`configuration.target_permitted` → `start_pose.validate_map_point`, the same strict rule as Nav2), so goals on
+UNKNOWN or OCCUPIED cells are refused (`FULL_ADMISSION_FAILED`), as is a START or initial pose (`POSE_NOT_FREE`).
+
+Known limitation (Nav2 behaviour, not changed): the global `obstacle_layer` raytraces `/scan_raw` and combines with
+`updateWithMax`, which lets a cell it currently observes as clear overwrite a static `NO_INFORMATION` cell with FREE.
+So an unexplored area the LiDAR can see into (an open doorway) may become plannable while it is in view; goal
+admission still refuses targets there. A keep-out costmap filter would be the next step if that matters.
+Not verified on hardware: no costmap was visualised and no plan was computed on a real saved map.
