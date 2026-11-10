@@ -15,6 +15,10 @@ def launch_setup(context):
     odom_frame = LaunchConfiguration('odom_frame', default='odom')
     base_frame = LaunchConfiguration('base_frame', default='base_footprint')
     scan_topic = LaunchConfiguration('scan_topic', default='scan_raw')
+    # Mapping Studio uses the asynchronous node; the legacy SLAM launch keeps the synchronous default.
+    async_mode = LaunchConfiguration('async_mode', default='false').perform(context)
+    if async_mode not in ('true', 'false'):
+        raise RuntimeError('INVALID_SLAM_ASYNC_MODE_FLAG')
 
     enable_save_arg = DeclareLaunchArgument('enable_save', default_value=enable_save)
     use_sim_time_arg = DeclareLaunchArgument('use_sim_time', default_value=use_sim_time)
@@ -49,7 +53,7 @@ def launch_setup(context):
         remappings.append(('/slam_toolbox/save_map', '/save_map'))
 
     sync_node = Node(package='slam_toolbox',
-         executable='sync_slam_toolbox_node',
+         executable='async_slam_toolbox_node' if async_mode == 'true' else 'sync_slam_toolbox_node',
          name='slam_toolbox',
          output='screen',
          parameters=[

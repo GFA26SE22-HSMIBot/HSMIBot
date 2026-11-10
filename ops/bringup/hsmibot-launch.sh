@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# systemd ExecStart for hsmibot-robot.service: device aliases, ROS container, then the FULL launch in
-# the foreground (its exit ends the service so systemd restarts the whole stack).
+# systemd ExecStart for hsmibot-robot.service: device aliases, ROS container, then the FULL launch (or the
+# MAPPING launch when the Mode Manager selected it) in the foreground (its exit ends the service so systemd
+# restarts the whole stack).
 set -euo pipefail
 . "$(dirname "$(readlink -f "$0")")/common.sh"
+LAUNCH=$(mode_launch)
+echo "HSMIBOT_LAUNCH $LAUNCH" >&2
 
 for _ in $(seq 1 60); do
     [ -e /dev/lidar ] && [ -e /dev/rrc ] && [ -e /dev/arduino ] && break
