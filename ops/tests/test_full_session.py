@@ -40,6 +40,7 @@ READY_GATEWAY = ('FULL_NAVIGATION graph_ready=True mqtt_ready=True active=False 
                  'localization_ready=False config_version=3 config_sync_error=None\n')
 CONFIRMED_GATEWAY = READY_GATEWAY.replace('localization_ready=False', 'localization_ready=True')
 DOCKER_COMMANDS = {'ps', 'inspect', 'exec', 'start', 'stop', 'logs'}
+OFFICIAL_REGISTRATION = json.loads((ROOT / 'ros2_ws/src/navigation/config/active-map.json').read_text())['active_map']
 
 
 def proc(pid, argv, pgid=None, ticks=None, ppid=1):
@@ -83,6 +84,13 @@ class FakeHost:
         self.confirmed = False
         self.runtime = lambda host: healthy_runtime(confirmed=host.confirmed)
         self.checks = [dict(code=code, ok=True, detail='ok') for code in full_probe.PREFLIGHT_CHECKS]
+        self.start_pose_state = 'START_POSE_CONFIGURED'
+        # Host-side active_map.inspect() report of the hash-verified registry.
+        self.registry = dict(status='REGISTERED', code='MAP_FILES_MATCH_REGISTRATION',
+                             map_name=OFFICIAL_REGISTRATION['map_name'],
+                             docker_map_path=fs.WS + '/src/slam/maps/' + OFFICIAL_REGISTRATION['map_name'],
+                             yaml_sha256=OFFICIAL_REGISTRATION['yaml_sha256'],
+                             image_sha256=OFFICIAL_REGISTRATION['image_sha256'])
         self.media_capture_enabled = False
         self.logs = {fs.GATEWAY: READY_GATEWAY, fs.TELEMETRY: 'TELEMETRY connected=True published=3 dropped=0\n'}
         self.mounts = {fs.CONTAINER: [dict(Source='/srv/repo/ros2_ws', Destination=fs.WS, RW=True)],
@@ -206,9 +214,11 @@ class FakeHost:
                 return 1, '', ''
             return 0, json.dumps(dict(processes=self.procs)), ''
         if ' preflight ' in argv[-1]:
+            self.preflight_map = argv[-1].split(' preflight ', 1)[1].split()[0]
             return 0, json.dumps(dict(checks=self.checks, media_capture_enabled=self.media_capture_enabled,
                                       media_capture_storage=dict(root='/capture-ssd/media', ssd_mount='/capture-ssd')
-                                      if self.media_capture_enabled else None)), ''
+                                      if self.media_capture_enabled else None,
+                                      start_pose_state=self.start_pose_state)), ''
         if ' runtime ' in argv[-1]:
             value = self.runtime(self)
             return (0, 'ros log noise\n' + json.dumps(value), '') if value is not None else (1, '', '')
@@ -244,7 +254,8 @@ class FullSessionTestCase(unittest.TestCase):
     def make(self, host, effects=None):
         session = fs.FullSession(run=host.run, state_dir=self.tmp / 'state',
                                  effects_env=effects or self.tmp / 'absent.env', repo=Path('/srv/repo'),
-                                 clock=lambda: self.now, sleep=self.advance, out=self.out)
+                                 clock=lambda: self.now, sleep=self.advance, out=self.out,
+                                 registered_map=lambda: dict(host.registry))
         session.stationary = lambda: host.stationary
         return session
 
@@ -1322,6 +1333,166 @@ class StatusTests(FullSessionTestCase):
         session = self.make(host)
         self.assertEqual(session.status(), 0)
         self.assertIn('control_authorized=false', self.out.getvalue())
+
+
+class RegisteredMapAndReadinessTests(FullSessionTestCase):
+    """multi-map-v1 section 4: robot-up pins the hash-verified registered map; two readiness levels."""
+    started, confirmed, mutated = StatusTests.started, StatusTests.confirmed, StatusTests.mutated
+
+    def registered(self, host, name):
+        host.registry = dict(host.registry, map_name=name, docker_map_path=fs.WS + '/src/slam/maps/' + name,
+                             image_sha256='d' * 64)
+
+    def test_robot_up_uses_the_registered_active_map_not_a_constant(self):
+        host = FakeHost()
+        self.registered(host, 'home_20261110.yaml')
+        self.assertEqual(self.up(host), 0)
+        self.assertEqual(host.preflight_map, 'home_20261110.yaml')
+        text = self.out.getvalue()
+        self.assertIn('active map: home_20261110.yaml (image sha256 ' + 'd' * 64, text)
+        self.assertIn('PREFLIGHT_PASS: registered map home_20261110.yaml, START_POSE_CONFIGURED', text)
+        self.assertEqual(self.record()['active_map'], dict(map_name='home_20261110.yaml', image_sha256='d' * 64))
+
+    def test_an_unverified_or_unsafe_registration_blocks_before_anything_starts(self):
+        cases = (dict(status='BLOCKED', code='ACTIVE_MAP_CHANGED'),
+                 dict(status='BLOCKED', code='ACTIVE_MAP_NOT_REGISTERED'),
+                 dict(OFFICIAL_REGISTRATION, status='REGISTERED', map_name='../escape.yaml'),
+                 dict(OFFICIAL_REGISTRATION, status='REGISTERED', map_name='home; rm -rf ~.yaml'))
+        for registry in cases:
+            with self.subTest(registry=registry):
+                host = FakeHost()
+                host.registry = registry
+                self.out = io.StringIO()
+                with self.assertRaisesRegex(fs.Refused, 'PREFLIGHT_FAILED'):
+                    self.up(host)
+                self.assertIn('ACTIVE_MAP_NOT_VERIFIED', self.out.getvalue())
+                self.assertFalse(any(' preflight ' in call[-1] for call in host.calls), 'no probe with that name')
+                self.assertEqual(host.mutations(), [])
+        host = FakeHost()
+        host.registry = None
+
+        def broken():
+            raise OSError('unreadable')
+        session = self.make(host)
+        session.registered_map = broken
+        self.out = io.StringIO()
+        session.out = self.out
+        with self.assertRaises(fs.Refused):
+            session.up(True, 60)
+        self.assertIn('ACTIVE_MAP_NOT_VERIFIED: MAP_CONFIG_MISSING_OR_INVALID', self.out.getvalue())
+
+    def test_approve_live_requires_a_measured_start_but_subsystems_may_start_without_one(self):
+        host = FakeHost()
+        host.start_pose_state = 'START_POSE_UNCONFIGURED'
+        with self.assertRaisesRegex(fs.Refused, 'PREFLIGHT_FAILED'):
+            self.up(host, approved=True)
+        self.assertIn('APPROVE_LIVE_REQUIRES_START: START_POSE_UNCONFIGURED', self.out.getvalue())
+        self.assertEqual(host.mutations(), [])
+        self.out = io.StringIO()
+        self.assertEqual(self.up(host, approved=False), 0)
+        self.assertIn('START_POSE_UNCONFIGURED on map_apartment_20261104.yaml: subsystems may start', self.out.getvalue())
+        self.assertIn('LOCALIZATION_NOT_ASSERTED', self.out.getvalue())
+        self.assertFalse(any('confirm-localization' in call[-1] for call in host.calls))
+
+        def unlocalized(_host):
+            value = healthy_runtime()
+            value['text']['/full/localization_status'] = 'START_POSE_UNCONFIGURED AMCL_ACTIVE LOCALIZATION_UNVERIFIED'
+            value['transforms']['map>base_footprint'] = False  # AMCL has no initial pose yet
+            return value
+        host.runtime = unlocalized
+        report = self.status(host)
+        self.assertEqual((report['state'], report['readiness'], report['motion_ready']),
+                         ('MOTION_BLOCKED', 'NOT_READY', False))
+        host.runtime = lambda _host: dict(unlocalized(_host), transforms={'map>base_footprint': True,
+                                                                           'odom>base_footprint': True})
+        report = self.status(host)
+        self.assertEqual((report['readiness'], report['navigation_subsystem_ready'], report['motion_ready']),
+                         ('SUBSYSTEM_READY', True, False))
+        (self.tmp / 'state' / 'session.json').unlink()
+        for state in ('START_POSE_INVALID', None):
+            host = FakeHost()
+            host.start_pose_state = state
+            self.out = io.StringIO()
+            with self.assertRaises(fs.Refused):
+                self.up(host, approved=True)
+            self.assertIn('APPROVE_LIVE_REQUIRES_START', self.out.getvalue())
+
+    def test_readiness_levels(self):
+        host = self.started()
+        self.confirmed(host)
+        report = self.status(host)
+        self.assertEqual((report['state'], report['readiness'], report['navigation_subsystem_ready'],
+                          report['motion_ready']), ('WAITING_BACKEND', 'MOTION_READY', True, True))
+        self.assertEqual(report['active_map'], dict(map_name=OFFICIAL_REGISTRATION['map_name'],
+                                                    image_sha256=OFFICIAL_REGISTRATION['image_sha256']))
+        cases = {
+            'AMCL inactive': (lambda v: v['lifecycle'].__setitem__('amcl', 'inactive'), True, 'NOT_READY'),
+            'map_server inactive': (lambda v: v['lifecycle'].__setitem__('map_server', 'unconfigured'), True,
+                                    'NOT_READY'),
+            'scan stale': (lambda v: v['topics'].__setitem__('/scan_raw', dict(count=3, age=2.5)), True, 'NOT_READY'),
+            'no map TF': (lambda v: v['transforms'].__setitem__('map>base_footprint', False), True, 'NOT_READY'),
+            'no odom TF': (lambda v: v['transforms'].__setitem__('odom>base_footprint', False), True, 'NOT_READY'),
+            'localization unverified': (lambda v: None, False, 'SUBSYSTEM_READY'),
+            'motor faulted': (lambda v: v['text'].__setitem__('/full/motor_status', json.dumps(dict(
+                deadline=1, execution=None, faulted=True, graph_ready=True))), True, 'SUBSYSTEM_READY'),
+            'camera stale': (lambda v: v['topics'].__setitem__('/aurora/rgb/image_raw', dict(count=0, age=None)), True,
+                             'SUBSYSTEM_READY'),
+        }
+        for name, (change, confirmed, level) in cases.items():
+            with self.subTest(name):
+                report, _ = self.mutated(host, change, confirmed=confirmed)
+                self.assertEqual(report['readiness'], level)
+                self.assertFalse(report['motion_ready'])
+                self.assertFalse(report['control_authorized'])
+        host.registry = dict(status='BLOCKED', code='ACTIVE_MAP_CHANGED')
+        report = self.status(host)
+        self.assertEqual((report['active_map'], report['active_map_code']), (None, 'ACTIVE_MAP_CHANGED'))
+
+    def test_human_status_prints_the_level_and_the_active_map(self):
+        host = self.started()
+        self.confirmed(host)
+        self.out = io.StringIO()
+        session = self.make(host)
+        session.status()
+        text = self.out.getvalue()
+        self.assertIn('READINESS=MOTION_READY (SUBSYSTEM_READY = map_server/AMCL lifecycle active', text)
+        self.assertIn('SUBSYSTEM_READY=true MOTION_READY=true', text)
+        self.assertIn('active map: map_apartment_20261104.yaml (image sha256 ' + OFFICIAL_REGISTRATION['image_sha256'],
+                      text)
+
+    def test_probe_verifies_the_registry_and_accepts_any_hash_verified_map(self):
+        import shutil
+        root = self.tmp / 'ros'
+        maps, config = root / 'src/slam/maps', root / 'src/navigation/config'
+        maps.mkdir(parents=True)
+        config.mkdir(parents=True)
+        source = ROOT / 'ros2_ws/src/slam/maps'
+        shutil.copyfile(source / 'map_apartment_20261104.pgm', maps / 'home_20261110.pgm')
+        (maps / 'home_20261110.yaml').write_text((source / 'map_apartment_20261104.yaml').read_text().replace(
+            'map_apartment_20261104.pgm', 'home_20261110.pgm'))
+        import hashlib
+        record = dict(map_name='home_20261110.yaml', image_name='home_20261110.pgm',
+                      yaml_sha256=hashlib.sha256((maps / 'home_20261110.yaml').read_bytes()).hexdigest(),
+                      image_sha256=hashlib.sha256((maps / 'home_20261110.pgm').read_bytes()).hexdigest())
+        (config / 'active-map.json').write_text(json.dumps(dict(schema_version='1.0', active_map=record)))
+        path = list(sys.path)
+        self.addCleanup(setattr, sys, 'path', path)
+
+        def check(expected):
+            with mock.patch.dict(os.environ, {'HSMIBOT_ROS_ROOT': str(root), 'HSMIBOT_START_POSE': ''}):
+                result = full_probe.preflight(expected)
+            return {c['code']: c for c in result['checks']}['MAP_AND_START'], result['start_pose_state']
+        row, state = check('home_20261110.yaml')
+        self.assertEqual((row['ok'], state), (True, 'START_POSE_UNCONFIGURED'))
+        self.assertEqual(row['detail'], 'home_20261110.yaml START_POSE_UNCONFIGURED')
+        row, _ = check(fs.EXPECTED_MAP)
+        self.assertFalse(row['ok'])
+        self.assertIn('ACTIVE_MAP_INVALID expected map_apartment_20261104.yaml got home_20261110.yaml', row['detail'])
+        (config / 'active-map.json').write_text(json.dumps(dict(schema_version='1.0',
+                                                                active_map=dict(record, image_sha256='0' * 64))))
+        row, state = check('home_20261110.yaml')
+        self.assertEqual((row['ok'], state), (False, None))
+        self.assertIn('ACTIVE_MAP_INVALID', row['detail'])
 
 
 class DownTests(FullSessionTestCase):

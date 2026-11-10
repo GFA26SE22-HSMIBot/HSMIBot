@@ -329,6 +329,82 @@ class HostScriptTests(unittest.TestCase):
         self.assertIn('/var/lib/hsmibot-v2/journal', (BRINGUP / 'common.sh').read_text())
         self.assertNotIn('hsmibot-c8', (BRINGUP / 'common.sh').read_text() + (BRINGUP / 'bringup.env.example').read_text())
 
+    def run_status(self, rows, register=True):
+        """The real hsmibot-status.sh with fake docker/systemctl and a temporary checkout; nothing runs."""
+        import shutil
+        import sys
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            maps, config = root / 'ros2_ws/src/slam/maps', root / 'ros2_ws/src/navigation/config'
+            maps.mkdir(parents=True)
+            config.mkdir(parents=True)
+            for suffix in ('.yaml', '.pgm'):
+                shutil.copyfile(ROOT / 'ros2_ws/src/slam/maps' / ('map_apartment_20261104' + suffix),
+                                maps / ('map_apartment_20261104' + suffix))
+            if register:
+                shutil.copyfile(ROOT / 'ros2_ws/src/navigation/config/active-map.json', config / 'active-map.json')
+            (config / 'start-pose.json').write_text('{}')
+            bin_dir = root / 'bin'
+            bin_dir.mkdir()
+            (bin_dir / 'systemctl').write_text('#!/bin/sh\necho active\n')
+            # The host interpreter of the Mode Manager (with PyYAML), here the test interpreter.
+            (bin_dir / 'python3').write_text('#!/bin/sh\nexec "%s" "$@"\n' % sys.executable)
+            (root / 'rows').write_text('\n'.join(rows) + '\n')
+            (bin_dir / 'docker').write_text('#!' + sys.executable + '\n' + '''
+import os, sys
+args = sys.argv[1:]
+if args[0] == 'inspect':
+    print('true' if '.State.Running' in args[2] else 'running restart=unless-stopped restarts=0')
+elif args[0] == 'logs':
+    print('FULL_NAVIGATION graph_ready=True mqtt_ready=True active=False faulted=False')
+elif args[0] == 'exec' and '-e' in args:
+    print('START_POSE_CONFIGURED')
+elif args[0] == 'exec':
+    print(open(os.environ['FAKE_ROWS']).read(), end='')
+else:
+    raise SystemExit('unexpected fake Docker command')
+''')
+            for script in bin_dir.iterdir():
+                script.chmod(0o700)
+            env_file = root / 'bringup.env'
+            env_file.write_text('HSMIBOT_REPO=' + str(root) + '\n')
+            env = dict(os.environ, HSMIBOT_BRINGUP_ENV=str(env_file), FAKE_ROWS=str(root / 'rows'),
+                       PATH=str(bin_dir) + ':' + os.environ['PATH'])
+            result = subprocess.run(['bash', str(BRINGUP / 'hsmibot-status.sh')], env=env, text=True,
+                                    capture_output=True, timeout=20)
+        return result
+
+    def test_status_reports_the_registered_map_and_two_readiness_levels(self):
+        nodes = ['node:%s OK' % name for name in ('hsmibot_sllidar', 'hsmibot_rf2o', 'ekf_filter_node',
+                                                  'ros_robot_controller', 'minimal_motor_bridge', 'robot_agent_effects')]
+        nav = ['lifecycle:%s OK active [3] %s' % (name, 'AMCL_ACTIVE' if name == 'amcl' else '')
+               for name in ('map_server', 'amcl', 'planner_server', 'controller_server', 'bt_navigator',
+                            'velocity_smoother', 'collision_monitor')]
+        base = nodes + nav + ['topic:/scan_raw OK message within 5 s', 'tf:map->base_footprint OK present (TF only)',
+                              'topic:/full/motor_status OK {}']
+        result = self.run_status(base + ['localization OK START_POSE_CONFIGURED AMCL_ACTIVE LOCALIZATION_READY'])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('active_map             OK    map_apartment_20261104.yaml image sha256 ', result.stdout)
+        self.assertEqual(result.stdout.splitlines()[-1].split()[0], 'READINESS=MOTION_READY')
+        result = self.run_status(base + ['localization FAIL START_POSE_CONFIGURED AMCL_ACTIVE LOCALIZATION_UNVERIFIED'])
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.splitlines()[-1].split()[0], 'READINESS=SUBSYSTEM_READY')
+        motorless = [r for r in base if 'minimal_motor_bridge' not in r] + ['node:minimal_motor_bridge FAIL']
+        result = self.run_status(motorless + ['localization OK START_POSE_CONFIGURED AMCL_ACTIVE LOCALIZATION_READY'])
+        self.assertEqual(result.stdout.splitlines()[-1].split()[0], 'READINESS=SUBSYSTEM_READY')
+        for broken in (['lifecycle:amcl FAIL inactive'], ['topic:/scan_raw FAIL no message within 5 s'],
+                       ['tf:map->base_footprint FAIL missing TF']):
+            name = broken[0].split()[0]
+            rows = [r for r in base if r.split()[0] != name] + broken + [
+                'localization OK START_POSE_CONFIGURED AMCL_ACTIVE LOCALIZATION_READY']
+            with self.subTest(name):
+                result = self.run_status(rows)
+                self.assertEqual(result.stdout.splitlines()[-1].split()[0], 'READINESS=NOT_READY')
+        result = self.run_status(base + ['localization OK START_POSE_CONFIGURED AMCL_ACTIVE LOCALIZATION_READY'],
+                                 register=False)
+        self.assertIn('active_map             FAIL  MAP_CONFIG_MISSING_OR_INVALID', result.stdout)
+        self.assertEqual(result.stdout.splitlines()[-1].split()[0], 'READINESS=NOT_READY')
+
     def test_robot_down_stops_the_gateway_before_the_ros_graph(self):
         lines = (BRINGUP / 'robot-down').read_text().splitlines()
         self.assertLess(next(i for i, l in enumerate(lines) if 'hsmibot-containers.sh" stop' in l),

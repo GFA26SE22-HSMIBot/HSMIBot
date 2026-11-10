@@ -161,15 +161,11 @@ def validate_map_point(map_path, params, x, y, require_free=True, raster=None):
     return col, row
 
 
-def configured_start(nav_root=None, map_root=None):
-    """Validate against the same pinned registry as the launch, without ROS."""
+def registered_map(nav_root=None, map_root=None):
+    """(record, YAML params, sha256 of YAML+image bytes) of the hash-verified registered map; ValueError otherwise."""
     import yaml
     nav_root = Path(nav_root) if nav_root is not None else workspace_nav_root()
     map_root = Path(map_root) if map_root is not None else workspace_map_root()
-    override = os.environ.get('HSMIBOT_START_POSE')
-    config = Path(override) if override else nav_root / 'config/start-pose.json'
-    if not config.exists() and not config.is_symlink():
-        return 'START_POSE_UNCONFIGURED', None
     registry = _record(nav_root / 'config/active-map.json')
     if not isinstance(registry, dict) or set(registry) != {'schema_version', 'active_map'} or registry['schema_version'] != '1.0':
         raise ValueError('invalid active map registry')
@@ -187,11 +183,23 @@ def configured_start(nav_root=None, map_root=None):
         if path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             raise ValueError('active map hash mismatch')
         digest.update(path.read_bytes())
-    if config.is_symlink():
-        raise ValueError('START config must be a regular file')
     params = yaml.safe_load((map_root / record['map_name']).read_text())
     if params['image'] != record['image_name']:
         raise ValueError('active map image mismatch')
+    return record, params, digest
+
+
+def configured_start(nav_root=None, map_root=None):
+    """Validate against the same pinned registry as the launch, without ROS."""
+    nav_root = Path(nav_root) if nav_root is not None else workspace_nav_root()
+    map_root = Path(map_root) if map_root is not None else workspace_map_root()
+    override = os.environ.get('HSMIBOT_START_POSE')
+    config = Path(override) if override else nav_root / 'config/start-pose.json'
+    if not config.exists() and not config.is_symlink():
+        return 'START_POSE_UNCONFIGURED', None
+    record, params, digest = registered_map(nav_root, map_root)
+    if config.is_symlink():
+        raise ValueError('START config must be a regular file')
     start_pose(config, map_root / record['map_name'], params)
     digest.update(config.read_bytes())
     return 'START_POSE_CONFIGURED', digest.hexdigest()

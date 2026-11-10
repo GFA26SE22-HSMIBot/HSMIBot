@@ -1,16 +1,52 @@
 #!/usr/bin/env bash
 # Read-only bring-up status. Never subscribes to /full/set_motor (an extra subscriber blocks admission).
-# Exit 0 only when every check is OK.
+# Exit 0 only when every check is OK. The last line is READINESS=MOTION_READY|SUBSYSTEM_READY|NOT_READY.
 set -uo pipefail
 . "$(dirname "$(readlink -f "$0")")/common.sh"
+OPS_DIR="$(dirname "$(readlink -f "$0")")/.."
 
-FAILED=0
-row() { printf '%-22s %-5s %s\n' "$1" "$2" "$3"; [ "$2" = OK ] || FAILED=1; }
+FAILED=0 SUBSYSTEM_FAILED=0 MOTION_FAILED=0
+# SUBSYSTEM_READY: registered map, service, ROS container, sensors/odometry nodes, Nav2 lifecycle (map_server,
+# AMCL, ...), /scan_raw, TF map->odom->base_footprint. MOTION_READY additionally: START, LocalizationGuard READY,
+# RRC + motor bridge, Gateway container and its graph/MQTT report.
+group_of() {
+    case "$1" in
+        service|active_map|"$ROS_CONTAINER"|ros_graph|node:hsmibot_sllidar|node:hsmibot_rf2o|node:ekf_filter_node|\
+lifecycle:*|tf:*|topic:/scan_raw) echo subsystem ;;
+        start_pose|localization|node:ros_robot_controller|node:minimal_motor_bridge|topic:/full/motor_status|\
+"$GATEWAY"|"log:$GATEWAY") echo motion ;;
+        *) echo other ;;
+    esac
+}
+row() {
+    printf '%-22s %-5s %s\n' "$1" "$2" "$3"
+    [ "$2" = OK ] && return
+    FAILED=1
+    case "$(group_of "$1")" in
+        subsystem) SUBSYSTEM_FAILED=1 ;;
+        motion) MOTION_FAILED=1 ;;
+    esac
+}
 
 state=$(systemctl is-active hsmibot-robot.service 2>/dev/null || true)
 row service "$([ "$state" = active ] && echo OK || echo FAIL)" "hsmibot-robot.service $state"
 # Informational: MAPPING has no AMCL/Nav2, so those rows below FAIL by design while mapping.
 row mode OK "$([ "$(mode_launch)" = "$MAPPING_LAUNCH" ] && echo MAPPING || echo NAVIGATION) (launch selected by $MODE_DIR/mode)"
+# The same hash verification as the launch: only the registered map, never a path argument.
+map_line=$(python3 -B - "$OPS_DIR" "$REPO" 2>/dev/null <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from robot_ops import active_map
+report = active_map.inspect(sys.argv[2])
+print(report['status'], report['map_name'] or report['code'], report['image_sha256'] or '')
+PY
+) || map_line="BLOCKED ACTIVE_MAP_CHECK_FAILED"
+set -- $map_line
+if [ "${1:-}" = REGISTERED ]; then
+    row active_map OK "${2:-} image sha256 ${3:-} (hash-verified registration)"
+else
+    row active_map FAIL "${2:-ACTIVE_MAP_CHECK_FAILED}: no verified registered map"
+fi
 
 for name in "$ROS_CONTAINER" "$GATEWAY" "$TELEMETRY"; do
     info=$(docker inspect -f '{{.State.Status}} restart={{.HostConfig.RestartPolicy.Name}} restarts={{.RestartCount}}' "$name" 2>/dev/null || echo missing)
@@ -42,6 +78,8 @@ if [ "$(docker inspect -f '{{.State.Running}}' "$ROS_CONTAINER" 2>/dev/null)" = 
             s=$(timeout 5 ros2 lifecycle get /$node 2>/dev/null | head -1)
             case "$s" in active*) echo "lifecycle:$node OK $s $([ "$node" = amcl ] && echo AMCL_ACTIVE)";; *) echo "lifecycle:$node FAIL ${s:-unreachable}";; esac
         done
+        timeout 5 ros2 topic echo /scan_raw --once --no-arr >/dev/null 2>&1 \
+            && echo "topic:/scan_raw OK message within 5 s" || echo "topic:/scan_raw FAIL no message within 5 s"
         tf=$(timeout 6 ros2 run tf2_ros tf2_echo map base_footprint 2>/dev/null | grep -m1 "Translation")
         [ -n "$tf" ] && echo "tf:map->base_footprint OK $tf (TF only)" || echo "tf:map->base_footprint FAIL missing TF"
         localization=$(timeout 6 ros2 topic echo /full/localization_status std_msgs/msg/String --once --field data 2>/dev/null)
@@ -65,4 +103,9 @@ for name in "$GATEWAY" "$TELEMETRY"; do
     fi
 done
 
+if [ "$SUBSYSTEM_FAILED" = 0 ] && [ "$MOTION_FAILED" = 0 ]; then readiness=MOTION_READY
+elif [ "$SUBSYSTEM_FAILED" = 0 ]; then readiness=SUBSYSTEM_READY
+else readiness=NOT_READY
+fi
+echo "READINESS=$readiness (SUBSYSTEM_READY never authorizes motion; motion needs MOTION_READY and a Backend lease)"
 exit "$FAILED"

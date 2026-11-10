@@ -29,12 +29,14 @@ import time
 
 from robot_ops.full_probe import PREFLIGHT_CHECKS
 from robot_ops.inspection import _utc_now
-from robot_ops import face_ai
+from robot_ops import active_map, face_ai
 
 CONTAINER = 'gfa26se22-hsmibot-ros'
 GATEWAY = 'hsmibot-full-gateway'
 TELEMETRY = 'hsmibot-robot-telemetry'
 SYSTEMD_UNIT = 'hsmibot-robot.service'
+# Repository default registry entry only. robot-up uses whatever map active-map.json registers once its
+# YAML/image hashes verify (active_map.inspect, multi-map-v1 section 4); it never takes a map path argument.
 EXPECTED_MAP = 'map_apartment_20261104.yaml'
 WS = '/home/ubuntu/ros2_ws'
 LAUNCH_FILE = 'hsmibot_full.launch.py'
@@ -79,6 +81,13 @@ VISION = (('/robot_agent/vision/person_detections', 'infer_person_server.py'),
           ('/robot_agent/vision/face_recognition', 'infer_recognition_server.py'))
 # robot_mqtt_gateway/localization.py LocalizationState.status() when ready().
 LOCALIZATION_READY = ['START_POSE_CONFIGURED', 'AMCL_ACTIVE', 'LOCALIZATION_READY']
+# SUBSYSTEM_READY: these rows OK (map_server/AMCL and the rest of Nav2 lifecycle active, fresh /scan_raw,
+# RF2O/EKF odom->base_footprint, single nodes) plus the map->base_footprint TF. MOTION_READY additionally
+# needs the motor chain, LocalizationGuard READY on the registered map and the Gateway/bridge motion gates.
+SUBSYSTEM_ROWS = ('ros_container', 'launch', 'lidar', 'odometry', 'nav2', 'singletons')
+READINESS_HELP = ('SUBSYSTEM_READY = map_server/AMCL lifecycle active, TF map->odom->base_footprint, /scan_raw fresh, '
+                  'ROS graph ready; MOTION_READY = SUBSYSTEM_READY + LocalizationGuard READY on the active map + '
+                  'motor/graph/admission gates')
 FORBIDDEN_NODES = ('/robot_agent', '/robot_agent_node', '/robot_agent_wait_only_test', '/robot_mqtt_gateway',
                    '/odom_publisher', '/controller', '/sim_motor_bridge', '/sim_rrc')
 # First match wins; argv is classified here and never printed.
@@ -344,6 +353,13 @@ def motion_ready(result):
     return not [name for name in result['failing']['extra'] if name not in MOTION_NEUTRAL_EXTRA]
 
 
+def readiness(result):
+    """MOTION_READY, SUBSYSTEM_READY or NOT_READY; motion is never ready without the navigation subsystems."""
+    if not result.get('navigation_subsystem_ready'):
+        return 'NOT_READY'
+    return 'MOTION_READY' if motion_ready(result) else 'SUBSYSTEM_READY'
+
+
 def evaluate(obs, phase='full'):
     """Pure readiness decision from one observation; phase 'local' ignores Gateway/telemetry/motion.
 
@@ -535,6 +551,12 @@ def evaluate(obs, phase='full'):
             '; endpoint mismatch: ' + ', '.join(foreign) if foreign else '; exact endpoint ownership'))
     failing = _failing(rows)
     unknown = [r['name'] for r in rows if r['status'] == 'UNKNOWN']
+    statuses = {r['name']: r['status'] for r in rows}
+    navigation_subsystem = bool(
+        not conflicts and session is not None and runtime is not None and
+        all(statuses.get(name) == 'OK' for name in SUBSYSTEM_ROWS) and
+        not any(r['status'] == 'UNKNOWN' and r['group'] in ('core', 'evidence') for r in rows) and
+        (runtime.get('transforms') or {}).get('map>base_footprint') is True)
     if conflicts:
         state = 'CONFLICT'
     elif session is None and not unknown:
@@ -558,15 +580,21 @@ def evaluate(obs, phase='full'):
         state = 'EXECUTING'
     else:
         state = 'WAITING_BACKEND'
-    return dict(state=state, rows=rows, failing=failing)
+    return dict(state=state, rows=rows, failing=failing, navigation_subsystem_ready=navigation_subsystem)
 
 
 class FullSession:
     """All external effects pass through run(argv, timeout, stdin); tests substitute a fake host."""
 
     def __init__(self, run=_run, state_dir=STATE_DIR, effects_env=EFFECTS_ENV, repo=REPO,
-                 clock=time.monotonic, sleep=time.sleep, out=None, face_ai_config=face_ai.CONFIG):
+                 clock=time.monotonic, sleep=time.sleep, out=None, face_ai_config=face_ai.CONFIG,
+                 registered_map=None):
         self.run = run
+        # Host-side hash verification of active-map.json (read-only); tests substitute a fixed report.
+        self.registered_map = registered_map or (lambda: active_map.inspect(self.repo))
+        self.active_map = None
+        self.approved = False
+        self.start_pose_state = None
         self.state_dir = Path(state_dir)
         self.session_file = self.state_dir / 'session.json'
         self.effects_env_path = Path(effects_env)
@@ -847,6 +875,19 @@ class FullSession:
                 notes.append('local AI enabled: existing SCRFD 10G + ArcFace R100 container')
         except Exception:
             blockers.append('FACE_AI_PREFLIGHT_FAILED (inspect private config, SSD, model bind and container)')
+        try:
+            report = self.registered_map()
+        except Exception:
+            report = dict(status='BLOCKED', code='MAP_CONFIG_MISSING_OR_INVALID')
+        if report.get('status') == 'REGISTERED' and active_map.NAME_RE.fullmatch(str(report.get('map_name'))):
+            self.active_map = dict(map_name=report['map_name'], image_sha256=report['image_sha256'])
+            notes.append('active map: %s (image sha256 %s, hash-verified registration)'
+                         % (report['map_name'], report['image_sha256']))
+        else:
+            # Never an arbitrary or unregistered path: only the registry the launch itself verifies.
+            self.active_map = None
+            blockers.append('ACTIVE_MAP_NOT_VERIFIED: %s (register a map with ./scripts/robot-map or Apply Map)'
+                            % report.get('code', 'UNKNOWN'))
         ros = inventory.get(CONTAINER)
         if ros is None:
             blockers.append('ROS_CONTAINER_MISSING')
@@ -890,8 +931,10 @@ class FullSession:
         _, unmanaged = split_processes(processes, None, None)
         if unmanaged:
             blockers.append('UNMANAGED_RUNTIME_IN_ROS_CONTAINER: ' + roles(unmanaged))
+        if self.active_map is None:
+            return blockers + ['ACTIVE_MAP_NOT_VERIFIED']
         try:
-            result = self.probe('preflight', EXPECTED_MAP, timeout=60)
+            result = self.probe('preflight', self.active_map['map_name'], timeout=60)
         except Refused as exc:
             return blockers + [str(exc)]
         checks = result.get('checks') if result else None
@@ -915,6 +958,17 @@ class FullSession:
             if enabled:
                 blockers += self.capture_mount_problems(self.media_capture_storage)
         blockers += ['%s: %s' % (c['code'], c['detail']) for c in checks if not c['ok']]
+        self.start_pose_state = result.get('start_pose_state')
+        if self.start_pose_state != 'START_POSE_CONFIGURED':
+            if self.approved:
+                # The attended approval asserts the robot stands at the measured START of the active map.
+                blockers.append('APPROVE_LIVE_REQUIRES_START: %s on %s; start without --approve-live, set the '
+                                'initial pose with Save as START, then rerun --approve-live'
+                                % (self.start_pose_state or 'START_POSE_STATE_UNKNOWN', self.active_map['map_name']))
+            elif self.start_pose_state == 'START_POSE_UNCONFIGURED':
+                self.say('  note: START_POSE_UNCONFIGURED on %s: subsystems may start, motion stays blocked until '
+                         'an initial pose is saved as START and localization is confirmed'
+                         % self.active_map['map_name'])
         return blockers
 
     def capture_mount_problems(self, storage):
@@ -927,6 +981,7 @@ class FullSession:
             if self.load() is not None:
                 raise Refused('MANAGED_SESSION_EXISTS: run ./scripts/robot-status or ./scripts/robot-down first')
             inventory = self.inventory()
+            self.approved = approved
             blockers, notes, running = self.preflight(inventory)
             for note in notes:
                 self.say('  note: ' + note)
@@ -934,8 +989,9 @@ class FullSession:
                 self.say('  blocker: ' + blocker)
             if blockers:
                 raise Refused('PREFLIGHT_FAILED; nothing started')
-            self.say('PREFLIGHT_PASS: map %s, START, footprint 0.30x0.25, RF2O Robust, Humble Collision Monitor'
-                     % EXPECTED_MAP if running else 'PREFLIGHT_PASS (host); container checks follow its start')
+            self.say('PREFLIGHT_PASS: registered map %s, %s, footprint 0.30x0.25, RF2O Robust, Humble Collision Monitor'
+                     % (self.active_map['map_name'], self.start_pose_state) if running else
+                     'PREFLIGHT_PASS (host); container checks follow its start')
             if not approved:
                 self.say('Starting without --approve-live: the measured START is NOT asserted, so navigation '
                          'stays blocked. Rerun robot-down then ./scripts/robot-up --approve-live when the '
@@ -945,6 +1001,7 @@ class FullSession:
                            launch_requested=False, launch=None, containers={})
             session['media_capture_enabled'] = self.media_capture_enabled
             session['media_capture_storage'] = self.media_capture_storage
+            session['active_map'] = self.active_map
             if self.face_ai_config:
                 item = inventory[self.face_ai_config['container']]
                 session['face_ai'] = dict(config=self.face_ai_config, id=item['id'],
@@ -1375,20 +1432,34 @@ class FullSession:
         # subsystem_ready stays a full capability summary, so an environment outage still shows here.
         subsystem_ready = not any(row['status'] in ('FAIL', 'UNKNOWN') and row['group'] in ('core', 'extra', 'backend')
                                   for row in result['rows'])
-        ready_for_motion = motion_ready(result)
+        level = readiness(result)
+        ready_for_motion = level == 'MOTION_READY'
+        try:
+            registry = self.registered_map()
+        except Exception:
+            registry = dict(status='BLOCKED', code='MAP_CONFIG_MISSING_OR_INVALID')
+        registered = (dict(map_name=registry['map_name'], image_sha256=registry['image_sha256'])
+                      if registry.get('status') == 'REGISTERED' else None)
         if as_json:
             report = dict(schema_version='1.0', report_kind='full_runtime', profile='full',
                           observed_at_utc=_utc_now(), state=result['state'], exit_code=EXIT[result['state']],
                           managed_session=session is not None, subsystem_ready=subsystem_ready,
-                          motion_ready=ready_for_motion, control_authorized=False, rows=result['rows'])
+                          motion_ready=ready_for_motion, control_authorized=False, rows=result['rows'],
+                          readiness=level, navigation_subsystem_ready=bool(result.get('navigation_subsystem_ready')),
+                          active_map=registered, active_map_code=registry.get('code'))
             print(json.dumps(report, sort_keys=True), file=self.out)
         else:
+            self.say('active map: %s' % ('%s (image sha256 %s, hash-verified)' % (
+                registered['map_name'], registered['image_sha256']) if registered else
+                'NOT VERIFIED ' + str(registry.get('code'))))
             self.render(result, subsystem_ready, ready_for_motion)
         return EXIT[result['state']]
 
     def render(self, result, subsystem_ready=None, motion_ready=None):
         self.say('FULL state: %s' % result['state'])
+        self.say('READINESS=%s (%s)' % (readiness(result), READINESS_HELP))
         if subsystem_ready is not None:
+            # SUBSYSTEM_READY here is the legacy all-capabilities summary (camera, vision, Backend link included).
             self.say('SUBSYSTEM_READY=%s MOTION_READY=%s' %
                      (str(subsystem_ready).lower(), str(motion_ready).lower()))
         for row in result['rows']:
