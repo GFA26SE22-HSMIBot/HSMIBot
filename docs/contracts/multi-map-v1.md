@@ -66,7 +66,7 @@ its own idle/UNKNOWN-goal checks.
 Confirmation: `house.active_map_id` changes only when telemetry `mode` reports
 `lastRequestId == requestId`, `lastResult == MAP_APPLIED`, `activeMap == robotMapKey` and
 `activeMapSha256 == image_sha256` (then `previous_active_map_id` = old active). Any failure code or
-no confirmation within 180 s leaves the Active Map unchanged (pending → FAILED/EXPIRED).
+no confirmation within 300 s (longer than the Robot's 240 s relaunch bound) leaves the Active Map unchanged (pending → FAILED/EXPIRED).
 
 Runtime map identity: Mission start, Direct Goal and Initial Pose are rejected with 409
 `ROBOT_MAP_MISMATCH` when live telemetry `mode.activeMap`/`activeMapSha256` differs from the House
@@ -88,3 +88,75 @@ Initial Pose `mapId` must be the Active Map (`MAP_MISMATCH`).
   from `MOTION_READY` (verified localization on the Active Map + existing motion gates).
 - Saved maps: `free_thresh 0.196` (confirmed); UNKNOWN never becomes FREE on save → reload;
   planner `allow_unknown: false`; the official map is not modified.
+
+## 5. Backend notes (2026-11-10, offline H2 + opt-in PostgreSQL)
+
+JSON shapes (every response uses the usual `{"data": ...}` envelope):
+
+```json
+GET /api/houses/{h}/maps → [ { "mapId": 101, "houseId": 10, "mapName": "Tầng 1", "robotMapKey": "map_one",
+  "frameId": "map", "status": "READY", "resolution": 0.05, "originX": -10.0, "originY": -10.0, "originYaw": 0,
+  "width": 384, "height": 384, "imageUrl": "/api/maps/101/image", "imageSha256": "<64 hex>|null",
+  "active": true, "previousActive": false, "zoneCount": 2, "endpointCount": 4, "groupCount": 1 } ]
+GET /api/houses/{h}/maps/active → one object of the list above (404 ACTIVE_MAP_NOT_SET)
+POST .../maps/{mapId}/activate, POST .../maps/rollback, GET .../maps/activation →
+{ "activeMapId": 101, "previousActiveMapId": null,
+  "pending": { "mapId": 102, "requestId": "<uuid>", "status": "PENDING|CONFIRMED|FAILED|EXPIRED",
+               "code": "MAP_APPLY_REQUESTED|MAP_APPLIED|<failure code>|null", "sentAt": "2026-11-10T12:00:00Z" } | null,
+  "robotActiveMap": "map_one|null", "robotActiveMapSha256": "<64 hex>|null", "consistent": true }
+```
+
+`MapView` (`GET /api/houses/{h}/map`, `GET /api/maps/{id}`, import, register) gains `imageSha256`;
+`WorkflowView` gains `mapId`; `WorkflowRequest`/`WorkflowCompositeRequest` accept optional `mapId`;
+`MapDependencies` gains `workflowCount`; `MappingHouseMapRef` gains `imageSha256`; `RobotMode` gains
+`activeMapSha256`. `RobotView.currentMapId` is kept and now holds the House Active Map id.
+
+- **Activate/rollback** return the activation view: **202** when `APPLY_MAP` was sent, **200** when the House has
+  no Robot at all (the Map becomes active immediately, nothing is sent; minimal rule so a House without a Robot
+  stays usable). The OPERATION goes to the MQTT-configured Robot, which must belong to the House (else 503
+  `ROBOT_OPERATION_UNAVAILABLE`); `ROBOT_BUSY` checks every Robot of the House. Other codes: 404 `MAP_NOT_FOUND`
+  (Map not in the House), 409 `NO_PREVIOUS_MAP` (rollback without `previousActiveMapId`), 403 `HOUSE_OWNER_REQUIRED`.
+- **Confirmation**: a telemetry `mode` with the request's `lastRequestId` and `lastResult == MAP_APPLIED`, `activeMap`
+  and `activeMapSha256` equal to the Map → CONFIRMED (`previous_active_map_id` = old active). Same requestId with any
+  other non-null `lastResult` → FAILED with that code; `MAP_APPLIED` with another name/hash → FAILED
+  `ROBOT_MAP_MISMATCH`; a rejected OPERATION_ACK → FAILED with the ACK status. `lastResult: null` = still running.
+  No confirmation within `app.mapping.activation-timeout-seconds` (180) → EXPIRED; a later confirmation is ignored.
+  A Robot that does not send `activeMapSha256` can never confirm. Duplicate samples are idempotent. The pending
+  request is in memory only: after a restart `pending` is null and the Active Map is unchanged; `consistent` shows a
+  difference. `consistent` is false without live telemetry `mode` (e.g. a House without a Robot). No realtime event:
+  the FE polls `GET .../maps/activation`.
+- **GET `/api/houses/{h}/map`** (legacy): Active Map, else the only Map; 404 `MAP_NOT_FOUND` (no Map) or
+  404 `ACTIVE_MAP_NOT_SET` (several Maps, none active). Import/register: 409 `MAP_KEY_EXISTS`; neither activates.
+- **Delete**: 409 `MAP_ACTIVE` for the Active Map; deleting the rollback target clears `previous_active_map_id`.
+  `MAP_IN_USE` now also counts workflows bound to the Map (any version, so an activated workflow keeps its Map
+  forever, like history). `robotCount` = Robots of the House when the Map is active, else 0; `activeMissionCount` =
+  executing Missions whose workflow uses the Map or whose Robot's House has it active.
+- **Deactivate** (`PATCH /api/maps/{id}/status`) of the Active Map needs `detachInactiveRobots=true` (else 409
+  `MAP_ROBOT_ASSIGNED`); the Active Map is not changed, so navigation fails closed with `ROBOT_MAP_UNAVAILABLE` until
+  another Map is activated (an INACTIVE Map cannot be activated: `MAP_NOT_READY`).
+- **Workflow binding**: `mapId` must be a Map of the House (404 `MAP_NOT_FOUND`); without it the current Map is
+  kept, and a still unbound workflow with a NAVIGATE step is bound to the Active Map on composite create/update and
+  on activation. Validation resolves keys on the workflow Map (else the Active Map). A new version copies the Map.
+  The hidden `SYSTEM_DIRECT_GOAL` workflow stays unbound (each goal carries `mapId`); an unbound legacy workflow
+  resolves on the Active Map.
+- **Mission admission** (start and every WORKFLOW batch): only Missions with a NAVIGATE step or a bound workflow are
+  checked, in order `ACTIVE_MAP_NOT_SET`/`ROBOT_MAP_UNAVAILABLE` → `WORKFLOW_MAP_NOT_ACTIVE` → `ROBOT_MAP_MISMATCH`;
+  WAIT/sensor-only Missions of unbound workflows run as before. A queued Mission refused this way by the queue
+  release is FAILED like any other start refusal (only `ROBOT_MODE_MAPPING` keeps the queue).
+- **`ROBOT_MAP_MISMATCH`** (Mission start, Direct Goal, Initial Pose; not Confirm) uses live `mode` only: absent
+  key, `mode: null` or stale telemetry → allowed as before; `activeMap` ≠ `robotMapKey` (including null) → refused;
+  hashes compared only when both are known.
+- **`image_sha256`**: computed from the stored PGM bytes on import/register; for legacy rows on first read through
+  `MapView`/the list/activation when storage is readable (persisted by that read-write transaction); otherwise null
+  and activation answers `MAP_HASH_UNKNOWN`.
+- **T06 robot-scoped paths kept**: `.../robots/{r}/maps/apply {name}` activates the House Map whose `robotMapKey` is
+  `name` (409 `MAP_NOT_FOUND` when the House has not registered it; no Robot catalog check) and `.../maps/rollback`
+  activates the House rollback target with `APPLY_MAP` (never `ROLLBACK_MAP`); both still return 202
+  `LocalizationRequestView`. `.../mapping/saved-maps/{name}/register` is new; `.../promote` is a deprecated alias with
+  the same behaviour. Neither deletes a Map nor checks `ROBOT_BUSY` any more (nothing is replaced).
+- `Robot.currentMap`/`currentZone` are no longer mapped; Configuration Sync uses the House Active Map. A legacy
+  `robot.current_map_id` left by V63 (ambiguous case) still blocks deleting that Map through its foreign key
+  (`MAP_IN_USE`), and a legacy `current_zone_id` blocks deleting that Zone (`RESOURCE_IN_USE`).
+- V63 `backward_compatible: false` in `deploy/migration-policy.json`: an older app reads one Map per House and
+  still uses `robot.current_map_id`. `GET /api/maps/{id}/dependencies` now runs in a read-write transaction (its
+  House row lock failed on PostgreSQL in a read-only one).
