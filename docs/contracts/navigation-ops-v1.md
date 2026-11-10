@@ -134,7 +134,8 @@ same START rules (official active map, FREE cell), atomically, keeping the previ
 
 - `status` ∈ READY, UNVERIFIED; `startPose` ∈ CONFIGURED, UNCONFIGURED, INVALID;
   `amcl` ∈ ACTIVE, INACTIVE; `ageMs` 0..60000; `covariance` standard deviations (m, m, rad)
-  from the latest `/amcl_pose`, or null.
+  from the latest `/amcl_pose`, each 0..100, or null (the Robot reports null above 100 because the
+  Backend rejects the whole TELEMETRY sample on an out-of-range value).
 - Absent key: the Robot has no localization source (older Gateway). `null`: source configured
   but no fresh status. Display only; it never grants execution authority.
 
@@ -155,3 +156,21 @@ with the same Map/bounds/KEEP_OUT checks as Direct Goal. Both POSTs are rejected
 code, sentAt, observedAt }` (in-memory, bounded; EXPIRED when no ACK 15 s after send).
 Realtime `robot.operation.ack` on `/topic/houses/{id}/robot`. `GET /api/robots/{id}/status`
 gains `localization` (same fields as telemetry plus `live` freshness flag).
+
+## 5. Backend implementation notes (2026-11-10, offline H2 tests only)
+
+- Error codes not named above: out-of-raster `x`/`y` → 400 `COORDINATE_OUT_OF_BOUNDS`; non-READY or missing
+  Map → 409 `ROBOT_MAP_UNAVAILABLE`; Robot not in House → 404 `ROBOT_NOT_FOUND`; localization POSTs by a
+  MEMBER → 403 `HOUSE_OWNER_REQUIRED`; unknown request → 404 `LOCALIZATION_REQUEST_NOT_FOUND`;
+  idempotency body mismatch → 409 `MISSION_REQUEST_KEY_CONFLICT`. A point on a KEEP_OUT boundary is inside.
+- Direct Goal accepts the optional `Idempotency-Key` header (same rules as Mission creation) and an optional
+  `reason` query parameter on cancel. Missions carry `triggerType = DIRECT_GOAL`; the step snapshot holds
+  `staticConfig {schemaVersion:1, target:{mapId,x,y,yaw}, maxSpeed}`, re-validated against the READY Map
+  when the command is built. `target` is refused for any Mission whose Workflow is not `SYSTEM_DIRECT_GOAL`.
+- Direct Goal is refused while a Mission is QUEUED or executing; initial pose/confirm only while one is
+  executing (RUNNING, PAUSED, CANCEL_REQUESTED, RECONCILING). `TELEOP_ACTIVE` means a non-stop Teleop
+  command within its 350 ms control window.
+- Status `localization`: `null` when the latest telemetry has no `localization` key; an object with null
+  fields and `live = false` when the Robot sent `localization: null`. `live` = Backend hold time + `ageMs`
+  ≤ `app.robot.mqtt.telemetry-online-seconds` (default 5 s).
+- The first OPERATION_ACK of a request wins; a late ACK after the 15 s EXPIRED view is still recorded.
