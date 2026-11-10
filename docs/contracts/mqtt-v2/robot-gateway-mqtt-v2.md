@@ -82,10 +82,12 @@ latest `/amcl_pose` or `null`. The key is absent when the telemetry config disab
 (`localization_topic: null`) and `null` when the status is older than 3 s. It never grants execution authority.
 
 TELEMETRY `mode` (optional; [Mapping Studio v1](../mapping-studio-v1.md) section 3) is
-`{mode NAVIGATION|MAPPING, state ACTIVE|SWITCHING|FAILED, activeMap, previousMap, maps[≤32], lastRequestId,
-lastResult, ageMs 0..60000}` read from the host Mode Manager's `status.json` (`ageMs` from its `updatedAt`). The key
-is absent when the telemetry config disables it (`mode_status_path: null`) or no `status.json` exists (no Mode
-Manager: NAVIGATION), and `null` when the file is unreadable/invalid or older than 60 s.
+`{mode NAVIGATION|MAPPING, state ACTIVE|SWITCHING|FAILED, activeMap, activeMapSha256, previousMap, maps[≤32],
+lastRequestId, lastResult, ageMs 0..60000}` read from the host Mode Manager's `status.json` (`ageMs` from its
+`updatedAt`). `activeMapSha256` ([Multi-Map v1](../multi-map-v1.md) section 4) is the registry `image_sha256` of the
+hash-verified active map or `null`; it is optional in the schema so older Robots stay valid, and this Robot always
+sends it. The key is absent when the telemetry config disables it (`mode_status_path: null`) or no `status.json`
+exists (no Mode Manager: NAVIGATION), and `null` when the file is unreadable/invalid or older than 60 s.
 
 Navigation input: `timeout_seconds` 1..600 (default 600), the Nav2 execution deadline of one goal measured from
 goal acceptance (never including the COMMAND_ACK wait); `max_speed` ≤0.2 m/s (Backend default 0.1), absolute pose
@@ -152,12 +154,17 @@ Success outputs (fixed keys, `null` when not measured):
   `INITIAL_POSE_PUBLISHED_START_SAVE_REQUESTED`; else `START_POSE_SAVE_UNAVAILABLE`. "Official map" above means the
   hash-pinned registered map (`active-map.json`, default `map_apartment_20261104`).
 - Mapping Studio operations ([Mapping Studio v1](../mapping-studio-v1.md) section 2), same envelope and ACK rules:
-  `START_MAPPING`, `STOP_MAPPING`, `ROLLBACK_MAP` (`params:{}`) and `SAVE_MAP`, `APPLY_MAP`
-  (`params:{name}`, `^[a-z][a-z0-9_]{2,47}$`, else `MAP_NAME_INVALID`). The Gateway checks idle (`ROBOT_BUSY`,
+  `START_MAPPING`, `STOP_MAPPING`, `ROLLBACK_MAP` (`params:{}`), `SAVE_MAP` (`params:{name}`,
+  `^[a-z][a-z0-9_]{2,47}$`) and `APPLY_MAP` (`params:{name,imageSha256}`, [Multi-Map v1](../multi-map-v1.md):
+  `name` a catalog stem `^[A-Za-z][A-Za-z0-9_-]{0,63}$`, `imageSha256` 64 lower-case hex; a bad name is
+  `MAP_NAME_INVALID`, a missing/bad hash `INVALID_OPERATION`). The Gateway checks idle (`ROBOT_BUSY`,
   `GOAL_UNRESOLVED`), a fresh (≤ 10 s) Mode Manager status and a writable request spool
   (`MODE_MANAGER_UNAVAILABLE`), `MODE_SWITCH_IN_PROGRESS`, `MODE_MISMATCH`, `MAP_EXISTS`, `MAP_NOT_FOUND`,
-  `MAP_NOT_READY`, `NO_PREVIOUS_MAP`, then writes one host request and ACKs `MODE_CHANGE_REQUESTED`,
-  `MAP_SAVE_REQUESTED`, `MAP_APPLY_REQUESTED` or `MAP_ROLLBACK_REQUESTED`; the outcome arrives in TELEMETRY `mode`.
+  `MAP_NOT_READY`, `NO_PREVIOUS_MAP` and, for APPLY_MAP, that the SHA-256 of the catalog PGM named by
+  `slam/maps/<name>.yaml` equals `imageSha256` (`MAP_HASH_MISMATCH`), then writes one host request and ACKs
+  `MODE_CHANGE_REQUESTED`, `MAP_SAVE_REQUESTED`, `MAP_APPLY_REQUESTED` or `MAP_ROLLBACK_REQUESTED`; the outcome
+  arrives in TELEMETRY `mode` (`MAP_APPLIED`, or e.g. `MAP_HASH_MISMATCH`, `MODE_SWITCH_RATE_LIMITED`,
+  `MAP_APPLY_FAILED_ROLLED_BACK`, `SWITCH_FAILED`). An APPLY_MAP never starts a Mission or Nav2 goal.
   In MAPPING (or while switching) navigation dispatch, `SET_INITIAL_POSE` and `CONFIRM_LOCALIZATION` are refused
   (`MODE_MISMATCH`), and Teleop is admitted only on the mapping graph (slam_toolbox + the FULL motor chain).
 - Start the effects node beside the FULL Gateway: `ros2 run robot_agent robot_agent_effects` (needs the

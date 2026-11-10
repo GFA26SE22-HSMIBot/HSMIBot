@@ -212,7 +212,7 @@ same lease, smoother, collision monitor, motor bridge and RRC watchdog as FULL.
    `ros2_ws/src/slam/maps/`. An existing name is never overwritten (`MAP_EXISTS`).
 4. **Stop Mapping** (unsaved progress is discarded) → back to `NAVIGATION/ACTIVE` on the current map, or go
    straight to step 5.
-5. **Apply Map** `<name>` → `MAP_APPLIED`: the previous registry is kept as `active-map.previous.json`, START is
+5. **Apply Map** `<name>` (Multi-Map: with its `imageSha256`, see below) → `MAP_APPLIED`: the previous registry is kept as `active-map.previous.json`, START is
    moved to `start-pose.json.<oldmap>.bak`, the ROS launch and the Gateway restart. Localization is
    `START_POSE_UNCONFIGURED / UNVERIFIED`.
 6. In Backend, promote the saved bundle (or import the map) so the House Map matches (else `MAP_MISMATCH`).
@@ -226,6 +226,62 @@ Failure: `SWITCH_FAILED` means the expected launch was not observed within 240 s
 `journalctl -u hsmibot-mode-manager -u hsmibot-robot`; after repeated switches clear the systemd start limit with
 `sudo systemctl reset-failed hsmibot-robot.service` and `robot-up`. A new request may be sent once the state is
 not `SWITCHING`.
+
+## Multi-Map per House
+
+Source only, offline-verified; contract [multi-map-v1](../../docs/contracts/multi-map-v1.md) section 4. The
+Robot owns no House or Map identity: it keeps a catalog of map files (`ros2_ws/src/slam/maps/`) and one
+hash-pinned registry (`active-map.json`). The active map changes only through an authenticated Backend
+`APPLY_MAP` (House Map activation / rollback) or the operator CLI (`./scripts/robot-map register NAME --replace`,
+with the stack stopped). A map change never starts a Mission or a Nav2 goal and needs an idle robot (empty
+journal, no goal/Teleop/fault).
+
+**Apply (Backend "Activate Map")**: `APPLY_MAP {name, imageSha256}`. The Gateway hashes the PGM named by
+`<name>.yaml` and refuses a different bundle (`MAP_HASH_MISMATCH`, also `MAP_NOT_FOUND`, `MAP_NAME_INVALID`); the
+Mode Manager hashes again before touching anything. Then exactly the T06 apply: previous registry kept as
+`active-map.previous.json`, START moved to `start-pose.json.<oldmap>.bak`, launch + Gateway restart. Success
+in telemetry `mode`: `lastRequestId` = the request, `lastResult MAP_APPLIED`, `activeMap` = name,
+`activeMapSha256` = imageSha256. Applying the map that is already active (and running) answers `MAP_APPLIED`
+without any restart. Then: Initial Pose with *Save as START*, check alignment, Confirm localization.
+
+**Start limit**: `hsmibot-robot.service` allows 5 starts per 600 s (`StartLimitBurst`, unchanged). The Mode
+Manager counts the restarts it causes in `$HSMIBOT_MODE_DIR/restarts.json` and keeps one start for the service's
+own start, so at most 4 restarts per 600 s: Start/Stop Mapping and Rollback need 1, `APPLY_MAP` needs 2 (its own
+plus a possible automatic rollback). Over budget → `MODE_SWITCH_RATE_LIMITED` before anything is stopped (mode,
+map and START unchanged). Wait until the oldest restart is 10 minutes old and retry. Starts that systemd makes
+on its own (a crashing launch) are not counted here; they still end in `SWITCH_FAILED` and the
+`reset-failed` recovery above.
+
+**Failed apply**: if the new launch is not observed within 240 s or a restart script fails, the Mode Manager
+restores the previous registry, `active-map.previous.json` and that map's START, relaunches and reports
+`MAP_APPLY_FAILED_ROLLED_BACK` (state `ACTIVE` once the old map's launch runs, `FAILED` if that relaunch is not
+observed either — then use the `reset-failed` + `robot-up` recovery; the registry already points at the old
+map). A registry that does not verify right after it is written is restored before any restart (same code).
+It never reports `MAP_APPLIED` for a launch it did not observe.
+
+**Retries**: a request ID is executed once; its result is recorded in `$HSMIBOT_MODE_DIR/processed.json` (last
+256) and a retry of the same ID only re-reports it (`REQUEST_DUPLICATE` when the Mode Manager restarted while
+that switch was pending). Robot-local `ROLLBACK_MAP` (operator use) is unchanged.
+
+**robot-up / robot-status**: `scripts/robot-up` pins whatever map `active-map.json` registers once its hashes
+verify (`active map: NAME (image sha256 …)`); an unregistered, changed or path-like registration blocks with
+`ACTIVE_MAP_NOT_VERIFIED`. Without `--approve-live` a map without START starts the subsystems (motion stays
+blocked, `START_POSE_UNCONFIGURED`); `--approve-live` additionally requires `START_POSE_CONFIGURED`
+(`APPROVE_LIVE_REQUIRES_START`). Both status commands print a readiness level:
+
+| Level | Meaning |
+| --- | --- |
+| `SUBSYSTEM_READY` | map_server/AMCL and the rest of the Nav2 lifecycle active, `/scan_raw` fresh, TF `map → odom → base_footprint`, single ROS nodes (no conflict). Never authorizes motion. |
+| `MOTION_READY` | `SUBSYSTEM_READY` + LocalizationGuard `START_POSE_CONFIGURED AMCL_ACTIVE LOCALIZATION_READY` on the registered map + RRC/motor bridge + Gateway graph/admission gates. Motion still needs a Backend Mission lease. |
+| `NOT_READY` | anything less. |
+
+`robot-status --json` adds `readiness`, `navigation_subsystem_ready` and `active_map`; the existing `state`,
+`subsystem_ready` (all capabilities, camera/vision/Backend link included) and `motion_ready` keep their names.
+
+**Rollout order**: Robot Gateway image/containers first (it reads both the old and new `status.json`), then the
+Mode Manager on the host (its new `status.json` field is rejected by an older Gateway image, which then fails
+closed), then the Backend that sends `APPLY_MAP {name, imageSha256}` (an older Robot rejects that shape with
+`INVALID_OPERATION`, and this Robot rejects the old `{name}` shape the same way).
 
 ## Offline regression
 

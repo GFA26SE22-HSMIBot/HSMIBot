@@ -42,6 +42,9 @@ LOCALIZATION_OPERATIONS = ('SET_INITIAL_POSE', 'CONFIRM_LOCALIZATION')
 MAPPING_OPERATIONS = ('START_MAPPING', 'STOP_MAPPING', 'SAVE_MAP', 'APPLY_MAP', 'ROLLBACK_MAP')
 OPERATIONS = LOCALIZATION_OPERATIONS + MAPPING_OPERATIONS
 MAPPING_NAME = re.compile(r'[a-z][a-z0-9_]{2,47}')
+# docs/contracts/multi-map-v1.md section 4: APPLY_MAP names any catalog map stem, pinned by its PGM hash.
+CATALOG_MAP_NAME = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,63}')
+IMAGE_SHA256 = re.compile(r'[0-9a-f]{64}')
 OPERATION_MAX_WINDOW_SECONDS = Decimal(10)
 REQUEST_ID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 MAP_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
@@ -97,9 +100,15 @@ def validate_operation(value, now):
     params = value['params']
     if value['operation'] == 'SET_INITIAL_POSE':
         valid = _initial_pose_params(params)
-    elif value['operation'] in ('SAVE_MAP', 'APPLY_MAP'):
+    elif value['operation'] == 'SAVE_MAP':
         valid = isinstance(params, dict) and set(params) == {'name'} and isinstance(params['name'], str)
         if valid and not MAPPING_NAME.fullmatch(params['name']):
+            raise Rejected('MAP_NAME_INVALID')
+    elif value['operation'] == 'APPLY_MAP':
+        valid = (isinstance(params, dict) and set(params) == {'name', 'imageSha256'} and
+                 isinstance(params['name'], str) and isinstance(params['imageSha256'], str) and
+                 IMAGE_SHA256.fullmatch(params['imageSha256']) is not None)
+        if valid and not CATALOG_MAP_NAME.fullmatch(params['name']):
             raise Rejected('MAP_NAME_INVALID')
     else:
         valid = isinstance(params, dict) and not params

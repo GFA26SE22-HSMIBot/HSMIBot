@@ -9,6 +9,7 @@ never on the 50 ms motion tick.
 
 from array import array
 from collections import deque, namedtuple
+import hashlib
 import json
 import math
 import os
@@ -26,7 +27,9 @@ from robot_mqtt_gateway.protocol import Rejected
 DEFAULT_MODE_DIR = '/var/lib/hsmibot-mode'
 MODES = ('NAVIGATION', 'MAPPING')
 STATES = ('ACTIVE', 'SWITCHING', 'FAILED')
-STATUS_KEYS = {'mode', 'state', 'activeMap', 'previousMap', 'maps', 'lastRequestId', 'lastResult', 'updatedAt'}
+# T06 status.json; Multi-Map adds activeMapSha256 (an older Mode Manager without it stays readable).
+LEGACY_STATUS_KEYS = {'mode', 'state', 'activeMap', 'previousMap', 'maps', 'lastRequestId', 'lastResult', 'updatedAt'}
+STATUS_KEYS = LEGACY_STATUS_KEYS | {'activeMapSha256'}
 # A status older than this means the Mode Manager is not serving requests.
 STATUS_FRESH_SECONDS = 10.0
 # Telemetry ageMs is bounded 0..60000 by the contract; an older status is reported as null.
@@ -36,7 +39,10 @@ STEM = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,63}')
 MAPPING_NAME = re.compile(r'[a-z][a-z0-9_]{2,47}')
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 RESULT = re.compile(r'[A-Z0-9_]{1,80}')
+SHA256 = re.compile(r'[0-9a-f]{64}')
 MAX_MAPS = 32
+MAX_MAP_YAML_BYTES = 1024 * 1024
+MAX_MAP_IMAGE_BYTES = 64 * 1024 * 1024
 MAX_SIDE = 2048
 MAX_UPLOAD_BYTES = MAX_SIDE * MAX_SIDE + 64  # contract section 4: a full 2048 x 2048 raster plus its header
 PREVIEW_PERIOD_SECONDS = 2.0
@@ -88,14 +94,19 @@ def parse_status(raw):
     value = json.loads(raw, object_pairs_hook=_unique,
                        parse_constant=lambda _: (_ for _ in ()).throw(ValueError('constant')))
     maps = value.get('maps') if isinstance(value, dict) else None
-    if (not isinstance(value, dict) or set(value) != STATUS_KEYS or value['mode'] not in MODES or
+    if (not isinstance(value, dict) or set(value) not in (STATUS_KEYS, LEGACY_STATUS_KEYS) or
+            value['mode'] not in MODES or
             value['state'] not in STATES or not isinstance(maps, list) or len(maps) > MAX_MAPS or
             not all(isinstance(m, str) and STEM.fullmatch(m) for m in maps) or len(set(maps)) != len(maps) or
             not _finite(value['updatedAt'], 1e11) or value['updatedAt'] <= 0):
         raise ValueError('invalid status')
-    for key, pattern in (('activeMap', STEM), ('previousMap', STEM), ('lastRequestId', UUID), ('lastResult', RESULT)):
+    value.setdefault('activeMapSha256', None)
+    for key, pattern in (('activeMap', STEM), ('activeMapSha256', SHA256), ('previousMap', STEM),
+                         ('lastRequestId', UUID), ('lastResult', RESULT)):
         if value[key] is not None and not (isinstance(value[key], str) and pattern.fullmatch(value[key])):
             raise ValueError('invalid status')
+    if value['activeMap'] is None and value['activeMapSha256'] is not None:
+        raise ValueError('invalid status')  # a hash is only ever the active map's
     return value
 
 
@@ -124,6 +135,37 @@ def telemetry_mode(path, wall):
     value['maps'] = list(status['maps'])
     value['ageMs'] = min(int(round(age * 1000)), 60000)
     return True, value
+
+
+def catalog_image_sha256(root, name):
+    """SHA-256 of the PGM the catalog map <root>/<name>.yaml names; never follows a symlink.
+
+    Rejected('MAP_NOT_FOUND') without that YAML, Rejected('MAP_HASH_MISMATCH') for any other problem."""
+    root = Path(root)
+    try:
+        raw = _read(root / (name + '.yaml'), MAX_MAP_YAML_BYTES)
+    except FileNotFoundError:
+        raise Rejected('MAP_NOT_FOUND') from None
+    except (OSError, ValueError):
+        raise Rejected('MAP_HASH_MISMATCH') from None
+    try:
+        import yaml
+        image = yaml.safe_load(raw)['image']
+        if not isinstance(image, str) or image != Path(image).name or not image.endswith('.pgm'):
+            raise ValueError('image')
+        fd = os.open(str(root / image), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            info = os.fstat(fd)
+            if info.st_mode & 0o170000 != 0o100000 or not 0 < info.st_size <= MAX_MAP_IMAGE_BYTES:
+                raise ValueError('image file')
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: os.read(fd, 1024 * 1024), b''):
+                digest.update(chunk)
+        finally:
+            os.close(fd)
+    except Exception:
+        raise Rejected('MAP_HASH_MISMATCH') from None
+    return digest.hexdigest()
 
 
 def grid_from_message(msg):
@@ -344,16 +386,28 @@ class MappingSupport:
         except OSError:
             raise Rejected('MODE_MANAGER_UNAVAILABLE') from None
 
+    def _root(self):
+        if self.map_root is None:
+            from robot_agent.start_pose import workspace_map_root
+            self.map_root = workspace_map_root()
+        return Path(self.map_root)
+
     def _in_catalog(self, name):
         try:
-            if self.map_root is None:
-                from robot_agent.start_pose import workspace_map_root
-                self.map_root = workspace_map_root()
-            root = Path(self.map_root)
+            root = self._root()
             return any((root / (name + suffix)).exists() or (root / (name + suffix)).is_symlink()
                        for suffix in ('.yaml', '.pgm'))
         except Exception:
             return False
+
+    def _verify_catalog_map(self, name, image_sha256):
+        """APPLY_MAP only names a catalog map whose PGM is byte-identical to the Backend's registered one."""
+        try:
+            root = self._root()
+        except Exception:
+            raise Rejected('MODE_MANAGER_UNAVAILABLE') from None
+        if catalog_image_sha256(root, name) != image_sha256:
+            raise Rejected('MAP_HASH_MISMATCH')
 
     def write_pending(self, name, grid, pgm):
         try:
@@ -392,8 +446,8 @@ class MappingSupport:
             self.write_pending(params['name'], grid, pgm)
             code = 'MAP_SAVE_REQUESTED'
         elif operation == 'APPLY_MAP':
-            if params['name'] not in status['maps']:
-                raise Rejected('MAP_NOT_FOUND')
+            # The catalog directory, not the (<= 32 name) status list, decides; the Mode Manager re-verifies.
+            self._verify_catalog_map(params['name'], params['imageSha256'])
             code = 'MAP_APPLY_REQUESTED'
         elif operation == 'ROLLBACK_MAP':
             if status['previousMap'] is None:

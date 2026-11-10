@@ -71,8 +71,10 @@ def processes(proc='/proc'):
 
 
 def preflight(expected_map):
+    """expected_map: the host-verified registered map (robot-up passes active_map.inspect's map_name)."""
     checks = []
     capture_enabled = False
+    start_state = None
 
     def check(code, test):
         try:
@@ -147,8 +149,17 @@ def preflight(expected_map):
                 params['cmd_vel_out_topic'] == '/full/cmd_vel_safe'), 'footprint 0.30x0.25 zones'
 
     def map_and_start():
+        # The registered map is verified on its own, so a map without START (after Apply Map) can still start
+        # the subsystems; robot-up --approve-live additionally requires START_POSE_CONFIGURED.
+        nonlocal start_state
         sys.path.insert(0, WS + '/src/robot_agent')
         from robot_agent import start_pose
+        try:
+            name = start_pose.registered_map()[0]['map_name']
+        except Exception as exc:
+            return False, 'ACTIVE_MAP_INVALID %s: %s' % (type(exc).__name__, str(exc)[:140])
+        if name != expected_map:
+            return False, 'ACTIVE_MAP_INVALID expected %s got %s' % (expected_map, name)
         try:
             state, _ = start_pose.configured_start()
         except Exception as exc:
@@ -156,14 +167,8 @@ def preflight(expected_map):
             map_error = any(token in str(exc).lower() for token in
                             ('active map', 'map hash', 'map filename', 'map metadata', 'pgm'))
             return False, ('ACTIVE_MAP_INVALID ' if map_error else 'START_POSE_INVALID ') + message
-        try:
-            with open(WS + '/src/navigation/config/active-map.json') as handle:
-                name = json.load(handle)['active_map']['map_name']
-        except Exception as exc:
-            return False, 'ACTIVE_MAP_INVALID %s: %s' % (type(exc).__name__, str(exc)[:140])
-        if name != expected_map or start_pose.OFFICIAL_MAP != expected_map:
-            return False, 'ACTIVE_MAP_INVALID expected %s got %s' % (expected_map, name)
-        return state == 'START_POSE_CONFIGURED', name + ' ' + state
+        start_state = state
+        return state in ('START_POSE_CONFIGURED', 'START_POSE_UNCONFIGURED'), name + ' ' + state
 
     def vision():
         missing = [path for path in VISION if not os.path.isfile(path)]
@@ -202,7 +207,8 @@ def preflight(expected_map):
                    ssd_mount=os.environ.get('HSMIBOT_CAPTURE_SSD_MOUNT')) if capture_enabled else None
     if storage is not None and os.environ.get('HSMIBOT_CAPTURE_HOST_FS_UUID'):
         storage['host_fs_uuid'] = os.environ['HSMIBOT_CAPTURE_HOST_FS_UUID']
-    return dict(checks=checks, media_capture_enabled=capture_enabled, media_capture_storage=storage)
+    return dict(checks=checks, media_capture_enabled=capture_enabled, media_capture_storage=storage,
+                start_pose_state=start_state)
 
 
 def runtime(window):

@@ -184,7 +184,11 @@ global_costmap:
       use_sim_time: False
       footprint: "[[0.15, 0.125], [0.15, -0.125], [-0.15, -0.125], [-0.15, 0.125]]"
       resolution: 0.05
+      # Map UNKNOWN (-1) stays NO_INFORMATION (Humble defaults, explicit): never FREE, never planned through.
       track_unknown_space: true
+      trinary_costmap: true
+      unknown_cost_value: 255
+      lethal_cost_threshold: 100
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
@@ -239,7 +243,7 @@ planner_server:
       plugin: "nav2_navfn_planner/NavfnPlanner"
       tolerance: 0.2
       use_astar: false
-      allow_unknown: true
+      allow_unknown: false
 
 planner_server_rclcpp_node:
   ros__parameters:
