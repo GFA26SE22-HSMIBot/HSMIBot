@@ -23,13 +23,15 @@ All topics live under `hsmibot/v2/robots/hsmibot/`:
 | `result-acks` | Backend → Robot | RESULT_ACK | 1 | 86400 s |
 | `cancels` | Backend → Robot | CANCEL | 1 | 10 s |
 | `telemetry` | Robot telemetry → Backend | TELEMETRY | 0 | 5 s |
+| `operations` | Backend → Robot | OPERATION | 1 | 10 s |
+| `operation-acks` | Robot → Backend | OPERATION_ACK | 1 | — |
 
 Exact ACL (Robot `ops/mqtt/broker/acl`, Backend `deploy/mqtt/acl.example`); all other grants absent:
 
 | Principal | Write | Read |
 | --- | --- | --- |
-| `hsmibot-backend-active` | commands, result-acks, cancels | command-acks, step-results, telemetry |
-| `hsmibot-robot` | command-acks, step-results | commands, result-acks, cancels |
+| `hsmibot-backend-active` | commands, result-acks, cancels, teleop, config-sync/requests, operations | command-acks, step-results, telemetry, teleop-acks, operation-acks |
+| `hsmibot-robot` | command-acks, step-results, teleop-acks, operation-acks | commands, result-acks, cancels, teleop, config-sync/requests, operations |
 | `hsmibot-robot-telemetry` | telemetry | — |
 
 The broker entrypoint/preflight require exactly these three password records. Backend
@@ -64,7 +66,8 @@ wrong version/robot/type/topic are invalid. JSON null and a missing field are di
 | STEP_RESULT failure | `status:"FAILED"`, `output:null`, `error` nonblank ≤256 code points |
 | RESULT_ACK | `status:"ACCEPTED"` |
 | CANCEL | common fields only |
-| TELEMETRY | `bootId`, `sequence`, `sentAt`, `pose`, `batteryMillivolts`, `navigation`, optional `plan` (no mission identity) |
+| TELEMETRY | `bootId`, `sequence`, `sentAt`, `pose`, `batteryMillivolts`, `navigation`, optional `plan`, `environment`, `localization` (no mission identity) |
+| OPERATION / OPERATION_ACK | no command identity: `requestId` UUID instead; see Robot behavior below |
 
 TELEMETRY `pose` is the TF transform `map → base_footprint` (AMCL republishes `map → odom` on every scan, so a
 stationary robot still reports it), falling back to `/amcl_pose`; it is `null` when the newest observation is older than 5 s.
@@ -72,8 +75,15 @@ stationary robot still reports it), falling back to `/amcl_pose`; it is `null` w
 (`{"frameId":"map","ageMs":…,"points":[[x,y],…]}`); it is display-only and **omitted** (not `null`) when no
 plan arrived in the last 3 s, so a Backend must accept TELEMETRY with and without it.
 
-Navigation input: `timeout_seconds` 1..120, `max_speed` ≤0.2 m/s (Backend default 0.1), absolute pose
-resolved by Backend from the House's READY map endpoint.
+TELEMETRY `localization` (optional, display only; [navigation operations v1](../navigation-ops-v1.md) section 3) is
+`{status READY|UNVERIFIED, startPose CONFIGURED|UNCONFIGURED|INVALID, amcl ACTIVE|INACTIVE, ageMs, covariance}`
+from the Gateway's `/full/localization_status`, with `covariance` `{x,y,yaw}` standard deviations (m, m, rad) of the
+latest `/amcl_pose` or `null`. The key is absent when the telemetry config disables the source
+(`localization_topic: null`) and `null` when the status is older than 3 s. It never grants execution authority.
+
+Navigation input: `timeout_seconds` 1..600 (default 600), the Nav2 execution deadline of one goal measured from
+goal acceptance (never including the COMMAND_ACK wait); `max_speed` ≤0.2 m/s (Backend default 0.1), absolute pose
+resolved by Backend from the House's READY map endpoint. PATROL_ZONE keeps `leg_timeout_seconds` 1..120.
 
 Success outputs (fixed keys, `null` when not measured):
 
@@ -118,6 +128,20 @@ Success outputs (fixed keys, `null` when not measured):
   durably before PUBACK, zeroes the motor lease, cancels Nav2 (an effect cannot be interrupted; its late
   result is ignored) and yields `FAILED / CANCELED_BY_BACKEND`. CANCEL before COMMAND makes that later
   COMMAND fail without dispatch.
+- Operations channel (FULL profile; [navigation operations v1](../navigation-ops-v1.md) section 2). An OPERATION
+  `{schemaVersion:2,type:"OPERATION",robotId,requestId (lower-case UUID),operation,sentAt,expiresAt,params}` with
+  `0 < expiresAt - sentAt ≤ 10 s` is answered by exactly one OPERATION_ACK
+  `{schemaVersion:2,type:"OPERATION_ACK",robotId,requestId,operation,accepted,status,observedAt}` whenever its
+  `requestId` and `operation` are well formed; a redelivered `requestId` (last 128) re-sends the original ACK and
+  never executes again. Operations never move the robot: `SET_INITIAL_POSE` (`params:{map:{name,resolution,originX,
+  originY,width,height},x,y,yaw,saveAsStart}`) publishes one `/initialpose` on the active official map and leaves
+  localization UNVERIFIED; `CONFIRM_LOCALIZATION` (`params:{}`) is the MQTT form of `/full/verify_localization`
+  with AMCL σxy ≤ 0.30 m and σyaw ≤ 0.35 rad. Both are refused with `ROBOT_BUSY` while any journal step, Nav2 goal,
+  effect or Teleop session is active and `GOAL_UNRESOLVED` while a navigation fault is latched; other codes:
+  `INVALID_OPERATION`, `REQUEST_EXPIRED`, `MAP_MISMATCH`, `POSE_NOT_FREE`, `START_POSE_SAVE_UNAVAILABLE`,
+  `LOCALIZATION_EVIDENCE_MISSING`, `LOCALIZATION_UNCERTAIN`, `NOT_READY`. `saveAsStart` writes START only when
+  `HSMIBOT_START_POSE` names a writable file outside the read-only navigation config/map binds (atomic, previous file
+  kept as `*.previous`); it is unavailable by default.
 - Start the effects node beside the FULL Gateway: `ros2 run robot_agent robot_agent_effects` (needs the
   Arduino serial device, Vision Worker topics, WonderEcho I2C bus or eSpeak, and the existing RGB topic
   `/aurora/rgb/image_raw` for capture). See [capture setup](../../../ops/mqtt/CAPTURE-MEDIA.md).

@@ -8,7 +8,7 @@ from robot_mqtt_gateway.mqtt_transport import MqttTransport
 
 
 class FullMqttTransport(MqttTransport):
-    SUBSCRIPTIONS = ('COMMAND', 'RESULT_ACK', 'CANCEL', 'TELEOP', 'CONFIG_SYNC')
+    SUBSCRIPTIONS = ('COMMAND', 'RESULT_ACK', 'CANCEL', 'TELEOP', 'CONFIG_SYNC', 'OPERATION')
 
     def __init__(self, config, mqtt=None):
         super().__init__(config, mqtt)
@@ -39,7 +39,7 @@ class FullMqttTransport(MqttTransport):
         return full_protocol.WORKFLOW_MAX_BYTES if topic == self.topics['COMMAND'] else super().payload_limit(topic)
 
     def publish(self, topic, payload):
-        if topic == self.topics['TELEOP_ACK']:
+        if topic in (self.topics['TELEOP_ACK'], self.topics['OPERATION_ACK']):
             with self.gate:
                 if not self.ready:
                     return False

@@ -5,7 +5,10 @@ participants in this robot's DDS domain (or enforce SROS2 externally).
 """
 
 import json
+import math
 import os
+from pathlib import Path
+import tempfile
 import time
 import uuid
 
@@ -25,6 +28,15 @@ WAIT_SECONDS = 1.0
 # so Backend/MQTT jitter stops the robot instead of latching the motor gate into a permanent fault.
 TELEOP_AUTHORITY_SECONDS = 0.35
 TELEOP_LEASE_SECONDS = 0.25
+NOMOTION_SERVICE = '/request_nomotion_update'
+# /initialpose spread: 0.5 m standard deviation in x/y, 15 degrees in yaw.
+INITIAL_POSE_VARIANCE_XY = 0.25
+INITIAL_POSE_VARIANCE_YAW = (math.pi / 12) ** 2
+# CONFIRM_LOCALIZATION refuses an AMCL estimate wider than these standard deviations (m, m, rad).
+CONFIRM_SIGMA_XY = 0.30
+CONFIRM_SIGMA_YAW = 0.35
+SAVED_START_KEY = 'FE_INITIAL_POSE'
+MAP_TOLERANCE = 1e-6
 
 
 def owner(node, topic, name, subscriptions=False):
@@ -55,7 +67,8 @@ class Patrol:
 
 
 class FullRos:
-    def __init__(self, node, string_type, adapter, localization=None, configuration=None, twist_type=None):
+    def __init__(self, node, string_type, adapter, localization=None, configuration=None, twist_type=None,
+                 pose_type=None, empty_type=None, local_map=None):
         self.node, self.string_type = node, string_type
         self.execution = NavigationExecution(adapter)
         self.active = None
@@ -95,6 +108,12 @@ class FullRos:
             from robot_mqtt_gateway.config_sync import UnconfiguredRuntime
             configuration = UnconfiguredRuntime()
         self.configuration = configuration
+        # Localization operations: /initialpose only, never a goal, velocity or motor lease.
+        self.pose_type, self.empty_type, self.local_map = pose_type, empty_type, local_map
+        self.initial_pose = (node.create_publisher(pose_type, '/initialpose', 1)
+                             if pose_type is not None else None)
+        self.nomotion = (node.create_client(empty_type, NOMOTION_SERVICE)
+                         if empty_type is not None else None)
 
     @property
     def faulted(self):
@@ -472,6 +491,147 @@ class FullRos:
     def clear_fault(self):
         """A new Mission may run once the previous Nav2 execution has really ended (motor lease already zeroed)."""
         return self.active is None and self.local is None and self.patrol is None and self.execution.clear_fault()
+
+    def _map(self):
+        from robot_agent.configuration import ConfigurationError, LocalMap
+        try:
+            if self.local_map is None:
+                self.local_map = LocalMap()
+            else:
+                self.local_map.refresh()  # a disk/registry change is a mismatch, never a silent switch
+        except ConfigurationError:
+            raise Rejected('MAP_MISMATCH') from None
+        return self.local_map
+
+    @staticmethod
+    def _same_map(identity, local):
+        params, (width, height) = local.params, local.raster[:2]
+        origin = params['origin']
+        return (identity['name'] == Path(local.record['map_name']).stem and origin[2] == 0 and
+                (identity['width'], identity['height']) == (width, height) and
+                all(abs(a - b) <= MAP_TOLERANCE for a, b in (
+                    (identity['resolution'], params['resolution']),
+                    (identity['originX'], origin[0]), (identity['originY'], origin[1]))))
+
+    @staticmethod
+    def _start_path(local):
+        """The opt-in writable START file, or None. Never inside the read-only navigation config or map binds."""
+        raw = os.environ.get('HSMIBOT_START_POSE')
+        if not raw or not Path(raw).is_absolute():
+            return None
+        try:
+            parent = Path(raw).parent.resolve(strict=True)
+            target = parent / Path(raw).name
+            for root in (Path(local.nav_root) / 'config', Path(local.map_root)):
+                root = root.resolve()
+                if target == root or root in target.parents:
+                    return None
+            if (not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK) or target.is_symlink() or
+                    (target.exists() and not target.is_file())):
+                return None
+            return target
+        except (OSError, RuntimeError):
+            return None
+
+    @staticmethod
+    def _atomic_write(path, raw, check=None):
+        fd, temp = tempfile.mkstemp(prefix='.' + path.name + '.', suffix='.tmp', dir=path.parent)
+        try:
+            with os.fdopen(fd, 'wb') as handle:
+                os.fchmod(handle.fileno(), 0o644)
+                handle.write(raw)
+                handle.flush()
+                os.fsync(handle.fileno())
+            if check is not None:
+                check(temp)
+            os.replace(temp, path)
+        except BaseException:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+            raise
+        directory = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+    def _save_start(self, target, local, x, y, yaw):
+        from robot_agent.start_pose import start_pose
+        record = dict(schema_version='1.0', map_name=local.record['map_name'], endpoint_key=SAVED_START_KEY,
+                      x=float(x), y=float(y), yaw=float(yaw))
+        raw = (json.dumps(record, indent=2, allow_nan=False) + '\n').encode()
+        if target.exists():
+            self._atomic_write(target.with_name(target.name + '.previous'), target.read_bytes())
+        # The same START rules as the launch and LocalizationGuard, checked before the file is replaced.
+        self._atomic_write(target, raw, lambda temp: start_pose(temp, local.map_path, local.params))
+
+    def _request_nomotion(self):
+        """Best effort: ask AMCL to re-weigh its particles against the current scan without motion."""
+        try:
+            if self.nomotion is not None and self.nomotion.service_is_ready():
+                self.nomotion.call_async(self.empty_type.Request())
+        except Exception:
+            pass
+
+    def set_initial_pose(self, params, save_as_start):
+        """Publish one /initialpose on the active official map; localization stays UNVERIFIED until confirmed."""
+        with self.configuration.gate:
+            if self.configuration.syncing or self.active is not None or not self.idle():
+                raise Rejected('ROBOT_BUSY')
+            if self.initial_pose is None:
+                raise Rejected('NOT_READY')
+            local = self._map()
+            if not self._same_map(params['map'], local):
+                raise Rejected('MAP_MISMATCH')
+            x, y, yaw = params['x'], params['y'], params['yaw']
+            from robot_agent.configuration import ConfigurationError
+            try:
+                local.point(x, y, free=True)
+            except ConfigurationError:
+                raise Rejected('POSE_NOT_FREE') from None
+            target = None
+            if save_as_start:
+                target = self._start_path(local)
+                if target is None:
+                    raise Rejected('START_POSE_SAVE_UNAVAILABLE')
+            message = self.pose_type()
+            message.header.frame_id = 'map'
+            message.header.stamp = self.node.get_clock().now().to_msg()
+            position, orientation = message.pose.pose.position, message.pose.pose.orientation
+            position.x, position.y, position.z = float(x), float(y), 0.0
+            orientation.x, orientation.y = 0.0, 0.0
+            orientation.z, orientation.w = math.sin(yaw / 2.0), math.cos(yaw / 2.0)
+            covariance = [0.0] * 36
+            covariance[0] = covariance[7] = INITIAL_POSE_VARIANCE_XY
+            covariance[35] = INITIAL_POSE_VARIANCE_YAW
+            message.pose.covariance = covariance
+            self.initial_pose.publish(message)
+            # The guard also resets on its own /initialpose subscription; drop READY now, not one callback later.
+            self.localization.reset()
+            self._request_nomotion()
+            if target is None:
+                return 'INITIAL_POSE_PUBLISHED'
+            try:
+                self._save_start(target, local, x, y, yaw)
+            except Exception:
+                return 'INITIAL_POSE_PUBLISHED_START_SAVE_FAILED'
+            return 'INITIAL_POSE_PUBLISHED_START_SAVED'
+
+    def confirm_localization(self):
+        """The MQTT counterpart of the SetBool confirmation, with the AMCL covariance bound."""
+        confirm = getattr(self.localization, 'confirm_with_limits', None)
+        if confirm is None:
+            raise Rejected('NOT_READY')
+        if self.active is not None or not self.idle():
+            raise Rejected('ROBOT_BUSY')
+        code = confirm(CONFIRM_SIGMA_XY, CONFIRM_SIGMA_YAW)
+        if code == 'LOCALIZATION_UNCERTAIN':
+            self._request_nomotion()
+        if code == 'LOCALIZATION_CONFIRMED':
+            return code
+        raise Rejected(code if code in ('LOCALIZATION_UNCERTAIN', 'LOCALIZATION_EVIDENCE_MISSING') else 'NOT_READY')
 
     def poll(self):
         if self.patrol_result is not None:

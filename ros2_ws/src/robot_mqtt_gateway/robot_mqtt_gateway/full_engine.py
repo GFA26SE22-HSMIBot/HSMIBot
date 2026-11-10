@@ -8,12 +8,20 @@ its stop effects in robot_agent_effects, one at a time. A failed navigation stop
 next Mission clears the latch once Nav2 is idle.
 """
 
+from collections import OrderedDict
 import json
 from datetime import datetime, timezone
 
 from robot_mqtt_gateway import full_protocol
 from robot_mqtt_gateway.engine import Engine
 from robot_mqtt_gateway.protocol import Rejected, canonical, decode
+
+# Recent OPERATION requestIds; a broker redelivery inside the 10 s window re-sends the original ACK.
+OPERATION_ACK_CACHE = 128
+
+
+def observed(wall):
+    return datetime.fromtimestamp(wall, timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
 
 class FullEngine(Engine):
@@ -27,6 +35,7 @@ class FullEngine(Engine):
         uncertain = bool(journal.rows('RECEIVED', 'IN_FLIGHT'))
         super().__init__(*args, **kwargs)
         self.topics = full_protocol.topics(self.config.topic_prefix)
+        self.operation_acks = OrderedDict()
         if uncertain:
             self.ros.stop(None, fault=True)
 
@@ -84,6 +93,13 @@ class FullEngine(Engine):
                     self._teleop_ack(value, False, exc.args[0])
                 raise
             return
+        if topic == self.topics['OPERATION']:
+            if self.closed or not self.transport.active(epoch):
+                raise Rejected('STALE_MQTT_CONNECTION')
+            if qos != 1 or retained:
+                raise Rejected('QOS_OR_RETAIN_REJECTED')
+            self._operation(raw)
+            return
         if topic == self.topics['COMMAND']:
             envelope = decode(raw, limit=full_protocol.WORKFLOW_MAX_BYTES)
             if envelope.get('type') == 'WORKFLOW':
@@ -98,6 +114,42 @@ class FullEngine(Engine):
                    sessionId=value['sessionId'], sequence=value['sequence'], accepted=accepted,
                    status=status, acceptedAt=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))
         self.transport.publish(self.topics['TELEOP_ACK'], full_protocol.canonical(ack))
+
+    def _operation(self, raw):
+        """SET_INITIAL_POSE / CONFIRM_LOCALIZATION: never while anything executes; one ACK per requestId."""
+        value = decode(raw)
+        identity = full_protocol.operation_identity(value)
+        if identity is not None and identity[0] in self.operation_acks:
+            ack = self.operation_acks[identity[0]]
+            self.operation_acks.move_to_end(identity[0])
+            self.transport.publish(self.topics['OPERATION_ACK'], full_protocol.canonical(ack))
+            return  # a redelivery never executes again
+        try:
+            full_protocol.validate_operation(value, self.now())
+            if self.journal.rows('RECEIVED', 'IN_FLIGHT') or not self.ros.idle() or self.ros.active is not None:
+                raise Rejected('ROBOT_BUSY')
+            if self.ros.faulted and not self.ros.clear_fault():
+                raise Rejected('GOAL_UNRESOLVED')
+            if identity[1] == 'SET_INITIAL_POSE':
+                params = value['params']
+                status = self.ros.set_initial_pose(params, params['saveAsStart'])
+            else:
+                status = self.ros.confirm_localization()
+            accepted = True
+        except Rejected as exc:
+            status, accepted = exc.args[0], False
+        except Exception:
+            # An unexpected local failure is still answered; the operation is never retried.
+            status, accepted = 'NOT_READY', False
+        if identity is None:
+            raise Rejected(status)  # no well-formed requestId to answer
+        ack = full_protocol.operation_ack(identity[0], identity[1], accepted, status, observed(self.clock()))
+        self.operation_acks[identity[0]] = ack
+        while len(self.operation_acks) > OPERATION_ACK_CACHE:
+            self.operation_acks.popitem(last=False)
+        self.transport.publish(self.topics['OPERATION_ACK'], full_protocol.canonical(ack))
+        if not accepted:
+            raise Rejected(status)
 
     def receive_one(self, topic, raw, qos, retained, epoch):
         self.fence_pending()

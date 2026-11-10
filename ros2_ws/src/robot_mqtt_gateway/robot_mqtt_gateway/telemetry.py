@@ -28,6 +28,12 @@ NAVIGATION_FRESH_SECONDS = 1.0
 # Nav2 replans about once per second while a goal is active; an older plan is a finished or abandoned goal.
 PLAN_FRESH_SECONDS = 3.0
 ENVIRONMENT_FRESH_SECONDS = 5.0
+# The Gateway publishes its localization status every second; LocalizationGuard.MAX_AGE is 3 s.
+LOCALIZATION_FRESH_SECONDS = 3.0
+LOCALIZATION_STATUS = {
+    'START_POSE_CONFIGURED': 'CONFIGURED', 'START_POSE_UNCONFIGURED': 'UNCONFIGURED', 'START_POSE_INVALID': 'INVALID',
+}
+SIGMA_MAX = 1000.0
 PLAN_MAX_POINTS = 32
 PLAN_MIN_SPACING_M = 0.05
 MESSAGE_EXPIRY_SECONDS = 5
@@ -53,6 +59,8 @@ class TelemetryConfig:
     plan_topic: str = '/plan'
     # Null disables the optional source and omits environment from MQTT entirely.
     environment_topic: str | None = '/environment/telemetry'
+    # The Gateway LocalizationGuard status; null disables the optional source and omits localization.
+    localization_topic: str | None = '/full/localization_status'
     # AMCL only publishes pose_topic after an update, so a stationary robot reads map -> base_frame from TF instead.
     base_frame: str = 'base_footprint'
 
@@ -75,9 +83,9 @@ class TelemetryConfig:
         for value in (self.pose_topic, self.battery_topic, self.navigation_status_topic, self.plan_topic):
             if not isinstance(value, str) or not ROS_TOPIC.fullmatch(value):
                 raise Rejected('INVALID_ROS_TOPIC')
-        if self.environment_topic is not None and (not isinstance(self.environment_topic, str)
-                                                   or not ROS_TOPIC.fullmatch(self.environment_topic)):
-            raise Rejected('INVALID_ROS_TOPIC')
+        for value in (self.environment_topic, self.localization_topic):
+            if value is not None and (not isinstance(value, str) or not ROS_TOPIC.fullmatch(value)):
+                raise Rejected('INVALID_ROS_TOPIC')
         if not isinstance(self.base_frame, str) or not TF_FRAME.fullmatch(self.base_frame) or self.base_frame == 'map':
             raise Rejected('INVALID_TF_FRAME')
         topics(self.topic_prefix)
@@ -111,11 +119,38 @@ def simplify(points, max_points=PLAN_MAX_POINTS, min_spacing=PLAN_MIN_SPACING_M)
 class TelemetryState:
     """Latest observations only; stale values are reported as null, never guessed."""
 
-    def __init__(self, monotonic=time.monotonic, environment_source=False):
+    def __init__(self, monotonic=time.monotonic, environment_source=False, localization_source=False):
         self.monotonic = monotonic
         self.pose = self.battery = self.navigation = self.plan = None
         self.environment_source = environment_source
         self.environment = None
+        self.localization_source = localization_source
+        self.localization = self.covariance = None
+
+    def on_localization_status(self, raw):
+        """'<START_POSE_*> <AMCL_ACTIVE|AMCL_INACTIVE> <LOCALIZATION_READY|LOCALIZATION_UNVERIFIED>'; anything else clears it."""
+        words = raw.split(' ') if isinstance(raw, str) else []
+        if (len(words) != 3 or words[0] not in LOCALIZATION_STATUS or words[1] not in ('AMCL_ACTIVE', 'AMCL_INACTIVE')
+                or words[2] not in ('LOCALIZATION_READY', 'LOCALIZATION_UNVERIFIED')):
+            self.localization = None
+            return
+        self.localization = (dict(status='READY' if words[2] == 'LOCALIZATION_READY' else 'UNVERIFIED',
+                                  startPose=LOCALIZATION_STATUS[words[0]],
+                                  amcl='ACTIVE' if words[1] == 'AMCL_ACTIVE' else 'INACTIVE'), self.monotonic())
+
+    def on_covariance(self, covariance):
+        """Standard deviations from the latest /amcl_pose; an unusable covariance reports null."""
+        try:
+            if len(covariance) != 36 or any(isinstance(covariance[i], (bool, str)) for i in (0, 7, 35)):
+                raise ValueError
+            values = [float(covariance[i]) for i in (0, 7, 35)]
+            if not all(math.isfinite(v) and v >= 0 for v in values):
+                raise ValueError
+            sigma = [math.sqrt(v) for v in values]
+            self.covariance = (None if any(v > SIGMA_MAX for v in sigma) else
+                               dict(x=round(sigma[0], 3), y=round(sigma[1], 3), yaw=round(sigma[2], 3)))
+        except (TypeError, ValueError, IndexError):
+            self.covariance = None
 
     def on_plan(self, frame_id, points):
         """Nav2 global plan in the map frame; an empty or invalid plan clears the previous one."""
@@ -211,6 +246,11 @@ class TelemetryState:
             environment, environment_age = self._fresh(self.environment, ENVIRONMENT_FRESH_SECONDS)
             value['environment'] = (None if environment is None else
                                     dict(ageMs=max(0, int(environment_age * 1000)), **environment))
+        if self.localization_source:
+            localization, localization_age = self._fresh(self.localization, LOCALIZATION_FRESH_SECONDS)
+            value['localization'] = (None if localization is None else
+                                     dict(localization, ageMs=max(0, int(localization_age * 1000)),
+                                          covariance=self.covariance))
         canonical(value)
         return value
 
@@ -308,12 +348,14 @@ def run(config):
     node = None
     try:
         node = Node('robot_mqtt_telemetry', enable_rosout=False, start_parameter_services=False)
-        state = TelemetryState(environment_source=config.environment_topic is not None)
+        state = TelemetryState(environment_source=config.environment_topic is not None,
+                               localization_source=config.localization_topic is not None)
         loop = TelemetryLoop(state, publisher)
 
         def pose(msg):
             p = msg.pose.pose
             state.on_pose(msg.header.frame_id, p.position.x, p.position.y, p.orientation.z, p.orientation.w)
+            state.on_covariance(msg.pose.covariance)
         node.create_subscription(PoseWithCovarianceStamped, config.pose_topic, pose, 1)
         node.create_subscription(UInt16, config.battery_topic, lambda msg: state.on_battery(msg.data), 1)
         node.create_subscription(String, config.navigation_status_topic,
@@ -323,6 +365,9 @@ def run(config):
         if config.environment_topic is not None:
             node.create_subscription(String, config.environment_topic,
                                      lambda msg: state.on_environment(msg.data), 1)
+        if config.localization_topic is not None:
+            node.create_subscription(String, config.localization_topic,
+                                     lambda msg: state.on_localization_status(msg.data), 1)
         # Read-only TF listener on the node's own executor; it publishes nothing.
         transforms = Buffer()
         TransformListener(transforms, node, spin_thread=False)

@@ -64,15 +64,16 @@ class FullTopicTests(unittest.TestCase):
         transport, subscribed = self.gateway(FullMqttTransport, 'gateway.full.json.example')
         root = 'hsmibot/v2/robots/hsmibot/'
         self.assertEqual(subscribed, [root + 'commands', root + 'result-acks', root + 'cancels',
-                                      root + 'teleop', root + 'config-sync/requests'])
+                                      root + 'teleop', root + 'config-sync/requests', root + 'operations'])
         for path in ACLS:
             with self.subTest(acl=path.name):
                 acl = grants(path)
                 self.assertEqual(set(subscribed), topics(acl, 'hsmibot-robot', 'read'), 'a denied SUBACK keeps FULL never ready')
                 self.assertEqual(set(subscribed), topics(acl, 'hsmibot-backend-active', 'write'))
                 self.assertEqual({transport.topics['COMMAND_ACK'], transport.topics['STEP_RESULT'],
-                                  transport.topics['TELEOP_ACK']},
+                                  transport.topics['TELEOP_ACK'], transport.topics['OPERATION_ACK']},
                                  topics(acl, 'hsmibot-robot', 'write'))
+                self.assertIn(transport.topics['OPERATION_ACK'], topics(acl, 'hsmibot-backend-active', 'read'))
         # A Backend Sync Now notification on the granted topic reaches the sync queue, not the command queue.
         transport.on_message(self.client, None, SimpleNamespace(topic=root + 'config-sync/requests', qos=1, retain=False,
                                                                 payload=b'{"type":"CONFIG_SYNC_REQUEST"}', mid=7))

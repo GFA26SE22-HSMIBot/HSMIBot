@@ -408,7 +408,7 @@ class SubscriptionTests(unittest.TestCase):
     def test_only_full_profile_subscribes_to_cancels(self):
         self.assertEqual(MqttTransport.SUBSCRIPTIONS, ('COMMAND', 'RESULT_ACK'))
         self.assertEqual(FullMqttTransport.SUBSCRIPTIONS,
-                         ('COMMAND', 'RESULT_ACK', 'CANCEL', 'TELEOP', 'CONFIG_SYNC'))
+                         ('COMMAND', 'RESULT_ACK', 'CANCEL', 'TELEOP', 'CONFIG_SYNC', 'OPERATION'))
 
     def test_cancel_delivery_needs_no_message_expiry_property(self):
         transport = FullMqttTransport.__new__(FullMqttTransport)
@@ -425,6 +425,8 @@ class SubscriptionTests(unittest.TestCase):
         self.assertFalse(transport.ready)
         client.disconnect.assert_called_once()
         transport.on_subscribe(client, None, 7, granted + [SimpleNamespace(value=1)] * 3, None)
+        self.assertFalse(transport.ready, 'a broker that denies or omits operations keeps FULL not ready')
+        transport.on_subscribe(client, None, 7, granted + [SimpleNamespace(value=1)] * 4, None)
         self.assertTrue(transport.ready)
 
 
