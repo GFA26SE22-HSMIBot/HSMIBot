@@ -35,6 +35,14 @@ TOPICS = (
     ('FACE_DETECTION', '/robot_agent/vision/face_detections', 'std_msgs/msg/String'),
     ('FACE_RECOGNITION', '/robot_agent/vision/face_recognition', 'std_msgs/msg/String'),
 )
+# LiDAR-only diagnostic probes /scan_raw alone. RF2O and EKF still start with the LiDAR in the
+# launch file, but they are deliberately NOT probed, so their errors cannot abort the measurement.
+LIDAR_ONLY_TOPICS = tuple(row for row in TOPICS if row[0] == 'LIDAR')
+SCAN_REPORT_SOURCE = '/home/ubuntu/ros2_ws/src/bringup/scripts/lidar_only_scan_report.py'
+SCAN_SAMPLES = 10
+SCAN_TIMEOUT = 40
+SCAN_FIELDS = ('rays', 'valid', 'angle_increment', 'angle_min', 'angle_max',
+               'range_min', 'range_max')
 
 class Refused(Exception):
     pass
@@ -199,9 +207,62 @@ def wait_only_agent_command():
                          'import main; main()"')
 
 
-def up(authorized=False, with_wait_agent=False):
+def summarize_scans(rows):
+    """Report measured LiDAR fields as sampled. Fail closed on a short or malformed sample set."""
+    if type(rows) is not list or len(rows) != SCAN_SAMPLES:
+        raise Refused('LIDAR_SCAN_SAMPLE_INCOMPLETE')
+    for row in rows:
+        if type(row) is not dict or set(row) != set(SCAN_FIELDS):
+            raise Refused('LIDAR_SCAN_FIELDS_UNRECOGNISED')
+        if type(row['rays']) is not int or type(row['valid']) is not int:
+            raise Refused('LIDAR_SCAN_FIELDS_UNRECOGNISED')
+        if any(type(row[field]) not in (int, float) for field in SCAN_FIELDS[2:]):
+            raise Refused('LIDAR_SCAN_FIELDS_UNRECOGNISED')
+        if row['rays'] <= 0 or not 0 <= row['valid'] <= row['rays']:
+            raise Refused('LIDAR_SCAN_COUNTS_IMPLAUSIBLE')
+
+    def measured(field, template='%.6g'):
+        low, high = min(r[field] for r in rows), max(r[field] for r in rows)
+        return template % low if low == high else (template + '..' + template) % (low, high)
+
+    ratios = [row['valid'] / row['rays'] for row in rows]
+    return ['LIDAR_ONLY_SCANS=%d; TOPIC=%s' % (SCAN_SAMPLES, LIDAR_ONLY_TOPICS[0][1]),
+            'LIDAR_ONLY_RAYS=%s' % measured('rays', '%d'),
+            'LIDAR_ONLY_VALID_RATIO=min=%.4f mean=%.4f max=%.4f'
+            % (min(ratios), sum(ratios) / len(ratios), max(ratios)),
+            'LIDAR_ONLY_ANGLE_INCREMENT=%s' % measured('angle_increment'),
+            'LIDAR_ONLY_ANGLE_MIN=%s; LIDAR_ONLY_ANGLE_MAX=%s'
+            % (measured('angle_min'), measured('angle_max')),
+            'LIDAR_ONLY_RANGE_MIN=%s; LIDAR_ONLY_RANGE_MAX=%s'
+            % (measured('range_min'), measured('range_max'))]
+
+
+def collect_scans(child):
+    """Sample /scan_raw read-only inside the owned container; no data is written back."""
+    if child.poll() is not None:
+        raise Refused('STATIONARY_LAUNCH_EXITED')
+    command = shell_command('test -r ' + SCAN_REPORT_SOURCE +
+                            ' && exec python3 -B ' + SCAN_REPORT_SOURCE)
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=SCAN_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Refused('LIDAR_SCAN_SAMPLING_TIMEOUT') from None
+    payload = next((line[len('SCAN_JSON='):] for line in result.stdout.splitlines()
+                    if line.startswith('SCAN_JSON=')), None)
+    if payload is None:
+        raise Refused('LIDAR_SCAN_REPORT_UNAVAILABLE')
+    try:
+        rows = json.loads(payload)
+    except ValueError:
+        raise Refused('LIDAR_SCAN_REPORT_UNPARSEABLE') from None
+    return summarize_scans(rows)
+
+
+def up(authorized=False, with_wait_agent=False, lidar_only=False):
     if not authorized:
         raise Refused('EXPLICIT_NON_MOTION_HARDWARE_OPT_IN_REQUIRED')
+    if lidar_only and with_wait_agent:
+        raise Refused('LIDAR_ONLY_EXCLUDES_WAIT_ONLY_AGENT')
     setup_dir()
     with LOCK.open('a+') as lock:
         try:
@@ -223,9 +284,10 @@ def up(authorized=False, with_wait_agent=False):
             if docker('inspect', '-f', '{{.Id}}', CONTAINER) != original_id:
                 raise Refused('CONTAINER_ID_CHANGED')
             write_owner(original_id)
+            arguments = (' lidar:=true camera:=false vision:=false' if lidar_only
+                         else ' lidar:=true camera:=true vision:=true')
             cmd = shell_command('test -r ' + LAUNCH + ' && '
-                                'exec ros2 launch ' + LAUNCH +
-                                ' lidar:=true camera:=true vision:=true')
+                                'exec ros2 launch ' + LAUNCH + arguments)
             with LOG.open('w') as log:
                 child = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
                 stop = False
@@ -234,12 +296,20 @@ def up(authorized=False, with_wait_agent=False):
                     stop = True
                 signal.signal(signal.SIGTERM, request_stop)
                 signal.signal(signal.SIGINT, request_stop)
-                print('STARTING_SENSOR_AND_VISION_LAUNCH; LOG=%s' % LOG, flush=True)
+                print('STARTING_%s_LAUNCH; LOG=%s'
+                      % ('LIDAR_ONLY' if lidar_only else 'SENSOR_AND_VISION', LOG), flush=True)
                 # Health probes run sequentially; user can stop via 'down' or Ctrl-C.
-                for name, topic, msg_type in TOPICS:
+                for name, topic, msg_type in (LIDAR_ONLY_TOPICS if lidar_only else TOPICS):
                     if stop:
                         raise Refused('OPERATOR_REQUESTED_STOP')
                     wait_probe(name, topic, msg_type, child)
+                if lidar_only:
+                    if stop:
+                        raise Refused('OPERATOR_REQUESTED_STOP')
+                    for line in collect_scans(child):
+                        print(line, flush=True)
+                    print('LIDAR_ONLY_DIAGNOSTIC=PASS; CAMERA=NOT_STARTED; VISION=NOT_STARTED; '
+                          'RF2O_EKF=NOT_PROBED', flush=True)
                 if with_wait_agent:
                     with WAIT_AGENT_LOG.open('w') as agent_log:
                         agent = subprocess.Popen(wait_only_agent_command(),
@@ -303,6 +373,9 @@ def main(argv=None):
                        help='Acknowledge live LiDAR rotation, camera USB and AI workload')
     child.add_argument('--with-wait-only-agent', action='store_true',
                        help='Explicitly start source WAIT-only test Agent; no Gateway, no standard Agent')
+    child.add_argument('--lidar-only', action='store_true',
+                       help='Diagnostic: LiDAR only (camera/vision off), probe /scan_raw alone, '
+                            'then sample %d scans read-only' % SCAN_SAMPLES)
     sub.add_parser('status', help='Read owner state; never imply motion or Backend readiness')
     sub.add_parser('down', help='Request shutdown from current verified owner; never stop Docker directly')
     args = parser.parse_args(argv)
@@ -311,7 +384,7 @@ def main(argv=None):
             return status()
         if args.command == 'down':
             return down()
-        return up(args.allow_non_motion_hardware, args.with_wait_only_agent)
+        return up(args.allow_non_motion_hardware, args.with_wait_only_agent, args.lidar_only)
     except Refused as exc:
         print('STATIONARY_BLOCKED: %s' % exc, file=sys.stderr)
         return 2

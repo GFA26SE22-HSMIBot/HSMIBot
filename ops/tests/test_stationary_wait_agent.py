@@ -69,12 +69,12 @@ class StationaryWaitAgentTests(unittest.TestCase):
     def test_opt_in_argument_routes_correctly(self):
         with mock.patch.object(sr, 'up', return_value=0) as up:
             self.assertEqual(sr.main(['up', '--allow-non-motion-hardware', '--with-wait-only-agent']), 0)
-            up.assert_called_once_with(True, True)
+            up.assert_called_once_with(True, True, False)
 
     def test_unchanged_default_no_agent(self):
         with mock.patch.object(sr, 'up', return_value=0) as up:
             self.assertEqual(sr.main(['up', '--allow-non-motion-hardware']), 0)
-            up.assert_called_once_with(True, False)
+            up.assert_called_once_with(True, False, False)
 
     def test_still_blocked_without_hardware_opt_in(self):
         with mock.patch.object(sr, 'docker') as docker:
