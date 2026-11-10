@@ -1,0 +1,19 @@
+[Unit]
+Description=HSMIBot Mapping Studio Mode Manager (NAVIGATION/MAPPING switch, saved maps, Apply Map)
+Wants=docker.service
+After=docker.service hsmibot-robot.service
+
+[Service]
+Type=simple
+# Same unprivileged user as hsmibot-robot.service (docker group only); no sudo, no new privileges.
+User=@USER@
+EnvironmentFile=-/etc/hsmibot-full/bringup.env
+WorkingDirectory=@REPO@/ops
+ExecStart=/usr/bin/python3 -B -m robot_ops.mode_manager run
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

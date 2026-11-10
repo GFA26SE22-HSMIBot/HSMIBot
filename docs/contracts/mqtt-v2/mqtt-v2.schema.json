@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:hsmibot:mqtt:v2",
-  "title": "HSMIBot single robot MQTT v2: WAIT, MOVE_TO_POINT, PATROL_ZONE, READ_ENVIRONMENT, ANALYZE_VISION, PLAY_AUDIO and CAPTURE_MEDIA commands (sent together as one WORKFLOW per Mission), CANCEL, TELEMETRY (optional Nav2 plan), OPERATION/OPERATION_ACK (initial pose, localization confirmation) and TELEMETRY localization",
+  "title": "HSMIBot single robot MQTT v2: WAIT, MOVE_TO_POINT, PATROL_ZONE, READ_ENVIRONMENT, ANALYZE_VISION, PLAY_AUDIO and CAPTURE_MEDIA commands (sent together as one WORKFLOW per Mission), CANCEL, TELEMETRY (optional Nav2 plan), OPERATION/OPERATION_ACK (initial pose, localization confirmation, Mapping Studio mode and map requests) and TELEMETRY localization and mode",
   "oneOf": [
     {
       "type": "object",
@@ -1716,6 +1716,83 @@
               }
             }
           ]
+        },
+        "mode": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "mode",
+                "state",
+                "activeMap",
+                "previousMap",
+                "maps",
+                "lastRequestId",
+                "lastResult",
+                "ageMs"
+              ],
+              "properties": {
+                "mode": {
+                  "enum": [
+                    "NAVIGATION",
+                    "MAPPING"
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "ACTIVE",
+                    "SWITCHING",
+                    "FAILED"
+                  ]
+                },
+                "activeMap": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+                },
+                "previousMap": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+                },
+                "maps": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+                  }
+                },
+                "lastRequestId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "lastResult": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[A-Z0-9_]{1,80}$"
+                },
+                "ageMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 60000
+                }
+              }
+            }
+          ]
         }
       }
     },
@@ -2184,6 +2261,113 @@
         "robotId",
         "requestId",
         "operation",
+        "sentAt",
+        "expiresAt",
+        "params"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "OPERATION"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "operation": {
+          "enum": [
+            "START_MAPPING",
+            "STOP_MAPPING",
+            "ROLLBACK_MAP"
+          ]
+        },
+        "sentAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 0
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "requestId",
+        "operation",
+        "sentAt",
+        "expiresAt",
+        "params"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "OPERATION"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "operation": {
+          "enum": [
+            "SAVE_MAP",
+            "APPLY_MAP"
+          ]
+        },
+        "sentAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{2,47}$"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "requestId",
+        "operation",
         "accepted",
         "status",
         "observedAt"
@@ -2206,7 +2390,12 @@
         "operation": {
           "enum": [
             "SET_INITIAL_POSE",
-            "CONFIRM_LOCALIZATION"
+            "CONFIRM_LOCALIZATION",
+            "START_MAPPING",
+            "STOP_MAPPING",
+            "SAVE_MAP",
+            "APPLY_MAP",
+            "ROLLBACK_MAP"
           ]
         },
         "accepted": {

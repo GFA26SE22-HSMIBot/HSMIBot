@@ -7,7 +7,9 @@ Power on → the robot starts everything and waits, stationary, for Backend Miss
 | ROS container, device aliases, `hsmibot_full.launch.py` (sensors, camera + Vision Worker, Nav2 with AMCL seeded at START, RRC, motor bridge, effects agent) | `hsmibot-robot.service` (systemd, enabled) | RRC/bridge exit → whole launch stops → systemd restarts it (10 s, max 5 per 10 min) |
 | FULL Gateway `hsmibot-full-gateway`, telemetry `hsmibot-robot-telemetry` | Docker `--restart unless-stopped` | Docker restarts them; they wait for the ROS graph |
 
-The official map is **`map_apartment_20261104`**, pinned by `active-map.json` and its YAML/image hashes.
+The official (default) map is **`map_apartment_20261104`**, pinned by `active-map.json` and its YAML/image hashes;
+FULL follows whatever map that registry pins, which changes only through the Mapping Studio Apply Map / Rollback
+flow below.
 The startup sequence is unchanged: ROS/sensors/LiDAR/odometry/EKF, Nav2/AMCL, camera/Vision,
 Arduino sensors, effects Agent, MQTT Gateway and motor bridge/watchdog. Nothing in the
 bring-up sends a navigation goal or motor lease. Motion additionally requires **verified
@@ -157,6 +159,73 @@ thresholds (equality is UNKNOWN). Upper map bounds are exclusive, with conservat
 numerically indistinguishable outer edges. Only P2/P5 PGM trinary maps are supported for this MVP.
 Checking a FREE centre point is **not** verification of footprint, obstacle clearance, floor marking,
 sensor calibration or physical localization. Those remain live acceptance items.
+
+## Mapping Studio (T06)
+
+Source only; nothing below has been run on the Pi. Design, file shapes and limitations:
+[docs/mapping-studio-t06-design.md](../../docs/mapping-studio-t06-design.md); wire contract:
+[mapping-studio-v1](../../docs/contracts/mapping-studio-v1.md). Without `/var/lib/hsmibot-mode/mode` the robot
+boots FULL navigation exactly as before; without a Mode Manager every mapping operation answers
+`MODE_MANAGER_UNAVAILABLE`.
+
+### Deployment (once, after approval)
+
+```bash
+cd /home/hsmibot/GFA26SE22-HSMIBot            # updated checkout with this change
+sudo ops/bringup/install.sh --user hsmibot    # also: /var/lib/hsmibot-mode + hsmibot-mode-manager.service (enabled)
+# install.sh creates (HSMIBOT_MODE_DIR may override the path; use the same value in bringup.env):
+#   /var/lib/hsmibot-mode               hsmibot:hsmibot 0755  (mode, status.json written by the host user)
+#   /var/lib/hsmibot-mode/requests      10001:hsmibot   0770  (Gateway writes, Mode Manager deletes)
+#   /var/lib/hsmibot-mode/pending-maps  10001:hsmibot   0770
+robot-down
+ops/bringup/hsmibot-containers.sh create      # mounts the mode dir rw (Gateway) / ro (telemetry) at the same path
+sudo systemctl start hsmibot-mode-manager.service
+robot-up && sleep 45 && robot-status          # new 'mode' row; expect NAVIGATION
+python3 -m robot_ops.mode_manager status      # from ops/: read-only status (no writes)
+```
+
+The Mode Manager runs as the same user as `hsmibot-robot.service` (docker group, no sudo) and only runs
+`hsmibot-stop-launch.sh`, `hsmibot-containers.sh restart-gateway` and `hsmibot-launch-probe.sh`. If the
+telemetry config moves the directory, set `mode_status_path` in `telemetry.json` (default
+`/var/lib/hsmibot-mode/status.json`; `null` disables the TELEMETRY `mode` key). Preview/saved-map uploads reuse
+the optional `config-sync.env` HTTPS settings (`HSMIBOT_BACKEND_URL`, `HSMIBOT_CONFIG_ROBOT_ID`, gateway key); without
+them nothing is uploaded and mapping still works locally.
+
+### Rollout order
+
+1. Robot Gateway image/containers with the new schema and operations (older Backends never send them).
+2. Backend with the Mapping Studio API, then FE.
+3. Install/start the Mode Manager last; until then the Backend sees no `mode` key (NAVIGATION).
+Rollback: `sudo systemctl disable --now hsmibot-mode-manager.service`, write `NAVIGATION` (or delete
+`/var/lib/hsmibot-mode/mode`) as the host user, `robot-down && robot-up`.
+
+### Operator runbook: build and apply a map
+
+Keep the usual physical stop method at hand; mapping drives the robot only through Backend Teleop with the
+same lease, smoother, collision monitor, motor bridge and RRC watchdog as FULL.
+
+1. Robot idle (no Mission, Direct Goal or Teleop). Web: **Start Mapping** → `MODE_CHANGE_REQUESTED`; telemetry
+   `mode` goes `SWITCHING` → `MAPPING/ACTIVE` (`MODE_ACTIVE`, ~45 s). Missions, Initial Pose and Confirm are
+   refused while mapping. `robot-status` shows FAIL for AMCL/Nav2 rows by design.
+2. Drive slowly with Teleop (≤ `HSMIBOT_MAX_LINEAR_SPEED`), closing loops; watch the live preview.
+3. **Save Map** with a new name (`^[a-z][a-z0-9_]{2,47}$`) → `MAP_SAVED`; the files land read-only in
+   `ros2_ws/src/slam/maps/`. An existing name is never overwritten (`MAP_EXISTS`).
+4. **Stop Mapping** (unsaved progress is discarded) → back to `NAVIGATION/ACTIVE` on the current map, or go
+   straight to step 5.
+5. **Apply Map** `<name>` → `MAP_APPLIED`: the previous registry is kept as `active-map.previous.json`, START is
+   moved to `start-pose.json.<oldmap>.bak`, the ROS launch and the Gateway restart. Localization is
+   `START_POSE_UNCONFIGURED / UNVERIFIED`.
+6. In Backend, promote the saved bundle (or import the map) so the House Map matches (else `MAP_MISMATCH`).
+7. Put the robot at its new physical START, **Initial Pose** with *Save as START* →
+   `INITIAL_POSE_PUBLISHED_START_SAVE_REQUESTED` then `START_SAVED`; check scan/map alignment; **Confirm
+   localization**. Only then run Missions.
+8. Wrong map? **Rollback Map** → `MAP_ROLLED_BACK`: previous registry and that map's START backup are restored;
+   localization must again be physically checked and confirmed.
+
+Failure: `SWITCH_FAILED` means the expected launch was not observed within 240 s. Check
+`journalctl -u hsmibot-mode-manager -u hsmibot-robot`; after repeated switches clear the systemd start limit with
+`sudo systemctl reset-failed hsmibot-robot.service` and `robot-up`. A new request may be sent once the state is
+not `SWITCHING`.
 
 ## Offline regression
 

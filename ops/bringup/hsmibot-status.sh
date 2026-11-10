@@ -9,6 +9,8 @@ row() { printf '%-22s %-5s %s\n' "$1" "$2" "$3"; [ "$2" = OK ] || FAILED=1; }
 
 state=$(systemctl is-active hsmibot-robot.service 2>/dev/null || true)
 row service "$([ "$state" = active ] && echo OK || echo FAIL)" "hsmibot-robot.service $state"
+# Informational: MAPPING has no AMCL/Nav2, so those rows below FAIL by design while mapping.
+row mode OK "$([ "$(mode_launch)" = "$MAPPING_LAUNCH" ] && echo MAPPING || echo NAVIGATION) (launch selected by $MODE_DIR/mode)"
 
 for name in "$ROS_CONTAINER" "$GATEWAY" "$TELEMETRY"; do
     info=$(docker inspect -f '{{.State.Status}} restart={{.HostConfig.RestartPolicy.Name}} restarts={{.RestartCount}}' "$name" 2>/dev/null || echo missing)

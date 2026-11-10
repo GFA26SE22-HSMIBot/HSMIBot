@@ -76,6 +76,9 @@ class Ros:
     def teleop_tick(self):
         self.teleop_ticks += 1
 
+    def mapping_tick(self):
+        pass
+
     def stop_teleop(self):
         self.teleop_stops += 1
 

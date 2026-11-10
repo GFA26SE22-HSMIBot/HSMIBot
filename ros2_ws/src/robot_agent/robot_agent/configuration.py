@@ -1,7 +1,7 @@
 """Validated manual-sync snapshot (World Model) and the navigation target check.
 
 Backend resolves endpointKey -> pose from its database; Sync Now is not required to
-navigate. A goal only needs to be a FREE cell of the pinned official map. Zones are
+navigate. A goal only needs to be a FREE cell of the hash-pinned registered map. Zones are
 semantic metadata, not Nav2 costmap masks.
 """
 
@@ -15,7 +15,7 @@ import re
 import yaml
 
 from robot_agent.start_pose import (
-    OFFICIAL_MAP, finite, pgm, validate_map_point,
+    REGISTERED_MAP, finite, pgm, validate_map_point,
     workspace_map_root, workspace_nav_root,
 )
 from robot_agent.world_model.models import MapModel, EndpointModel, ZoneModel, WorldPoint
@@ -79,7 +79,8 @@ class LocalMap:
             keys(registry, 'schema_version active_map')
             record = registry['active_map']
             keys(record, 'map_name image_name yaml_sha256 image_sha256')
-            if registry['schema_version'] != '1.0' or record['map_name'] != OFFICIAL_MAP:
+            if (registry['schema_version'] != '1.0' or not isinstance(record['map_name'], str) or
+                    not REGISTERED_MAP.fullmatch(record['map_name'])):
                 raise ValueError()
             for name in ('map_name', 'image_name'):
                 if record[name] != Path(record[name]).name:

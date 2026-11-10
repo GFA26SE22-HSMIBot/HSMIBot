@@ -20,16 +20,16 @@ from robot_mqtt_gateway.config_sync import (RuntimeConfiguration, SyncCoordinato
 FIXTURE = ROOT / 'docs/contracts/config-sync-v1'
 
 @pytest.fixture
-def local(tmp_path_factory, monkeypatch):
+def local(tmp_path_factory):
     # The byte-identical cross-repo fixture was generated from a raster that is no longer the deployed
     # official map; pin a registry to that raster (still in the repo) so these tests exercise sync semantics.
+    # The FULL pin is the hash-verified registered map, so no constant needs patching.
     meta = json.loads((FIXTURE/'snapshot.json').read_bytes())['configuration']['map']
     nav = tmp_path_factory.mktemp('navigation')
     (nav/'config').mkdir()
     (nav/'config/active-map.json').write_text(json.dumps(dict(schema_version='1.0', active_map=dict(
         map_name=meta['mapKey']+'.yaml', image_name=meta['mapKey']+'.pgm',
         yaml_sha256=meta['yamlSha256'], image_sha256=meta['imageSha256']))))
-    monkeypatch.setattr('robot_agent.configuration.OFFICIAL_MAP', meta['mapKey']+'.yaml')
     return LocalMap(nav, ROOT/'ros2_ws/src/slam/maps')
 
 def test_deployed_official_map_rejects_a_snapshot_for_another_map():
@@ -37,6 +37,18 @@ def test_deployed_official_map_rejects_a_snapshot_for_another_map():
     deployed=LocalMap(ROOT/'ros2_ws/src/navigation', ROOT/'ros2_ws/src/slam/maps')
     assert deployed.record['map_name']!=json.loads(raw)['configuration']['map']['mapKey']+'.yaml'
     with pytest.raises(ConfigurationError,match='MAP_MISMATCH'):AppliedConfiguration(raw,pending(req,9),deployed)
+
+def test_registered_map_pin_rejects_bad_names_and_hash_mismatch(tmp_path):
+    record=json.loads((ROOT/'ros2_ws/src/navigation/config/active-map.json').read_text())['active_map']
+    (tmp_path/'config').mkdir()
+    def pin(**changes):
+        (tmp_path/'config/active-map.json').write_text(json.dumps(dict(schema_version='1.0',active_map=dict(record,**changes))))
+    pin()
+    assert LocalMap(tmp_path, ROOT/'ros2_ws/src/slam/maps').record==record
+    for change in (dict(map_name='../'+record['map_name']),dict(map_name='map.yml'),dict(map_name=7),
+                   dict(yaml_sha256='0'*64),dict(image_sha256='0'*64)):
+        pin(**change)
+        with pytest.raises(ConfigurationError,match='MAP_MISMATCH'):LocalMap(tmp_path, ROOT/'ros2_ws/src/slam/maps')
 
 def document(version=8, change=None):
     data = json.loads((FIXTURE/'snapshot.json').read_bytes())

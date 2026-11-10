@@ -37,7 +37,11 @@ def topics(prefix):
 
 
 # docs/contracts/navigation-ops-v1.md section 2: one short-lived, non-motion localization operation.
-OPERATIONS = ('SET_INITIAL_POSE', 'CONFIRM_LOCALIZATION')
+LOCALIZATION_OPERATIONS = ('SET_INITIAL_POSE', 'CONFIRM_LOCALIZATION')
+# docs/contracts/mapping-studio-v1.md section 2: host requests to the Mode Manager; never motion.
+MAPPING_OPERATIONS = ('START_MAPPING', 'STOP_MAPPING', 'SAVE_MAP', 'APPLY_MAP', 'ROLLBACK_MAP')
+OPERATIONS = LOCALIZATION_OPERATIONS + MAPPING_OPERATIONS
+MAPPING_NAME = re.compile(r'[a-z][a-z0-9_]{2,47}')
 OPERATION_MAX_WINDOW_SECONDS = Decimal(10)
 REQUEST_ID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 MAP_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
@@ -93,6 +97,10 @@ def validate_operation(value, now):
     params = value['params']
     if value['operation'] == 'SET_INITIAL_POSE':
         valid = _initial_pose_params(params)
+    elif value['operation'] in ('SAVE_MAP', 'APPLY_MAP'):
+        valid = isinstance(params, dict) and set(params) == {'name'} and isinstance(params['name'], str)
+        if valid and not MAPPING_NAME.fullmatch(params['name']):
+            raise Rejected('MAP_NAME_INVALID')
     else:
         valid = isinstance(params, dict) and not params
     if not valid:

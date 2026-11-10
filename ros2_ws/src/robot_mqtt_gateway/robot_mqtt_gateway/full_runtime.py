@@ -71,8 +71,16 @@ def run(config, authority):
                 maybe_seed_snapshot(configuration)
             except Exception as exc:
                 print('SIM_CONFIG_SEED_FAILED: %s' % exc, flush=True)
+        from robot_mqtt_gateway.mapping import MappingSupport
+        try:
+            # Mapping preview / saved-bundle uploads reuse the config-sync HTTPS settings; none -> no upload.
+            settings = Settings.from_env()
+            mapping_client = None if settings is None else BackendClient(settings)
+        except Exception:
+            mapping_client = None
+        mapping = MappingSupport(client=mapping_client)
         ros = FullRos(node, String, adapter, configuration=configuration, twist_type=Twist,
-                      pose_type=PoseWithCovarianceStamped, empty_type=Empty)
+                      pose_type=PoseWithCovarianceStamped, empty_type=Empty, mapping=mapping)
         engine = FullEngine(config, journal, transport, ros, authority)
         if isinstance(configuration, RuntimeConfiguration):
             try:
@@ -88,9 +96,10 @@ def run(config, authority):
                 sync.tick()
         node.create_timer(0.05, tick)
         def report():
-            print('FULL_NAVIGATION graph_ready=%s mqtt_ready=%s active=%s faulted=%s localization_ready=%s config_version=%s config_sync_error=%s' %
+            print('FULL_NAVIGATION graph_ready=%s mqtt_ready=%s active=%s faulted=%s localization_ready=%s config_version=%s config_sync_error=%s mode=%s' %
                   (ros.graph_ready(), transport.ready, ros.active is not None, ros.faulted,
-                   ros.localization.ready(), configuration.applied_version, (None if sync is None else sync.last_error) or getattr(configuration, 'startup_error', None)), flush=True)
+                   ros.localization.ready(), configuration.applied_version, (None if sync is None else sync.last_error) or getattr(configuration, 'startup_error', None),
+                   mapping.mode()), flush=True)
         node.create_timer(2.0, report)
         transport.start()
         while rclpy.ok():

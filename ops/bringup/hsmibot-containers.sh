@@ -2,6 +2,7 @@
 # FULL Gateway and telemetry containers (restart unless-stopped, so they come back after a reboot).
 #   hsmibot-containers.sh create   # (re)create both from $FULL_DIR / $TELEMETRY_DIR; refuses if running
 #   hsmibot-containers.sh start|stop
+#   hsmibot-containers.sh restart-gateway   # Mode Manager after Apply Map / Rollback (Gateway only)
 set -euo pipefail
 . "$(dirname "$(readlink -f "$0")")/common.sh"
 
@@ -40,6 +41,14 @@ create() {
             CONFIG_SYNC+=(-v "$FULL_DIR/gateway-key:/run/mqtt/gateway-key:ro")
         fi
     fi
+    # Optional Mapping Studio mode directory (README "Mapping Studio"): the Gateway writes only its requests/ and
+    # pending-maps/ subdirectories (host permissions), telemetry only reads status.json. Same path inside.
+    MODE=()
+    TELEMETRY_MODE=()
+    if [ -d "$MODE_DIR" ]; then
+        MODE=(-e "HSMIBOT_MODE_DIR=$MODE_DIR" -v "$MODE_DIR:$MODE_DIR")
+        TELEMETRY_MODE=(-v "$MODE_DIR:$MODE_DIR:ro")
+    fi
     docker rm "$GATEWAY" "$TELEMETRY" >/dev/null 2>&1 || true
 
     docker create --name "$GATEWAY" "${HARDENED[@]}" --user 10001:10001 --workdir /home/ubuntu "${DDS[@]}" "${CONFIG_SYNC[@]}" \
@@ -50,14 +59,14 @@ create() {
         -v "$REPO/ros2_ws/src/robot_mqtt_gateway:/opt/full-src/robot_mqtt_gateway:ro" \
         -v "$REPO/ros2_ws/src/navigation/config:/home/ubuntu/ros2_ws/src/navigation/config:ro" \
         -v "$REPO/ros2_ws/src/slam/maps:/home/ubuntu/ros2_ws/src/slam/maps:ro" \
-        -v "$JOURNAL_DIR:/var/lib/hsmibot-mqtt" \
+        -v "$JOURNAL_DIR:/var/lib/hsmibot-mqtt" "${MODE[@]}" \
         "$GATEWAY_IMAGE" -lc "source /opt/ros/humble/setup.bash && exec python3 -B -m robot_mqtt_gateway.full_runtime --config /run/mqtt/gateway.full.json --run-full-navigation" >/dev/null
 
     docker create --name "$TELEMETRY" --workdir /home/ubuntu "${HARDENED[@]}" --user 1000:1000 "${DDS[@]}" \
         -e PYTHONPATH=/opt/full-src/robot_mqtt_gateway \
         -v "$REPO/ros2_ws/src/robot_mqtt_gateway:/opt/full-src/robot_mqtt_gateway:ro" \
         -v "$TELEMETRY_DIR/telemetry.json:/run/mqtt/telemetry.json:ro" \
-        -v "$TELEMETRY_DIR/password:/run/mqtt/telemetry-password:ro" \
+        -v "$TELEMETRY_DIR/password:/run/mqtt/telemetry-password:ro" "${TELEMETRY_MODE[@]}" \
         "$GATEWAY_IMAGE" -lc "source /opt/ros/humble/setup.bash && python3 -B -m robot_mqtt_gateway.telemetry --config /run/mqtt/telemetry.json --check-config && exec python3 -B -m robot_mqtt_gateway.telemetry --config /run/mqtt/telemetry.json --run" >/dev/null
     echo "created $GATEWAY $TELEMETRY (restart unless-stopped)"
 }
@@ -66,5 +75,6 @@ case "${1:-}" in
     create) create ;;
     start) docker start "$GATEWAY" "$TELEMETRY" >/dev/null && echo "started $GATEWAY $TELEMETRY" ;;
     stop) docker stop -t 15 "$GATEWAY" "$TELEMETRY" >/dev/null 2>&1 || true; echo "stopped $GATEWAY $TELEMETRY" ;;
-    *) echo "usage: $0 create|start|stop" >&2; exit 64 ;;
+    restart-gateway) docker restart -t 15 "$GATEWAY" >/dev/null && echo "restarted $GATEWAY" ;;
+    *) echo "usage: $0 create|start|stop|restart-gateway" >&2; exit 64 ;;
 esac

@@ -37,6 +37,14 @@ CONFIRM_SIGMA_XY = 0.30
 CONFIRM_SIGMA_YAW = 0.35
 SAVED_START_KEY = 'FE_INITIAL_POSE'
 MAP_TOLERANCE = 1e-6
+# Graphs FULL never accepts, in either mode.
+LEGACY_FORBIDDEN = {'robot_mqtt_gateway', 'robot_agent', 'robot_agent_node', 'robot_agent_wait_only_test',
+                    'odom_publisher', 'controller'}
+# MAPPING (hsmibot_mapping.launch.py): SLAM and the FULL safety chain, no localization or navigation server.
+MAPPING_REQUIRED = ('slam_toolbox', 'velocity_smoother', 'collision_monitor', 'minimal_motor_bridge',
+                    'ros_robot_controller', 'robot_mqtt_gateway_full')
+MAPPING_FORBIDDEN = LEGACY_FORBIDDEN | {'amcl', 'map_server', 'bt_navigator', 'controller_server', 'planner_server',
+                                       'behavior_server', 'sim_motor_bridge', 'sim_rrc'}
 
 
 def owner(node, topic, name, subscriptions=False):
@@ -68,7 +76,7 @@ class Patrol:
 
 class FullRos:
     def __init__(self, node, string_type, adapter, localization=None, configuration=None, twist_type=None,
-                 pose_type=None, empty_type=None, local_map=None):
+                 pose_type=None, empty_type=None, local_map=None, mapping=None):
         self.node, self.string_type = node, string_type
         self.execution = NavigationExecution(adapter)
         self.active = None
@@ -114,6 +122,11 @@ class FullRos:
                              if pose_type is not None else None)
         self.nomotion = (node.create_client(empty_type, NOMOTION_SERVICE)
                          if empty_type is not None else None)
+        if mapping is None:
+            # No Mode Manager status (or no mode directory) is NAVIGATION exactly as before.
+            from robot_mqtt_gateway.mapping import MappingSupport
+            mapping = MappingSupport()
+        self.mapping = mapping
 
     @property
     def faulted(self):
@@ -148,8 +161,9 @@ class FullRos:
             self.effect_result = value
 
     def ready(self):
-        # No Sync Now store is required: the goal itself is checked against the official map at admission.
-        return (not self.faulted and not self.configuration.syncing
+        # No Sync Now store is required: the goal itself is checked against the registered map at admission.
+        # Never in MAPPING or while the Mode Manager switches the launch.
+        return (self.mapping.navigation_allowed() and not self.faulted and not self.configuration.syncing
                 and self.graph_ready() and self.localization.ready() is True)
 
     def effects_ready(self):
@@ -240,6 +254,44 @@ class FullRos:
         except Exception:
             return False
 
+    def mapping_graph_ready(self):
+        """The MAPPING graph: SLAM plus the same FULL motor chain, the Gateway as the only velocity source."""
+        if execution_mode() == 'simulation':
+            return False
+        try:
+            nodes = self.node.get_node_names_and_namespaces()
+            if any(nodes.count((name, '/')) != 1 for name in MAPPING_REQUIRED):
+                return False
+            if any(name in MAPPING_FORBIDDEN for name, _namespace in nodes):
+                return False
+            if (self.node.get_publishers_info_by_topic('/robot_agent/step_request') or
+                    self.node.get_subscriptions_info_by_topic('/robot_agent/step_request')):
+                return False
+            checks = (
+                ('/full/execution_lease', 'robot_mqtt_gateway_full', False),
+                ('/full/execution_lease', 'minimal_motor_bridge', True),
+                ('/full/cmd_vel_nav', 'robot_mqtt_gateway_full', False),
+                ('/full/cmd_vel_nav', 'velocity_smoother', True),
+                ('/full/cmd_vel_smoothed', 'velocity_smoother', False),
+                ('/full/cmd_vel_smoothed', 'collision_monitor', True),
+                ('/full/cmd_vel_safe', 'collision_monitor', False),
+                ('/full/cmd_vel_safe', 'minimal_motor_bridge', True),
+                ('/full/set_motor', 'minimal_motor_bridge', False),
+                ('/full/set_motor', 'ros_robot_controller', True),
+                ('/full/motor_status', 'minimal_motor_bridge', False),
+            )
+            if not all(owner(self.node, *check) for check in checks):
+                return False
+            return (self.status.get('faulted') is False and
+                    self.status.get('graph_ready') is True and
+                    time.monotonic() < self.status.get('deadline', 0))
+        except Exception:
+            return False
+
+    def teleop_graph_ready(self):
+        """Teleop is checked against the graph of the declared mode; the other graph never qualifies."""
+        return self.mapping_graph_ready() if self.mapping.mode() == 'MAPPING' else self.graph_ready()
+
     def dispatch(self, value):
         with self.configuration.gate:
             self._dispatch(value)
@@ -276,7 +328,7 @@ class FullRos:
             raise Rejected('NAVIGATION_ACTIVE')
         if (self.teleop_velocity is None or self.max_linear_speed == 0.0 or
                 abs(linear) > self.max_linear_speed or abs(angular) > 0.5 or
-                not self.graph_ready()):
+                not self.teleop_graph_ready()):
             raise Rejected('TELEOP_NOT_READY')
         session, sequence = value['sessionId'], value['sequence']
         if self.teleop_session is not None and self.teleop_session != session and now < self.teleop_expiry:
@@ -575,11 +627,13 @@ class FullRos:
         except Exception:
             pass
 
-    def set_initial_pose(self, params, save_as_start):
-        """Publish one /initialpose on the active official map; localization stays UNVERIFIED until confirmed."""
+    def set_initial_pose(self, params, save_as_start, request_id=None):
+        """Publish one /initialpose on the registered map; localization stays UNVERIFIED until confirmed."""
         with self.configuration.gate:
             if self.configuration.syncing or self.active is not None or not self.idle():
                 raise Rejected('ROBOT_BUSY')
+            if not self.mapping.navigation_allowed():
+                raise Rejected('MODE_MISMATCH')  # no AMCL while mapping or switching
             if self.initial_pose is None:
                 raise Rejected('NOT_READY')
             local = self._map()
@@ -591,10 +645,12 @@ class FullRos:
                 local.point(x, y, free=True)
             except ConfigurationError:
                 raise Rejected('POSE_NOT_FREE') from None
-            target = None
+            target, host_save = None, False
             if save_as_start:
                 target = self._start_path(local)
-                if target is None:
+                # Without a writable START of its own, the Gateway asks the host Mode Manager (SAVE_START).
+                host_save = target is None and self.mapping.start_save_available()
+                if target is None and not host_save:
                     raise Rejected('START_POSE_SAVE_UNAVAILABLE')
             message = self.pose_type()
             message.header.frame_id = 'map'
@@ -611,6 +667,13 @@ class FullRos:
             # The guard also resets on its own /initialpose subscription; drop READY now, not one callback later.
             self.localization.reset()
             self._request_nomotion()
+            if host_save:
+                try:
+                    self.mapping.enqueue('SAVE_START', dict(x=float(x), y=float(y), yaw=float(yaw)),
+                                         request_id or str(uuid.uuid4()))
+                except Exception:
+                    return 'INITIAL_POSE_PUBLISHED_START_SAVE_FAILED'
+                return 'INITIAL_POSE_PUBLISHED_START_SAVE_REQUESTED'
             if target is None:
                 return 'INITIAL_POSE_PUBLISHED'
             try:
@@ -626,12 +689,24 @@ class FullRos:
             raise Rejected('NOT_READY')
         if self.active is not None or not self.idle():
             raise Rejected('ROBOT_BUSY')
+        if not self.mapping.navigation_allowed():
+            raise Rejected('MODE_MISMATCH')
         code = confirm(CONFIRM_SIGMA_XY, CONFIRM_SIGMA_YAW)
         if code == 'LOCALIZATION_UNCERTAIN':
             self._request_nomotion()
         if code == 'LOCALIZATION_CONFIRMED':
             return code
         raise Rejected(code if code in ('LOCALIZATION_UNCERTAIN', 'LOCALIZATION_EVIDENCE_MISSING') else 'NOT_READY')
+
+    def mapping_operation(self, operation, params, request_id):
+        """START/STOP_MAPPING, SAVE/APPLY/ROLLBACK_MAP: only while idle; a host request, never motion."""
+        with self.configuration.gate:
+            if self.configuration.syncing or self.active is not None or not self.idle():
+                raise Rejected('ROBOT_BUSY')
+            return self.mapping.request(operation, params, request_id)
+
+    def mapping_tick(self):
+        self.mapping.tick(self.node)
 
     def poll(self):
         if self.patrol_result is not None:
@@ -674,4 +749,7 @@ class FullRos:
         try:
             self.localization.close()
         finally:
-            self.execution.close()
+            try:
+                self.execution.close()
+            finally:
+                self.mapping.close()

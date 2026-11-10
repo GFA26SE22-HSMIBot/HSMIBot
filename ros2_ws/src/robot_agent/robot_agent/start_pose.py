@@ -12,7 +12,11 @@ import os
 from pathlib import Path
 import re
 
+# Repository default value of config/active-map.json. FULL pins whatever map that registry names
+# (hash-verified); only the Mode Manager's Apply Map / Rollback flow changes it on the robot.
 OFFICIAL_MAP = 'map_apartment_20261104.yaml'
+# Same pattern as ops/robot_ops/active_map.NAME_RE (that module is host-only, not importable here).
+REGISTERED_MAP = re.compile(r'[a-zA-Z][a-zA-Z0-9_-]{0,63}\.yaml\Z')
 DEFAULT_ROS_ROOT = '/home/ubuntu/ros2_ws'
 NAV_ROOT = Path(DEFAULT_ROS_ROOT) / 'src/navigation'
 MAP_ROOT = Path(DEFAULT_ROS_ROOT) / 'src/slam/maps'
@@ -172,8 +176,8 @@ def configured_start(nav_root=None, map_root=None):
     record = registry['active_map']
     if (not isinstance(record, dict) or
             set(record) != {'map_name', 'image_name', 'yaml_sha256', 'image_sha256'} or
-            record['map_name'] != OFFICIAL_MAP):
-        raise ValueError('START requires the official active map')
+            not isinstance(record['map_name'], str) or not REGISTERED_MAP.fullmatch(record['map_name'])):
+        raise ValueError('START requires the registered active map')
     digest = hashlib.sha256()
     for name, expected in ((record['map_name'], record['yaml_sha256']),
                            (record['image_name'], record['image_sha256'])):

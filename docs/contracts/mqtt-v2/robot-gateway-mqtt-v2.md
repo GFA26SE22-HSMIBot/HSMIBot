@@ -66,7 +66,7 @@ wrong version/robot/type/topic are invalid. JSON null and a missing field are di
 | STEP_RESULT failure | `status:"FAILED"`, `output:null`, `error` nonblank ≤256 code points |
 | RESULT_ACK | `status:"ACCEPTED"` |
 | CANCEL | common fields only |
-| TELEMETRY | `bootId`, `sequence`, `sentAt`, `pose`, `batteryMillivolts`, `navigation`, optional `plan`, `environment`, `localization` (no mission identity) |
+| TELEMETRY | `bootId`, `sequence`, `sentAt`, `pose`, `batteryMillivolts`, `navigation`, optional `plan`, `environment`, `localization`, `mode` (no mission identity) |
 | OPERATION / OPERATION_ACK | no command identity: `requestId` UUID instead; see Robot behavior below |
 
 TELEMETRY `pose` is the TF transform `map → base_footprint` (AMCL republishes `map → odom` on every scan, so a
@@ -80,6 +80,12 @@ TELEMETRY `localization` (optional, display only; [navigation operations v1](../
 from the Gateway's `/full/localization_status`, with `covariance` `{x,y,yaw}` standard deviations (m, m, rad) of the
 latest `/amcl_pose` or `null`. The key is absent when the telemetry config disables the source
 (`localization_topic: null`) and `null` when the status is older than 3 s. It never grants execution authority.
+
+TELEMETRY `mode` (optional; [Mapping Studio v1](../mapping-studio-v1.md) section 3) is
+`{mode NAVIGATION|MAPPING, state ACTIVE|SWITCHING|FAILED, activeMap, previousMap, maps[≤32], lastRequestId,
+lastResult, ageMs 0..60000}` read from the host Mode Manager's `status.json` (`ageMs` from its `updatedAt`). The key
+is absent when the telemetry config disables it (`mode_status_path: null`) or no `status.json` exists (no Mode
+Manager: NAVIGATION), and `null` when the file is unreadable/invalid or older than 60 s.
 
 Navigation input: `timeout_seconds` 1..600 (default 600), the Nav2 execution deadline of one goal measured from
 goal acceptance (never including the COMMAND_ACK wait); `max_speed` ≤0.2 m/s (Backend default 0.1), absolute pose
@@ -142,7 +148,18 @@ Success outputs (fixed keys, `null` when not measured):
   `INVALID_OPERATION`, `REQUEST_EXPIRED`, `MAP_MISMATCH`, `POSE_NOT_FREE`, `START_POSE_SAVE_UNAVAILABLE`,
   `LOCALIZATION_EVIDENCE_MISSING`, `LOCALIZATION_UNCERTAIN`, `NOT_READY`. `saveAsStart` writes START only when
   `HSMIBOT_START_POSE` names a writable file outside the read-only navigation config/map binds (atomic, previous file
-  kept as `*.previous`); it is unavailable by default.
+  kept as `*.previous`); otherwise, when the Mode Manager is available, it enqueues a host `SAVE_START` and ACKs
+  `INITIAL_POSE_PUBLISHED_START_SAVE_REQUESTED`; else `START_POSE_SAVE_UNAVAILABLE`. "Official map" above means the
+  hash-pinned registered map (`active-map.json`, default `map_apartment_20261104`).
+- Mapping Studio operations ([Mapping Studio v1](../mapping-studio-v1.md) section 2), same envelope and ACK rules:
+  `START_MAPPING`, `STOP_MAPPING`, `ROLLBACK_MAP` (`params:{}`) and `SAVE_MAP`, `APPLY_MAP`
+  (`params:{name}`, `^[a-z][a-z0-9_]{2,47}$`, else `MAP_NAME_INVALID`). The Gateway checks idle (`ROBOT_BUSY`,
+  `GOAL_UNRESOLVED`), a fresh (≤ 10 s) Mode Manager status and a writable request spool
+  (`MODE_MANAGER_UNAVAILABLE`), `MODE_SWITCH_IN_PROGRESS`, `MODE_MISMATCH`, `MAP_EXISTS`, `MAP_NOT_FOUND`,
+  `MAP_NOT_READY`, `NO_PREVIOUS_MAP`, then writes one host request and ACKs `MODE_CHANGE_REQUESTED`,
+  `MAP_SAVE_REQUESTED`, `MAP_APPLY_REQUESTED` or `MAP_ROLLBACK_REQUESTED`; the outcome arrives in TELEMETRY `mode`.
+  In MAPPING (or while switching) navigation dispatch, `SET_INITIAL_POSE` and `CONFIRM_LOCALIZATION` are refused
+  (`MODE_MISMATCH`), and Teleop is admitted only on the mapping graph (slam_toolbox + the FULL motor chain).
 - Start the effects node beside the FULL Gateway: `ros2 run robot_agent robot_agent_effects` (needs the
   Arduino serial device, Vision Worker topics, WonderEcho I2C bus or eSpeak, and the existing RGB topic
   `/aurora/rgb/image_raw` for capture). See [capture setup](../../../ops/mqtt/CAPTURE-MEDIA.md).

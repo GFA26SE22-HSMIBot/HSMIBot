@@ -42,13 +42,22 @@ def shutdown_when_exits(action, name):
         EmitEvent(event=Shutdown(reason=name + ' exited'))]))
 
 
-def generate_launch_description():
+def motor_chain():
+    """RRC (watchdog) and the motor bridge, each a flock singleton; either exiting shuts the launch down.
+
+    Shared with hsmibot_mapping.launch.py so Mapping uses exactly the same motor chain.
+    """
     rrc = process('hsmibot_rrc', [
         'flock', '-n', '-F', '/tmp/hsmibot-full-rrc.lock', 'python3', '-B', '-m',
         'ros_robot_controller.ros_robot_controller_node', '--ros-args', '-p', 'full_navigation_only:=true',
         '-r', '/ros_robot_controller/set_motor:=/full/set_motor'])
     bridge = process('hsmibot_motor_bridge', [
         'flock', '-n', '-F', '/tmp/hsmibot-full-bridge.lock', 'python3', '-B', '-m', 'controller.minimal_motor_bridge'])
+    return [rrc, bridge, shutdown_when_exits(rrc, 'hsmibot_rrc'), shutdown_when_exits(bridge, 'hsmibot_motor_bridge')]
+
+
+def generate_launch_description():
+    rrc, bridge, rrc_exit, bridge_exit = motor_chain()
     environment = process('hsmibot_environment', [
         'python3', '-B', '-m', 'robot_agent.environment_monitor'], respawn=True)
     effects = process('hsmibot_effects', ['python3', '-B', '-m', 'robot_agent.effects_agent'], respawn=True)
@@ -68,6 +77,5 @@ def generate_launch_description():
             PythonLaunchDescriptionSource(ROS_ROOT + '/src/navigation/launch/hsmibot_registered_map.launch.py'),
             launch_arguments={'full_navigation': 'true', 'autostart': 'true', 'start_pose': 'auto'}.items())]),
         TimerAction(period=ACTUATION_DELAY_SECONDS, actions=[
-            rrc, bridge, environment, effects, shutdown_when_exits(rrc, 'hsmibot_rrc'),
-            shutdown_when_exits(bridge, 'hsmibot_motor_bridge'), *media]),
+            rrc, bridge, environment, effects, rrc_exit, bridge_exit, *media]),
     ])
