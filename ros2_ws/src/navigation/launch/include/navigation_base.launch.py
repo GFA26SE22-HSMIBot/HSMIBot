@@ -66,6 +66,12 @@ def composable_nodes(context):
         controller_param = os.path.join(navigation_package_path, 'config/nav2_controller_teb.yaml')
     else:
         controller_param = os.path.join(navigation_package_path, 'config/nav2_controller_dwb.yaml')
+    # Opt-in private DWB copy written by hsmibot_registered_map.launch.py (speed profile); empty keeps the file above.
+    controller_override = LaunchConfiguration('controller_params_file', default='').perform(context)
+    if controller_override:
+        if use_teb == 'true':
+            raise RuntimeError('CONTROLLER_PARAMS_OVERRIDE_REQUIRES_DWB')
+        controller_param = controller_override
 
 
     nodes = [
@@ -150,6 +156,7 @@ def launch_setup(context):
         DeclareLaunchArgument('autostart', default_value='true'),
         DeclareLaunchArgument('container_name', default_value='nav2_container'),
         DeclareLaunchArgument('use_teb', default_value='false'),
+        DeclareLaunchArgument('controller_params_file', default_value=''),
         OpaqueFunction(function=_load_components),
     ]
 

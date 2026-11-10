@@ -154,6 +154,8 @@ def launch_setup(context):
         DeclareLaunchArgument('params_file', default_value=os.path.join(package_path, 'config/nav2_params.yaml')),
         DeclareLaunchArgument('log_level', default_value='info'),
         DeclareLaunchArgument('use_teb', default_value='true'),
+        DeclareLaunchArgument('controller_params_file', default_value='',
+                              description='Private DWB params copy (opt-in speed profile); empty keeps nav2_controller_dwb.yaml'),
         DeclareLaunchArgument('full_navigation', default_value='false'),
         DeclareLaunchArgument('container_name', default_value='nav2_container'),
         DeclareLaunchArgument('nav2_load_timeout', default_value='60',
