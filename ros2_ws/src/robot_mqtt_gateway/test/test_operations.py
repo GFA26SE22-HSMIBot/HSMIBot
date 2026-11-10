@@ -60,11 +60,15 @@ def map_identity(local):
 
 
 def operation(wall, kind='SET_INITIAL_POSE', params=None, request=REQUEST, window=10):
-    if params is None:
+    if kind in ('SAVE_MAP', 'APPLY_MAP'):
+        params = params if params is not None else {'name': 'home_20261110'}
+    elif kind != 'SET_INITIAL_POSE':
+        params = {}
+    elif params is None:
         local, free, _ = official_cells()
         params = dict(map=map_identity(local), x=free[0], y=free[1], yaw=0.5, saveAsStart=False)
     return dict(schemaVersion=2, type='OPERATION', robotId='hsmibot', requestId=request, operation=kind,
-                sentAt=iso(wall), expiresAt=iso(wall + window), params=params if kind == 'SET_INITIAL_POSE' else {})
+                sentAt=iso(wall), expiresAt=iso(wall + window), params=params)
 
 
 class ValidationTests(unittest.TestCase):
@@ -164,7 +168,7 @@ class OperationEngineTests(GatewayCase):
     def test_set_initial_pose_is_executed_once_and_acked(self):
         value = operation(self.clock.wall)
         self.send(value)
-        self.ros.set_initial_pose.assert_called_once_with(value['params'], False)
+        self.ros.set_initial_pose.assert_called_once_with(value['params'], False, request_id=REQUEST)
         [ack] = self.acks()
         self.assertEqual(ack, dict(schemaVersion=2, type='OPERATION_ACK', robotId='hsmibot', requestId=REQUEST,
                                    operation='SET_INITIAL_POSE', accepted=True, status='INITIAL_POSE_PUBLISHED',

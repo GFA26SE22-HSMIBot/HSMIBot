@@ -79,7 +79,7 @@ Rejections: `ROBOT_BUSY`, `GOAL_UNRESOLVED`, `MODE_MISMATCH`, `MODE_SWITCH_IN_PR
 `Content-Type: image/x-portable-graymap`, body = binary PGM P5 8-bit (trinary: 0 occupied,
 254 free, 205 unknown; row 0 = top = highest y), query `sequence` (long > 0), `resolution`,
 `originX`, `originY` (metres), `width`, `height` (pixels, 1..2048, matching the PGM header).
-Body ≤ 4 MiB. Sent only in MAPPING mode, at most every 2 s and only when `/map` changed.
+Body ≤ 2048·2048 + 64 bytes (a full 2048 × 2048 raster plus its header). Sent only in MAPPING mode, at most every 2 s and only when `/map` changed.
 204 on success; 401 `GATEWAY_UNAUTHORIZED`; 400 `MAPPING_PREVIEW_INVALID`; 409
 `MAPPING_PREVIEW_STALE` for a sequence ≤ the stored one. Backend keeps only the latest preview
 per Robot in memory.
@@ -116,3 +116,18 @@ Mode gating: Mission start, Direct Goal and Initial Pose/confirm are rejected wi
 2. If the House Map in Backend is not the applied map, promote the saved bundle (or import it)
    so Direct Goal / Initial Pose map identity matches (else `MAP_MISMATCH`).
 3. Initial Pose with "Save as START" → `START_SAVED` → Confirm localization.
+
+## 7. Backend implementation notes (2026-11-10, offline)
+
+- Gateway ingest also returns 403 `GATEWAY_ROBOT_MISMATCH` (robotId ≠ MQTT-configured Robot), 404
+  `ROBOT_NOT_FOUND` and, for `saved-maps/{name}`, 400 `MAP_NAME_INVALID`. Query bounds: `resolution`
+  (0, 10], `|originX|`, `|originY|` ≤ 1000. Re-uploading the identical saved bundle (same name,
+  sequence and bytes) returns 204 so a Gateway retry is safe; otherwise sequence ≤ stored → 409.
+- `stop`/`save` return 409 `ROBOT_MODE_NAVIGATION` only when live telemetry reports NAVIGATION;
+  `apply`/`rollback` additionally require live NAVIGATION/not SWITCHING (409 `ROBOT_MODE_MAPPING`),
+  and reject `MAP_NOT_FOUND` / `NO_PREVIOUS_MAP` only from a live catalog shorter than 32 names.
+  `save` does not check Teleop (driving while mapping is expected).
+- Promote returns 200 with the new `MapView`; 404 `SAVED_MAP_NOT_FOUND`; 409 `ROBOT_BUSY` when any
+  Robot of the House has a QUEUED/executing Mission. The old Map is deleted with the existing
+  `DELETE /api/maps/{id}` rules, so in practice its Zones/Endpoints/Groups must be removed and the
+  Robot detached first; delete + import share one transaction and old files go only after commit.

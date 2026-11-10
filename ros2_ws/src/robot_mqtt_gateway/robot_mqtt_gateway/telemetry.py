@@ -20,6 +20,7 @@ import uuid
 
 from robot_mqtt_gateway.config import private_file
 from robot_mqtt_gateway.full_protocol import topics
+from robot_mqtt_gateway.mapping import telemetry_mode
 from robot_mqtt_gateway.protocol import Rejected, canonical, decode
 
 POSE_FRESH_SECONDS = 5.0
@@ -63,6 +64,8 @@ class TelemetryConfig:
     localization_topic: str | None = '/full/localization_status'
     # AMCL only publishes pose_topic after an update, so a stationary robot reads map -> base_frame from TF instead.
     base_frame: str = 'base_footprint'
+    # Mapping Studio Mode Manager status (read-only mount); null disables. A missing file omits `mode`.
+    mode_status_path: str | None = '/var/lib/hsmibot-mode/status.json'
 
     def __post_init__(self):
         if type(self.enabled) is not bool or type(self.broker_port) is not int or self.broker_port != 8883:
@@ -88,6 +91,10 @@ class TelemetryConfig:
                 raise Rejected('INVALID_ROS_TOPIC')
         if not isinstance(self.base_frame, str) or not TF_FRAME.fullmatch(self.base_frame) or self.base_frame == 'map':
             raise Rejected('INVALID_TF_FRAME')
+        if self.mode_status_path is not None and (
+                not isinstance(self.mode_status_path, str) or not Path(self.mode_status_path).is_absolute() or
+                '..' in Path(self.mode_status_path).parts):
+            raise Rejected('ABSOLUTE_PATH_REQUIRED')
         topics(self.topic_prefix)
 
     @classmethod
@@ -119,8 +126,10 @@ def simplify(points, max_points=PLAN_MAX_POINTS, min_spacing=PLAN_MIN_SPACING_M)
 class TelemetryState:
     """Latest observations only; stale values are reported as null, never guessed."""
 
-    def __init__(self, monotonic=time.monotonic, environment_source=False, localization_source=False):
+    def __init__(self, monotonic=time.monotonic, environment_source=False, localization_source=False,
+                 mode_status_path=None):
         self.monotonic = monotonic
+        self.mode_status_path = mode_status_path
         self.pose = self.battery = self.navigation = self.plan = None
         self.environment_source = environment_source
         self.environment = None
@@ -251,6 +260,11 @@ class TelemetryState:
             value['localization'] = (None if localization is None else
                                      dict(localization, ageMs=max(0, int(localization_age * 1000)),
                                           covariance=self.covariance))
+        if self.mode_status_path is not None:
+            # docs/contracts/mapping-studio-v1.md section 3; age from the Mode Manager's own updatedAt.
+            present, mode = telemetry_mode(self.mode_status_path, wall)
+            if present:
+                value['mode'] = mode
         canonical(value)
         return value
 
@@ -349,7 +363,8 @@ def run(config):
     try:
         node = Node('robot_mqtt_telemetry', enable_rosout=False, start_parameter_services=False)
         state = TelemetryState(environment_source=config.environment_topic is not None,
-                               localization_source=config.localization_topic is not None)
+                               localization_source=config.localization_topic is not None,
+                               mode_status_path=config.mode_status_path)
         loop = TelemetryLoop(state, publisher)
 
         def pose(msg):

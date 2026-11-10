@@ -116,7 +116,7 @@ class FullEngine(Engine):
         self.transport.publish(self.topics['TELEOP_ACK'], full_protocol.canonical(ack))
 
     def _operation(self, raw):
-        """SET_INITIAL_POSE / CONFIRM_LOCALIZATION: never while anything executes; one ACK per requestId."""
+        """Localization and Mapping Studio operations: never while anything executes; one ACK per requestId."""
         value = decode(raw)
         identity = full_protocol.operation_identity(value)
         if identity is not None and identity[0] in self.operation_acks:
@@ -132,9 +132,12 @@ class FullEngine(Engine):
                 raise Rejected('GOAL_UNRESOLVED')
             if identity[1] == 'SET_INITIAL_POSE':
                 params = value['params']
-                status = self.ros.set_initial_pose(params, params['saveAsStart'])
-            else:
+                status = self.ros.set_initial_pose(params, params['saveAsStart'], request_id=identity[0])
+            elif identity[1] == 'CONFIRM_LOCALIZATION':
                 status = self.ros.confirm_localization()
+            else:
+                # Asynchronous host request; the outcome arrives in telemetry `mode`.
+                status = self.ros.mapping_operation(identity[1], value['params'], identity[0])
             accepted = True
         except Rejected as exc:
             status, accepted = exc.args[0], False
@@ -260,6 +263,7 @@ class FullEngine(Engine):
 
     def tick(self):
         self.ros.teleop_tick()
+        self.ros.mapping_tick()  # bookkeeping only; preview HTTP runs on its own worker
         if not self.journal.rows('RECEIVED', 'IN_FLIGHT'):
             # Clock jumps (e.g. NTP stepping after boot) only matter during an execution: re-anchor while idle.
             self.clock_origin = (self.clock(), self.monotonic())
