@@ -170,6 +170,37 @@ class FullMapDefaultTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, 'ACTIVE_MAP_VERIFICATION_FAILED'):
                 self.invoke(launch, context)
 
+    def test_full_follows_the_hash_pinned_registry_and_refuses_explicit_overrides(self):
+        launch = self.load_launch()
+        function = launch['_verify_map']
+        source = ROOT / active_map.MAPS_REL
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            maps = root / 'maps'
+            maps.mkdir()
+            image = maps / 'home_20261110.pgm'
+            image.write_bytes((source / 'map_apartment_20261104.pgm').read_bytes())
+            yaml_path = maps / 'home_20261110.yaml'
+            yaml_path.write_text((source / NEW_MAP).read_text().replace('map_apartment_20261104.pgm', image.name))
+            config = root / 'active-map.json'
+            hashes = dict(yaml_sha256=active_map.sha256_file(yaml_path), image_sha256=active_map.sha256_file(image))
+            config.write_text(json.dumps(dict(schema_version='1.0', active_map=dict(
+                map_name=yaml_path.name, image_name=image.name, **hashes))))
+            context = dict(map_yaml='', map_yaml_sha256='', map_image_sha256='', full_navigation='true')
+            with mock.patch.dict(function.__globals__, {'MAP_ROOT': maps, 'MAP_CONFIG': config}):
+                include, = function(context)
+                arguments = {key: evaluate(value, {}) for key, value in dict(include.kwargs['launch_arguments']).items()}
+                self.assertEqual(arguments['map'], str(yaml_path))
+                override = dict(context, map_yaml=str(yaml_path), map_yaml_sha256=hashes['yaml_sha256'],
+                                map_image_sha256=hashes['image_sha256'])
+                with self.assertRaisesRegex(RuntimeError, 'FULL requires the registered active map'):
+                    function(override)
+                self.assertEqual(len(function(dict(override, full_navigation='false'))), 1)
+                data = image.read_bytes()
+                image.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+                with self.assertRaisesRegex(RuntimeError, 'ACTIVE_MAP_VERIFICATION_FAILED'):
+                    function(context)
+
     def test_missing_or_tampered_runtime_files_abort_before_including_nav2(self):
         launch = self.load_launch()
         function = launch['_verify_map']

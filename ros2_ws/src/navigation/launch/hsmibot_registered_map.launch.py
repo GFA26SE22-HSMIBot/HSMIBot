@@ -152,6 +152,10 @@ def _verify_map(context):
     y_hash = LaunchConfiguration('map_yaml_sha256').perform(context)
     i_hash = LaunchConfiguration('map_image_sha256').perform(context)
     image_name_registered = None
+    if (LaunchConfiguration('full_navigation', default='false').perform(context) == 'true' and
+            any((yaml_arg, y_hash, i_hash))):
+        # FULL pins exactly the hash-verified registered map; an explicit override is never FULL.
+        raise RuntimeError('HSMIBOT_ACTIVE_MAP_VERIFICATION_FAILED: FULL requires the registered active map')
     if not any((yaml_arg, y_hash, i_hash)):
         # Exactly one canonical default, in the workspace bind. Never fall back
         # to a legacy map if the registry is absent, invalid or out of date.
@@ -173,9 +177,6 @@ def _verify_map(context):
         except Exception:
             raise RuntimeError('HSMIBOT_ACTIVE_MAP_VERIFICATION_FAILED') from None
     path = Path(yaml_arg)
-    if (LaunchConfiguration('full_navigation', default='false').perform(context) == 'true' and
-            path.name != _validation.OFFICIAL_MAP):
-        raise RuntimeError('HSMIBOT_ACTIVE_MAP_VERIFICATION_FAILED: FULL requires the official map')
     if not (MAP_NAME.fullmatch(path.name) and path.parent == map_root and
             SHA.fullmatch(y_hash) and SHA.fullmatch(i_hash) and
             path.is_file() and not path.is_symlink() and _sha256(path) == y_hash):

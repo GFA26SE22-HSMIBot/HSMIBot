@@ -87,3 +87,7 @@ share/*
 
 # Site-measured START pose (never replace with example/test coordinates).
 /ros2_ws/src/navigation/config/start-pose.json
+# Mapping Studio (Mode Manager) site state: START rollback copies and the previous map registry.
+/ros2_ws/src/navigation/config/start-pose.json.previous
+/ros2_ws/src/navigation/config/start-pose.json.*.bak
+/ros2_ws/src/navigation/config/active-map.previous.json

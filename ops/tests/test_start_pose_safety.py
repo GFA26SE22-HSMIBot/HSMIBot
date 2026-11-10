@@ -149,6 +149,40 @@ class OccupancyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'hash mismatch'):
             configured_start(nav, self.root)
 
+    def registry(self, nav, map_path, **changes):
+        record = dict(map_name=map_path.name, image_name=self.image.name,
+                      yaml_sha256=hashlib.sha256(map_path.read_bytes()).hexdigest(),
+                      image_sha256=hashlib.sha256(self.image.read_bytes()).hexdigest())
+        record.update(changes)
+        (nav / 'config/active-map.json').write_text(json.dumps(dict(schema_version='1.0', active_map=record)))
+
+    def test_pin_follows_the_hash_verified_registry_not_a_constant(self):
+        nav = self.root / 'navigation'
+        (nav / 'config').mkdir(parents=True)
+        other = self.root / 'home_20261110.yaml'
+        other.write_text(yaml.safe_dump(self.params))
+        self.registry(nav, other)
+        config = nav / 'config/start-pose.json'
+        config.write_text(json.dumps(dict(schema_version='1.0', map_name=other.name, endpoint_key='START',
+                                          x=0.5, y=0.5, yaw=0)))
+        self.assertEqual(configured_start(nav, self.root)[0], 'START_POSE_CONFIGURED')
+        # A START recorded for another map is INVALID for the registered one.
+        config.write_text(self.record().read_text())
+        with self.assertRaisesRegex(ValueError, 'invalid start pose record'):
+            configured_start(nav, self.root)
+        config.write_text(json.dumps(dict(schema_version='1.0', map_name=other.name, endpoint_key='START',
+                                          x=0.5, y=0.5, yaw=0)))
+        self.registry(nav, other, yaml_sha256='0' * 64)
+        with self.assertRaisesRegex(ValueError, 'hash mismatch'):
+            configured_start(nav, self.root)
+        for name in ('../home.yaml', 'home.yml', '1home.yaml', 'home map.yaml', None):
+            self.registry(nav, other, map_name=name)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'registered active map'):
+                configured_start(nav, self.root)
+        (nav / 'config/active-map.json').write_text('{"schema_version":"1.0","active_map":null}')
+        with self.assertRaisesRegex(ValueError, 'registered active map'):
+            configured_start(nav, self.root)
+
 
 class DecisionTests(unittest.TestCase):
     def test_file_active_and_tf_are_not_physical_verification(self):
