@@ -8,6 +8,7 @@ from collections import namedtuple
 from datetime import datetime, timezone
 from decimal import Decimal
 import math
+import re
 
 from robot_mqtt_gateway.protocol import (
     COMMON, Rejected, canonical, instant, topics as wait_topics, validate as wait_validate,
@@ -30,8 +31,83 @@ def topics(prefix):
     value = wait_topics(prefix)
     root = value['COMMAND'].rsplit('/', 1)[0] + '/'
     value.update(CANCEL=root + 'cancels', TELEMETRY=root + 'telemetry', TELEOP=root + 'teleop',
-                 TELEOP_ACK=root + 'teleop-acks', CONFIG_SYNC=root + 'config-sync/requests')
+                 TELEOP_ACK=root + 'teleop-acks', CONFIG_SYNC=root + 'config-sync/requests',
+                 OPERATION=root + 'operations', OPERATION_ACK=root + 'operation-acks')
     return value
+
+
+# docs/contracts/navigation-ops-v1.md section 2: one short-lived, non-motion localization operation.
+OPERATIONS = ('SET_INITIAL_POSE', 'CONFIRM_LOCALIZATION')
+OPERATION_MAX_WINDOW_SECONDS = Decimal(10)
+REQUEST_ID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+MAP_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
+OPERATION_STATUS = re.compile(r'[A-Z0-9_]{1,80}')
+
+
+def _finite(value, bound):
+    return type(value) in (int, float) and math.isfinite(value) and -bound <= value <= bound
+
+
+def operation_identity(value):
+    """(requestId, operation) when both are well formed, so even an invalid request can be ACKed."""
+    if not isinstance(value, dict):
+        return None
+    request, operation = value.get('requestId'), value.get('operation')
+    if isinstance(request, str) and REQUEST_ID.fullmatch(request) and operation in OPERATIONS:
+        return request, operation
+    return None
+
+
+def _initial_pose_params(params):
+    if not isinstance(params, dict) or set(params) != {'map', 'x', 'y', 'yaw', 'saveAsStart'}:
+        return False
+    identity = params['map']
+    if (not isinstance(identity, dict) or
+            set(identity) != {'name', 'resolution', 'originX', 'originY', 'width', 'height'}):
+        return False
+    return (isinstance(identity['name'], str) and MAP_NAME.fullmatch(identity['name']) is not None
+            and _finite(identity['resolution'], 10) and identity['resolution'] > 0
+            and _finite(identity['originX'], 10000) and _finite(identity['originY'], 10000)
+            and _integer(identity['width'], 1, 100000) and _integer(identity['height'], 1, 100000)
+            and _finite(params['x'], 1000) and _finite(params['y'], 1000)
+            and _finite(params['yaw'], math.pi) and type(params['saveAsStart']) is bool)
+
+
+def validate_operation(value, now):
+    """Strict OPERATION envelope; an expired request is never executed late."""
+    required = {'schemaVersion', 'type', 'robotId', 'requestId', 'operation', 'sentAt', 'expiresAt', 'params'}
+    if (not isinstance(value, dict) or set(value) != required or type(value['schemaVersion']) is not int or
+            value['schemaVersion'] != 2 or value['type'] != 'OPERATION' or value['robotId'] != 'hsmibot' or
+            operation_identity(value) is None):
+        raise Rejected('INVALID_OPERATION')
+    try:
+        if not all(isinstance(value[key], str) and value[key].endswith('Z') for key in ('sentAt', 'expiresAt')):
+            raise Rejected('INVALID_OPERATION')
+        sent, expires = instant(value['sentAt']), instant(value['expiresAt'])
+        if not isinstance(now, Decimal):
+            now = Decimal(str(now))
+    except (Rejected, TypeError, ValueError):
+        raise Rejected('INVALID_OPERATION') from None
+    if not Decimal(0) < expires - sent <= OPERATION_MAX_WINDOW_SECONDS:
+        raise Rejected('INVALID_OPERATION')
+    params = value['params']
+    if value['operation'] == 'SET_INITIAL_POSE':
+        valid = _initial_pose_params(params)
+    else:
+        valid = isinstance(params, dict) and not params
+    if not valid:
+        raise Rejected('INVALID_OPERATION')
+    canonical(value)
+    if now >= expires:
+        raise Rejected('REQUEST_EXPIRED')
+    return value
+
+
+def operation_ack(request, operation, accepted, status, observed_at):
+    if not OPERATION_STATUS.fullmatch(status):
+        raise Rejected('INVALID_OPERATION_STATUS')
+    return dict(schemaVersion=2, type='OPERATION_ACK', robotId='hsmibot', requestId=request,
+                operation=operation, accepted=accepted, status=status, observedAt=observed_at)
 
 
 def _utc(seconds):

@@ -5,6 +5,7 @@ insufficient. Operator confirmation is in memory, revoked on evidence loss,
 reinitialization/config change or Gateway restart. Trusted DDS is still required.
 """
 
+import math
 import time
 
 from robot_agent.start_pose import configured_start, finite
@@ -36,9 +37,24 @@ class LocalizationState:
         return (self.config == 'START_POSE_CONFIGURED' and self.active is True and
                 self.evidence is True and self.confirmed is True)
 
+    def reset(self):
+        self.confirmed = False
+
     def status(self):
         return '{} {} {}'.format(self.config, 'AMCL_ACTIVE' if self.active else 'AMCL_INACTIVE',
                                 'LOCALIZATION_READY' if self.ready() else 'LOCALIZATION_UNVERIFIED')
+
+
+def covariance_within(covariance, sigma_xy, sigma_yaw):
+    """AMCL pose covariance (row-major 6x6): x, y and yaw standard deviations inside the limits."""
+    try:
+        values = [covariance[i] for i in (0, 7, 35)]
+        if len(covariance) != 36 or not all(finite(v) and v >= 0 for v in values):
+            return False
+    except (TypeError, IndexError):
+        return False
+    return (math.sqrt(values[0]) <= sigma_xy and math.sqrt(values[1]) <= sigma_xy and
+            math.sqrt(values[2]) <= sigma_yaw)
 
 
 class LocalizationGuard:
@@ -198,6 +214,22 @@ class LocalizationGuard:
         response.success = accepted if request.data else True
         response.message = self.state.status()
         return response
+
+    def reset(self):
+        """A new /initialpose was published: the old AMCL pose and any confirmation are stale."""
+        self._reset(drop_pose=True)
+
+    def confirm_with_limits(self, sigma_xy, sigma_yaw):
+        """The SetBool confirmation plus an AMCL covariance bound; a refused confirmation also revokes READY."""
+        self.ready()  # Refresh evidence at the confirmation instant.
+        pose = self.last_pose
+        if pose is not None and not covariance_within(pose.pose.covariance, sigma_xy, sigma_yaw):
+            self.state.verify(False)
+            return 'LOCALIZATION_UNCERTAIN'
+        if pose is None or not self.state.verify(True):
+            self.state.verify(False)
+            return 'LOCALIZATION_EVIDENCE_MISSING'
+        return 'LOCALIZATION_CONFIRMED'
 
     def close(self):
         self._reset()

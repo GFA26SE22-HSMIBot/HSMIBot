@@ -7,9 +7,11 @@ requested (`autostart:=true`); this file alone never authorizes goals or declare
 `start_pose:=auto|true` seeds AMCL from config/start-pose.json (the measured demo start point).
 """
 
+import copy
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -52,6 +54,68 @@ def seeded_params(params_path, pose, output_dir='/tmp'):
         return Path(target.name)
 
 
+# Opt-in tuning profiles (docs/navigation-tuning-t04.md). 'default' never rewrites a file.
+COSTMAP_PROFILES = {
+    'default': None,
+    # Inscribed radius of the 0.30 x 0.25 m footprint is 0.125 m, circumscribed ~0.195 m.
+    'narrow_passage': dict(inflation_radius=0.25, cost_scaling_factor=6.0),
+}
+SPEED_PROFILES = {
+    'default': None,
+    'speed_0_30': dict(max_vel_x=0.30, max_speed_xy=0.30),
+}
+BRIDGE_MAX_LINEAR_SPEED = 0.5  # minimal_motor_bridge / NavigationGate accepted ceiling
+
+
+def select_profiles(costmap_arg, speed_arg, env):
+    """Launch argument first, then environment, else 'default'. Unknown or unbacked selections fail closed."""
+    costmap = costmap_arg or env.get('HSMIBOT_COSTMAP_PROFILE') or 'default'
+    speed = speed_arg or env.get('HSMIBOT_SPEED_PROFILE') or 'default'
+    if costmap not in COSTMAP_PROFILES:
+        raise RuntimeError('HSMIBOT_COSTMAP_PROFILE_REJECTED: unknown profile %r' % costmap)
+    if speed not in SPEED_PROFILES:
+        raise RuntimeError('HSMIBOT_SPEED_PROFILE_REJECTED: unknown profile %r' % speed)
+    if SPEED_PROFILES[speed] is not None:
+        # The motor bridge clamp must already allow this speed; DWB alone never raises the physical limit.
+        need = SPEED_PROFILES[speed]['max_vel_x']
+        raw = env.get('HSMIBOT_MAX_LINEAR_SPEED')
+        try:
+            limit = float(raw)
+        except (TypeError, ValueError):
+            limit = float('nan')
+        if not (math.isfinite(limit) and need <= limit <= BRIDGE_MAX_LINEAR_SPEED):
+            raise RuntimeError('HSMIBOT_SPEED_PROFILE_REJECTED: %s requires HSMIBOT_MAX_LINEAR_SPEED in [%.2f, %.2f], '
+                               'got %r' % (speed, need, BRIDGE_MAX_LINEAR_SPEED, raw))
+    return costmap, speed
+
+
+def costmap_params(params, profile):
+    """A copy of nav2_params with the profile applied to BOTH costmaps' inflation layers."""
+    result = copy.deepcopy(params)
+    values = COSTMAP_PROFILES[profile]
+    if values:
+        for name in ('local_costmap', 'global_costmap'):
+            result[name][name]['ros__parameters']['inflation_layer'].update(values)
+    return result
+
+
+def controller_params(params, profile):
+    """A copy of the DWB controller params with the profile applied to FollowPath."""
+    result = copy.deepcopy(params)
+    values = SPEED_PROFILES[profile]
+    if values:
+        result['controller_server']['ros__parameters']['FollowPath'].update(values)
+    return result
+
+
+def _private_yaml(data, prefix, output_dir='/tmp'):
+    import tempfile
+    import yaml
+    with tempfile.NamedTemporaryFile(prefix=prefix, suffix='.yaml', dir=output_dir, delete=False) as target:
+        target.write(yaml.safe_dump(data, sort_keys=False).encode())
+        return Path(target.name)
+
+
 def _sha256(path):
     h = hashlib.sha256()
     with path.open('rb') as inp:
@@ -69,6 +133,13 @@ def _roots():
 
 
 def _verify_map(context):
+    try:
+        costmap_profile, speed_profile = select_profiles(
+            LaunchConfiguration('costmap_profile', default='').perform(context),
+            LaunchConfiguration('speed_profile', default='').perform(context), os.environ)
+    except RuntimeError as exc:
+        print(str(exc), flush=True)
+        raise
     nav_root, map_root = _roots()
     map_config, params_source, start_pose_config = MAP_CONFIG, PARAMS_FILE, START_POSE_CONFIG
     if os.environ.get('HSMIBOT_ROS_ROOT'):
@@ -143,6 +214,19 @@ def _verify_map(context):
         params_file = seeded_params(params_source, None)
         print('START_POSE_UNCONFIGURED LOCALIZATION_UNVERIFIED: AMCL waits for /initialpose; navigation blocked', flush=True)
 
+    import yaml
+    controller_file = ''
+    if costmap_profile != 'default':
+        params_file = _private_yaml(costmap_params(yaml.safe_load(Path(params_file).read_text()), costmap_profile),
+                                    'hsmibot-nav2-costmap-')
+    if speed_profile != 'default':
+        source = nav_root / 'config/nav2_controller_dwb.yaml'
+        controller_file = str(_private_yaml(controller_params(yaml.safe_load(source.read_text()), speed_profile),
+                                            'hsmibot-nav2-controller-'))
+    if costmap_profile != 'default' or speed_profile != 'default':
+        print('NAV2_TUNING_PROFILE costmap=%s speed=%s (opt-in, offline-validated only)' %
+              (costmap_profile, speed_profile), flush=True)
+
     return [IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(nav_root / 'launch/include/bringup.launch.py')),
         launch_arguments={
@@ -152,6 +236,7 @@ def _verify_map(context):
             'autostart': autostart,
             'use_sim_time': LaunchConfiguration('use_sim_time', default='false'),
             'use_teb': 'false',
+            'controller_params_file': controller_file,
             'full_navigation': LaunchConfiguration('full_navigation', default='false'),
         }.items(),
     )]
@@ -167,5 +252,8 @@ def generate_launch_description():
         DeclareLaunchArgument('autostart', default_value='false'),
         DeclareLaunchArgument('start_pose', default_value='false'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
+        # Empty: HSMIBOT_COSTMAP_PROFILE / HSMIBOT_SPEED_PROFILE, else 'default' (unchanged YAML).
+        DeclareLaunchArgument('costmap_profile', default_value=''),
+        DeclareLaunchArgument('speed_profile', default_value=''),
         OpaqueFunction(function=_verify_map),
     ])
