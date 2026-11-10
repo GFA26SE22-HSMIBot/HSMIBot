@@ -51,14 +51,58 @@ class ParametersTests(unittest.TestCase):
                 full_protocol.parameters(value)
 
     def test_invalid_timeout_rejected(self):
-        for value in (True, 0, -1, 121, 1.0, '10', float('nan')):
+        for value in (True, 0, -1, 601, 1.0, '10', float('nan')):
             with self.subTest(value=value), self.assertRaises(Rejected):
                 full_protocol.parameters(dict(self.params, timeout_seconds=value))
+
+    def test_navigation_execution_deadline_spans_one_to_six_hundred_seconds(self):
+        # The Nav2 execution deadline of one goal; 120 s is no longer an upper bound.
+        for value in (1, 120, 121, 599, 600):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    full_protocol.parameters(dict(self.params, timeout_seconds=value))['timeout_seconds'], value)
+        self.assertEqual(full_protocol.NAVIGATION_MAX_TIMEOUT_SECONDS, 600)
+        # The Gateway's own execution budget for the step is exactly that deadline.
+        spec = full_protocol.action(dict(stepType='NAVIGATE', action='MOVE_TO_POINT'))
+        self.assertEqual(spec.seconds(dict(self.params, timeout_seconds=600)), 600)
+
+    def test_a_patrol_leg_keeps_its_own_shorter_bound(self):
+        # Every leg is multiplied by the number of legs and stops, so PATROL_ZONE stays at 120 s.
+        value = dict(waypoints=[dict(x=1.0, y=2.0, yaw=0.0, media_id=1)], leg_timeout_seconds=120,
+                     max_speed=0.2, frame_id='map', sensors=['SMOKE'],
+                     person=dict(timeout_seconds=5, min_confidence=0.6, max_age_seconds=3, capture_seconds=2))
+        self.assertEqual(full_protocol.patrol_parameters(value)['leg_timeout_seconds'], 120)
+        self.assertEqual(full_protocol.PATROL_LEG_MAX_TIMEOUT_SECONDS, 120)
+        for bad in (121, 600, 0):
+            with self.subTest(bad=bad), self.assertRaises(Rejected):
+                full_protocol.patrol_parameters(dict(value, leg_timeout_seconds=bad))
 
     def test_invalid_speed_rejected(self):
         for value in (True, 0, -0.1, 0.201, '0.1', float('nan'), float('inf')):
             with self.subTest(value=value), self.assertRaises(Rejected):
                 full_protocol.parameters(dict(self.params, max_speed=value))
+
+    def test_the_published_schema_agrees_with_the_validator_bounds(self):
+        """full_protocol.validate swaps a WAIT proxy in, so the schema alone can silently drift."""
+        schema = json.loads(
+            (ROOT / 'ros2_ws/src/robot_mqtt_gateway/robot_mqtt_gateway/schema/mqtt-v2.schema.json').read_text())
+        published = json.loads((ROOT / 'docs/contracts/mqtt-v2/mqtt-v2.schema.json').read_text())
+        self.assertEqual(schema, published, 'the runtime and published contracts must not diverge')
+        found = []
+        def walk(node):
+            if isinstance(node, dict):
+                for key in ('timeout_seconds', 'leg_timeout_seconds'):
+                    bound = node.get('properties', {}).get(key)
+                    if isinstance(bound, dict) and 'maximum' in bound:
+                        found.append((key, bound['maximum']))
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value)
+        walk(schema)
+        self.assertIn(('timeout_seconds', full_protocol.NAVIGATION_MAX_TIMEOUT_SECONDS), found)
+        self.assertIn(('leg_timeout_seconds', full_protocol.PATROL_LEG_MAX_TIMEOUT_SECONDS), found)
 
     def test_full_profile_accepts_wait_but_the_wait_profile_never_accepts_navigation(self):
         from helpers import Clock
@@ -450,6 +494,38 @@ class FullEngineTests(GatewayCase):
         self.assertIsNotNone(timing['completed'])
         self.assertGreater(float(timing['duration']), 30)
 
+    def test_a_six_hundred_second_goal_is_never_cut_short_by_the_old_budget(self):
+        """The Gateway never ends MOVE_TO_POINT on a clock: only Nav2's own result does."""
+        self.receive(dict(self.cmd, input=dict(self.cmd['input'], timeout_seconds=600)))
+        self.engine.tick()
+        self.assertEqual(len(self.ros.requests), 1)
+        self.assertEqual(self.ros.requests[0]['params']['timeout_seconds'], 600)
+        # Well past the old 120 s ceiling and past 600 s: still in flight, still leased, no second goal.
+        for _ in range(7):
+            self.clock.advance(100)
+            self.engine.tick()
+            self.assertEqual(self.journal.get(1)['state'], 'IN_FLIGHT')
+            self.assertIsNone(self.journal.get(1)['result'])
+        self.assertEqual(self.ros.leases[-1][1], 1.0)
+        self.assertEqual(len(self.ros.requests), 1)
+        # Nav2's own SUCCEEDED after all that time still wins.
+        self.engine.ros_result(canonical(self.success()))
+        row = self.journal.get(1)
+        self.assertEqual(json.loads(row['result'])['status'], 'SUCCEEDED')
+        self.assertGreater(float(self.journal.execution_timing(1)['duration']), 600)
+
+    def test_a_reconnect_during_a_long_goal_replays_nothing_and_starts_no_second_goal(self):
+        self.receive(dict(self.cmd, input=dict(self.cmd['input'], timeout_seconds=600)))
+        self.engine.tick()
+        self.clock.advance(300)
+        # The broker session is lost and the Backend resends the very same command.
+        self.transport.epoch += 1
+        self.engine.tick()
+        self.receive(dict(self.cmd, input=dict(self.cmd['input'], timeout_seconds=600)),
+                     epoch=self.transport.epoch)
+        self.engine.tick()
+        self.assertEqual(len(self.ros.requests), 1, 'a resent command never re-executes')
+
     def test_conflicting_duplicate_is_rejected_and_changes_nothing(self):
         self.dispatch()
         self.clock.advance(1)
@@ -482,6 +558,46 @@ class FullEngineTests(GatewayCase):
         self.assertEqual(self.journal.get(2)['state'], 'RECEIVED')
         self.engine.tick()
         self.assertEqual(len(self.ros.requests), 2)
+
+    def test_a_new_mission_is_refused_at_admission_while_the_goal_state_is_unverified(self):
+        """An unverified goal must cost a Rejected at admission, never a dispatched Step."""
+        self.dispatch()
+        self.ros.faulted = True  # e.g. a timeout whose cancel Nav2 never confirmed
+        self.engine.failure(self.journal.get(1), 'NAVIGATION_EXECUTION_TIMEOUT')
+        # The real owner refuses to clear an unverified goal.
+        self.ros.clear_fault = lambda: False
+        nxt = dict(self.cmd, commandId=2, missionId=3, missionStepId=4)
+        with self.assertRaisesRegex(Rejected, 'FULL_EXECUTION_BUSY_OR_FAULTED'):
+            self.receive(nxt)
+        self.assertIsNone(self.journal.get(2), 'a refused command is never journalled')
+        self.engine.tick()
+        self.assertEqual(len(self.ros.requests), 1, 'Nav2 is never asked for a second goal')
+        self.assertFalse(self.ros.leases[len(self.ros.leases):], 'no lease for a goal that never started')
+
+    def test_a_reconnect_does_not_drop_an_unverified_fault(self):
+        self.dispatch()
+        self.ros.faulted = True
+        self.engine.failure(self.journal.get(1), 'NAVIGATION_EXECUTION_TIMEOUT')
+        self.ros.clear_fault = lambda: False
+        # Session lost and re-established; the Backend resends and then sends a new Mission.
+        self.transport.epoch += 1
+        self.engine.tick()
+        self.assertTrue(self.ros.faulted, 'a reconnect never clears the navigation latch')
+        nxt = dict(self.cmd, commandId=2, missionId=3, missionStepId=4)
+        with self.assertRaisesRegex(Rejected, 'FULL_EXECUTION_BUSY_OR_FAULTED'):
+            self.receive(nxt, epoch=self.transport.epoch)
+        self.engine.tick()
+        self.assertEqual(len(self.ros.requests), 1)
+
+    def test_a_verified_terminal_outcome_reopens_admission_for_the_next_mission(self):
+        self.dispatch()
+        self.engine.ros_result(canonical(self.success()))
+        self.assertEqual(json.loads(self.journal.get(1)['result'])['status'], 'SUCCEEDED')
+        self.ros.faulted = False
+        nxt = dict(self.cmd, commandId=2, missionId=3, missionStepId=4)
+        self.receive(nxt)
+        self.engine.tick()
+        self.assertEqual(len(self.ros.requests), 2, 'a clean goal leaves admission open')
 
     def test_a_clock_step_while_idle_does_not_block_later_commands(self):
         self.clock.wall += 3600  # NTP steps the wall clock after the Gateway started
@@ -639,7 +755,8 @@ class ExecutionTests(unittest.TestCase):
             entered.set()
             release.wait(1)
             return SimpleNamespace(success=True)
-        adapter = SimpleNamespace(move_to_point=move, cancel_current_goal=Mock(), close=Mock())
+        adapter = SimpleNamespace(move_to_point=move, cancel_current_goal=Mock(), close=Mock(),
+                                  has_active_goal=lambda: False)
         execution = NavigationExecution(adapter)
         execution.start({})
         self.assertTrue(entered.wait(1))
@@ -654,7 +771,8 @@ class ExecutionTests(unittest.TestCase):
             execution.start({})
 
     def test_adapter_error_latches_execution(self):
-        execution = NavigationExecution(SimpleNamespace(move_to_point=Mock(side_effect=ValueError())))
+        execution = NavigationExecution(SimpleNamespace(move_to_point=Mock(side_effect=ValueError()),
+                                                        has_active_goal=lambda: False))
         execution.start({})
         execution.thread.join(1)
         self.assertEqual(execution.poll(), (True, None))
@@ -666,7 +784,8 @@ class ExecutionTests(unittest.TestCase):
             entered.set()
             release.wait(1)
             return SimpleNamespace(success=False)
-        execution = NavigationExecution(SimpleNamespace(move_to_point=move, cancel_current_goal=Mock(), close=Mock()))
+        execution = NavigationExecution(SimpleNamespace(move_to_point=move, cancel_current_goal=Mock(),
+                                                        close=Mock(), has_active_goal=lambda: False))
         execution.start({})
         self.assertTrue(entered.wait(1))
         execution.cancel()

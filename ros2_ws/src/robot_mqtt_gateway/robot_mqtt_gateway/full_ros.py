@@ -499,10 +499,14 @@ class FullRos:
         # Stop before publishing either terminal outcome, including success.
         self.stop(fault=result is None or not result.success)
         success = result is not None and result.success
+        # A goal Nav2 did not finish inside timeout_seconds is reported apart from any other
+        # Nav2 failure; a Backend CANCEL never reaches here (the Gateway reports it itself).
+        timed_out = result is not None and getattr(result, 'timed_out', False)
+        error = None if success else 'NAVIGATION_EXECUTION_TIMEOUT' if timed_out else 'NAV2_EXECUTION_FAILED'
         return dict(workflow_id=active['workflow_id'], step_id=active['step_id'],
                     status='SUCCEEDED' if success else 'FAILED',
                     output={'action': 'MOVE_TO_POINT'} if success else {},
-                    error=None if success else 'NAV2_EXECUTION_FAILED')
+                    error=error)
 
     def close(self):
         self.stop_teleop()
