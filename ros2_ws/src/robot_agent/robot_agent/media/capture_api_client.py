@@ -69,6 +69,14 @@ class CaptureApiClient:
             raise CaptureApiError('CAPTURE_RESPONSE_INVALID')
         return [self.validate_job(job) for job in jobs]
 
+    def create(self, identity):
+        """Reserve a Robot-origin JPEG using a UUID persisted before this call."""
+        job = self.validate_job(self._call('POST', '', {
+            'requestId': request_id(identity), 'mode': 'SNAPSHOT'}), identity)
+        if job['origin'] != 'ROBOT' or job['mode'] != 'SNAPSHOT':
+            raise CaptureApiError('CAPTURE_RESPONSE_INVALID')
+        return job
+
     def claim(self, identity):
         job = self.validate_job(self._call('POST', f'/{request_id(identity)}/claim'), identity)
         try:
