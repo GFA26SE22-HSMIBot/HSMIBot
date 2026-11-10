@@ -7,6 +7,7 @@ import signal
 import threading
 
 from robot_agent.media.face_gallery_sync import FaceGalleryApi, FaceGalleryStore
+from robot_agent.media.face_gallery_embeddings import FaceGalleryEmbeddings, LocalEmbeddingAi
 from robot_agent.media.local_media_store import StorageRootLock, validate_ssd
 
 
@@ -16,9 +17,14 @@ def main(args=None):
     parser.add_argument('--root', required=True, help='Separate private SSD directory, not capture storage')
     parser.add_argument('--ssd-mount', required=True)
     parser.add_argument('--poll-seconds', type=int, default=0, help='0 for one sync; otherwise 5..300')
+    parser.add_argument('--embeddings', action='store_true', help='Build local embeddings; config requires ai_token')
+    parser.add_argument('--local-embeddings-only', action='store_true', help='Use SSD originals without contacting VPS')
+    parser.add_argument('--house-id', type=int, help='Expected House; required for local-embeddings-only')
     options = parser.parse_args(args)
     if options.poll_seconds != 0 and not 5 <= options.poll_seconds <= 300:
         parser.error('poll-seconds must be 0 or 5..300')
+    if options.local_embeddings_only and (options.house_id is None or options.house_id < 1):
+        parser.error('local-embeddings-only requires a positive house-id')
     path = Path(options.config)
     if path.is_symlink() or path.stat().st_mode & 0o077:
         parser.error('Private non-symlink config (0600) required')
@@ -33,9 +39,21 @@ def main(args=None):
     try:
         api = FaceGalleryApi(config['backend_url'], config['robot_id'], config['gateway_key'])
         store = FaceGalleryStore(root, api)
+        embeddings = (FaceGalleryEmbeddings(store, LocalEmbeddingAi(config['ai_token']))
+                      if options.embeddings or options.local_embeddings_only else None)
         while not stop.is_set():
             try:
+                if options.local_embeddings_only:
+                    with embeddings.read(options.house_id) as cached:
+                        print('FACE_GALLERY_EMBEDDINGS=PASS images=' + str(len(cached['images'])), flush=True)
+                    if options.poll_seconds == 0:
+                        return 0
+                    stop.wait(options.poll_seconds)
+                    continue
                 manifest = store.sync()
+                if embeddings is not None:
+                    with embeddings.read(manifest['houseId']) as cached:
+                        print('FACE_GALLERY_EMBEDDINGS=PASS images=' + str(len(cached['images'])), flush=True)
                 print('FACE_GALLERY_SYNC=PASS ' + json.dumps({
                     'version': manifest['version'], 'images': len(manifest['images'])}), flush=True)
             except Exception as exc:

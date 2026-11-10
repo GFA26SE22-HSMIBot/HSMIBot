@@ -159,13 +159,13 @@ class FaceGalleryStore:
             raise OSError('SSD filesystem changed')
 
     @staticmethod
-    def _json(path):
+    def _json(path, max_bytes=MAX_MANIFEST_BYTES):
         if path.is_symlink():
             raise ValueError('Unsafe gallery metadata')
         fd = os.open(str(path), os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
         with os.fdopen(fd, 'rb') as stream:
-            raw = stream.read(MAX_MANIFEST_BYTES + 1)
-        if len(raw) > MAX_MANIFEST_BYTES:
+            raw = stream.read(max_bytes + 1)
+        if len(raw) > max_bytes:
             raise ValueError('Gallery metadata too large')
         return json.loads(raw)
 
@@ -178,7 +178,7 @@ class FaceGalleryStore:
                 output.flush()
                 os.fsync(output.fileno())
             os.replace(temporary, target)
-            sync_directory(self.root)
+            sync_directory(target.parent)
         finally:
             Path(temporary).unlink(missing_ok=True)
 
