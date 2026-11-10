@@ -8,10 +8,13 @@ request-supplied commands or paths: restarts use only the existing bringup scrip
 (hsmibot-stop-launch.sh, after which systemd Restart=always relaunches in the new mode;
 hsmibot-containers.sh restart-gateway; the read-only hsmibot-launch-probe.sh).
 Nothing here arms motion or grants localization: Apply Map moves START aside and every restart
-drops the Gateway's in-memory localization confirmation.
+drops the Gateway's in-memory localization confirmation. Multi-Map (docs/contracts/multi-map-v1.md
+section 4): APPLY_MAP carries the expected PGM SHA-256, restarts stay inside the systemd start limit,
+a failed apply restores the previous registry/START, and a request ID is executed at most once.
 """
 
 import argparse
+from collections import OrderedDict
 import importlib.util
 import json
 import math
@@ -33,6 +36,15 @@ OPERATIONS = ('START_MAPPING', 'STOP_MAPPING', 'SAVE_MAP', 'APPLY_MAP', 'ROLLBAC
 NAME = re.compile(r'[a-z][a-z0-9_]{2,47}\Z')
 STEM = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,63}\Z')
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z')
+SHA256 = re.compile(r'[0-9a-f]{64}\Z')
+RESULT = re.compile(r'[A-Z0-9_]{1,80}\Z')
+# hsmibot-robot.service: StartLimitIntervalSec=600, StartLimitBurst=5. One start stays reserved for the
+# service's own start (boot / robot-up), so at most 4 manager-caused restarts fit in any 600 s window.
+START_LIMIT_INTERVAL_SECONDS = 600.0
+START_LIMIT_BURST = 5
+RESTART_BUDGET = START_LIMIT_BURST - 1
+# Executed request IDs (and their final result) survive a Mode Manager restart.
+PROCESSED_MAX = 256
 REQUEST_KEYS = {'schema_version', 'request_id', 'operation', 'params', 'created_at'}
 MAX_REQUEST_AGE_SECONDS = 60.0
 FUTURE_TOLERANCE_SECONDS = 5.0
@@ -179,8 +191,13 @@ def validate_request(raw, filename, now):
     params, operation = value['params'], value['operation']
     if operation in ('START_MAPPING', 'STOP_MAPPING', 'ROLLBACK_MAP'):
         valid = not params
-    elif operation in ('SAVE_MAP', 'APPLY_MAP'):
+    elif operation == 'SAVE_MAP':
         valid = set(params) == {'name'} and isinstance(params['name'], str) and NAME.fullmatch(params['name'])
+    elif operation == 'APPLY_MAP':
+        # Any catalog stem (saved or imported map), pinned by the PGM hash the Backend registered.
+        valid = (set(params) == {'name', 'imageSha256'} and isinstance(params['name'], str) and
+                 STEM.fullmatch(params['name']) and isinstance(params['imageSha256'], str) and
+                 SHA256.fullmatch(params['imageSha256']))
     else:
         valid = (set(params) == {'x', 'y', 'yaw'} and _number(params['x'], 1000) and _number(params['y'], 1000)
                  and _number(params['yaw'], math.pi))
@@ -231,6 +248,7 @@ class ModeManager:
         self.repo = Path(repo) if repo is not None else active_map.repo_root()
         self.requests, self.pending = self.mode_dir / 'requests', self.mode_dir / 'pending-maps'
         self.mode_file, self.status_file = self.mode_dir / 'mode', self.mode_dir / 'status.json'
+        self.restarts_file, self.processed_file = self.mode_dir / 'restarts.json', self.mode_dir / 'processed.json'
         self.maps = self.repo / active_map.MAPS_REL
         self.registry = self.repo / active_map.CONFIG_REL
         self.config = self.registry.parent
@@ -246,10 +264,12 @@ class ModeManager:
         self.handled = set()
         self.last_request_id = self.last_result = None
         self._restore_last()
+        self.processed = self._load_processed()
         self.mode = read_mode(self.mode_file)
         # At startup the launch for the current mode must be observed before mapping requests are served.
         self.state = 'SWITCHING'
-        self.switch = dict(old_pid=None, deadline=self.monotonic() + switch_timeout, result=None, job=None)
+        self.switch = dict(old_pid=None, deadline=self.monotonic() + switch_timeout, result=None, job=None,
+                           request_id=None, rollback=None)
         self.next_heartbeat = self.next_failed_probe = 0.0
 
     # ----- status -----
@@ -258,13 +278,13 @@ class ModeManager:
             value = _strict_json(read_regular(self.status_file, 65536))
             if isinstance(value.get('lastRequestId'), str) and UUID.fullmatch(value['lastRequestId']):
                 self.last_request_id = value['lastRequestId']
-            if isinstance(value.get('lastResult'), str) and re.fullmatch(r'[A-Z0-9_]{1,80}', value['lastResult']):
+            if isinstance(value.get('lastResult'), str) and RESULT.fullmatch(value['lastResult']):
                 self.last_result = value['lastResult']
         except (OSError, ValueError, AttributeError, UnicodeError):
             pass
 
-    def _registered_stem(self, path):
-        """Stem of a registry file whose map files still match its hashes, else None."""
+    def _registered(self, path):
+        """The record of a registry file whose map files still match its hashes, else None."""
         try:
             value = _strict_json(read_regular(path, 65536))
             record = value['active_map']
@@ -274,16 +294,71 @@ class ModeManager:
                 return None
             if active_map.fingerprint(self.repo, record['map_name']) != record:
                 return None
-            stem = Path(record['map_name']).stem
-            return stem if STEM.fullmatch(stem) else None
+            return record if STEM.fullmatch(Path(record['map_name']).stem) else None
         except (OSError, ValueError, KeyError, TypeError, UnicodeError, active_map.MapPolicyError):
             return None
+
+    def _registered_stem(self, path):
+        record = self._registered(path)
+        return None if record is None else Path(record['map_name']).stem
 
     def active_stem(self):
         return self._registered_stem(self.registry)
 
     def previous_stem(self):
         return self._registered_stem(self.previous)
+
+    # ----- executed-request record and systemd start budget (both persisted in the mode directory) -----
+    def _load_processed(self):
+        processed = OrderedDict()
+        try:
+            value = _strict_json(read_regular(self.processed_file, 65536))
+            if value.get('schema_version') == 1 and isinstance(value.get('requests'), list):
+                for entry in value['requests'][-PROCESSED_MAX:]:
+                    if (isinstance(entry, list) and len(entry) == 2 and isinstance(entry[0], str) and
+                            UUID.fullmatch(entry[0]) and
+                            (entry[1] is None or isinstance(entry[1], str) and RESULT.fullmatch(entry[1]))):
+                        processed[entry[0]] = entry[1]
+        except (OSError, ValueError, AttributeError, UnicodeError):
+            pass
+        return processed
+
+    def _remember(self, request_id, result):
+        if request_id is None:
+            return
+        self.processed[request_id] = result
+        self.processed.move_to_end(request_id)
+        while len(self.processed) > PROCESSED_MAX:
+            self.processed.popitem(last=False)
+        raw = json.dumps(dict(schema_version=1, requests=[list(item) for item in self.processed.items()]),
+                         separators=(',', ':')).encode() + b'\n'
+        try:
+            atomic_write(self.processed_file, raw, 0o644)
+        except OSError as exc:
+            self.log('MODE_PROCESSED_WRITE_FAILED %s' % type(exc).__name__)
+
+    def recent_restarts(self):
+        """Wall-clock times of manager-caused launch restarts inside the systemd start-limit window.
+
+        A clock that jumped backwards keeps its entries counted (conservative); a missing or unreadable
+        file counts as none (a start-limit hit is then still reported by the relaunch probe)."""
+        now = self.clock()
+        try:
+            value = _strict_json(read_regular(self.restarts_file, 16384))
+            starts = value['starts'] if value.get('schema_version') == 1 else []
+        except (OSError, ValueError, AttributeError, KeyError, UnicodeError):
+            return []
+        return [t for t in starts if _number(t, 1e11) and abs(now - t) < START_LIMIT_INTERVAL_SECONDS]
+
+    def _require_restarts(self, count):
+        """Refuse before anything is stopped when `count` more restarts would exceed the start limit."""
+        if len(self.recent_restarts()) + count > RESTART_BUDGET:
+            raise Refused('MODE_SWITCH_RATE_LIMITED')
+
+    def _record_restart(self):
+        starts = self.recent_restarts() + [round(self.clock(), 3)]
+        raw = json.dumps(dict(schema_version=1, starts=starts), separators=(',', ':')).encode() + b'\n'
+        atomic_write(self.restarts_file, raw, 0o644)
 
     def _light_check(self, path):
         try:
@@ -323,8 +398,10 @@ class ModeManager:
         return sorted(chosen)
 
     def status(self):
-        active, previous = self.active_stem(), self.previous_stem()
-        return dict(mode=self.mode, state=self.state, activeMap=active, previousMap=previous,
+        record, previous = self._registered(self.registry), self.previous_stem()
+        active = None if record is None else Path(record['map_name']).stem
+        return dict(mode=self.mode, state=self.state, activeMap=active,
+                    activeMapSha256=None if record is None else record['image_sha256'], previousMap=previous,
                     maps=self.catalog(active, previous), lastRequestId=self.last_request_id,
                     lastResult=self.last_result, updatedAt=round(self.clock(), 3))
 
@@ -367,20 +444,33 @@ class ModeManager:
             return
         if self._running_expected(self.probe(), switch['old_pid']):
             self.state = 'ACTIVE'
-            if switch['result'] is not None:
-                self.last_result = switch['result']
+            self._final(switch['result'])
             self.log('MODE_ACTIVE mode=%s result=%s' % (self.mode, switch['result']))
         elif now >= switch['deadline']:
             self._failed('the %s launch was not observed running' % self.mode)
 
-    def _failed(self, reason):
-        self.state = 'FAILED'
-        if self.switch['result'] is not None:
-            self.last_result = 'SWITCH_FAILED'
-        self.log('MODE_SWITCH_FAILED mode=%s: %s' % (self.mode, reason))
+    def _final(self, result):
+        """The outcome of the pending switch, paired with the request that caused it."""
+        if result is None:
+            return
+        self.last_result = result
+        self._remember(self.switch.get('request_id'), result)
 
-    def _switch(self, target, result, restart_gateway):
+    def _failed(self, reason):
+        if self.switch.get('rollback') is not None:
+            self._roll_back_apply(reason)
+            return
+        self.state = 'FAILED'
+        self.log('MODE_SWITCH_FAILED mode=%s: %s' % (self.mode, reason))
+        # A failed rollback relaunch keeps its result: the registry/START were restored, the launch is not up.
+        self._final(None if self.switch['result'] is None else
+                    self.switch['result'] if self.switch['result'] == 'MAP_APPLY_FAILED_ROLLED_BACK' else
+                    'SWITCH_FAILED')
+
+    def _switch(self, target, result, restart_gateway, request_id=None, rollback=None):
         found = self.probe()
+        # Counted before anything stops, so a crash right after the stop still counts against the limit.
+        self._record_restart()
         atomic_write(self.mode_file, (target + '\n').encode(), 0o644)
         self.mode, self.state = target, 'SWITCHING'
         commands = [[self.bringup / 'hsmibot-stop-launch.sh']]
@@ -388,13 +478,65 @@ class ModeManager:
             commands.append([self.bringup / 'hsmibot-containers.sh', 'restart-gateway'])
         self.switch = dict(old_pid=None if found is None else found[0],
                            deadline=self.monotonic() + self.switch_timeout, result=result,
-                           job=self.job(self.runner, commands))
+                           job=None, request_id=request_id, rollback=rollback)
+        self.switch['job'] = self.job(self.runner, commands)
         return None  # the final result arrives with ACTIVE / FAILED
+
+    def _roll_back_apply(self, reason):
+        """APPLY_MAP relaunch failed: restore the previous registry and START, then relaunch that map."""
+        request_id, backup = self.switch.get('request_id'), self.switch['rollback']
+        self.log('MAP_APPLY_FAILED %s: %s; restoring the previous map' % (Path(backup['name']).stem, reason))
+        self.catalog_cache.clear()
+        if not self._restore(backup):
+            self.state = 'FAILED'
+            self.switch['rollback'] = None
+            self._final('SWITCH_FAILED')  # the previous files could not all be restored: nothing is claimed
+            return
+        try:
+            # The slot was reserved when the apply was admitted (two restarts per APPLY_MAP).
+            self._switch('NAVIGATION', 'MAP_APPLY_FAILED_ROLLED_BACK', True, request_id)
+        except OSError as exc:
+            self.log('MAP_ROLLBACK_RELAUNCH_FAILED %s' % type(exc).__name__)
+            self.state = 'FAILED'
+            self.switch['rollback'] = None
+            self._final('MAP_APPLY_FAILED_ROLLED_BACK')
 
     # ----- operations -----
     def _move_start_aside(self, stem):
+        """The backup path START was moved to, or None when there was no START."""
         if self.start.exists() or self.start.is_symlink():
-            os.replace(self.start, self.config / ('start-pose.json.%s.bak' % (stem or 'unregistered')))
+            backup = self.config / ('start-pose.json.%s.bak' % (stem or 'unregistered'))
+            os.replace(self.start, backup)
+            return backup
+        return None
+
+    def _read_optional(self, path):
+        return read_regular(path, 65536) if path.is_file() and not path.is_symlink() else None
+
+    def _restore(self, backup):
+        """Put back the registry, the rollback registry and START exactly as before an apply; True when complete."""
+        complete = True
+        for path, raw in ((self.registry, backup['registry']), (self.previous, backup['previous'])):
+            try:
+                if raw is None:
+                    _unlink(path)
+                else:
+                    atomic_write(path, raw)
+            except OSError:
+                complete = False
+        moved = backup.get('start')
+        if moved is not None:
+            try:
+                if self.start.exists() or self.start.is_symlink():
+                    raise OSError('a START appeared during the apply')
+                os.replace(moved, self.start)
+            except OSError:
+                complete = False
+        self.catalog_cache.clear()
+        try:
+            return complete and self._read_optional(self.registry) == backup['registry']
+        except (OSError, ValueError):
+            return False
 
     def _check_pending(self, name):
         try:
@@ -463,23 +605,44 @@ class ModeManager:
     def _registry_raw(self, record):
         return (json.dumps({'schema_version': '1.0', 'active_map': record}, indent=2, sort_keys=True) + '\n').encode()
 
-    def apply_map(self, name):
+    def apply_map(self, name, image_sha256, request_id=None):
         record = self._check_catalog_map(name)
+        if record['image_sha256'] != image_sha256:
+            raise Refused('MAP_HASH_MISMATCH')  # a different bundle under the same name is never applied
         current = self.active_stem()
         if current == name:
-            return 'MAP_ALREADY_ACTIVE'
-        if self.registry.is_file() and not self.registry.is_symlink():
-            atomic_write(self.previous, read_regular(self.registry, 65536))
-        # Localization can only become READY again after a new START for the new map and a confirmation.
-        self._move_start_aside(current)
-        atomic_write(self.registry, self._registry_raw(record))
-        self.catalog_cache.clear()
-        return self._switch('NAVIGATION', 'MAP_APPLIED', True)
+            if self.mode == 'NAVIGATION' and self.state == 'ACTIVE':
+                return 'MAP_APPLIED'  # already the verified active map with this hash: no restart, START kept
+            self._require_restarts(1)
+            return self._switch('NAVIGATION', 'MAP_APPLIED', True, request_id)
+        # One restart for the new map and one reserved for relaunching the previous map if it fails.
+        self._require_restarts(2)
+        backup = dict(name=record['map_name'], registry=self._read_optional(self.registry),
+                      previous=self._read_optional(self.previous), start=None)
+        try:
+            if backup['registry'] is not None:
+                atomic_write(self.previous, backup['registry'])
+            # Localization can only become READY again after a new START for the new map and a confirmation.
+            backup['start'] = self._move_start_aside(current)
+            atomic_write(self.registry, self._registry_raw(record))
+            self.catalog_cache.clear()
+            installed = self._registered(self.registry)
+            if installed is None or installed != record:
+                raise ValueError('the registry does not verify after the write')
+        except (OSError, ValueError) as exc:
+            # Nothing was stopped yet: restore the files and keep running the previous map.
+            self.log('MAP_APPLY_FAILED %s: %s' % (name, type(exc).__name__))
+            return 'MAP_APPLY_FAILED_ROLLED_BACK' if self._restore(backup) else 'STORAGE_ERROR'
+        try:
+            return self._switch('NAVIGATION', 'MAP_APPLIED', True, request_id, rollback=backup)
+        except OSError:  # the restart counter or the mode file could not be written: nothing stopped yet
+            return 'MAP_APPLY_FAILED_ROLLED_BACK' if self._restore(backup) else 'STORAGE_ERROR'
 
-    def rollback_map(self):
+    def rollback_map(self, request_id=None):
         previous = self.previous_stem()
         if previous is None:
             return 'NO_PREVIOUS_MAP'
+        self._require_restarts(1)
         previous_raw = read_regular(self.previous, 65536)
         current_raw = read_regular(self.registry, 65536) if self.registry.is_file() else None
         self._move_start_aside(self.active_stem())
@@ -491,7 +654,7 @@ class ModeManager:
         backup = self.config / ('start-pose.json.%s.bak' % previous)
         if backup.is_file() and not backup.is_symlink():
             os.replace(backup, self.start)
-        return self._switch('NAVIGATION', 'MAP_ROLLED_BACK', True)
+        return self._switch('NAVIGATION', 'MAP_ROLLED_BACK', True, request_id)
 
     def save_start(self, params):
         if self.mode != 'NAVIGATION':
@@ -524,17 +687,19 @@ class ModeManager:
         return 'START_SAVED'
 
     def execute(self, request):
-        operation, params = request['operation'], request['params']
-        if operation == 'START_MAPPING':
-            return 'MODE_MISMATCH' if self.mode != 'NAVIGATION' else self._switch('MAPPING', 'MODE_ACTIVE', False)
-        if operation == 'STOP_MAPPING':
-            return 'MODE_MISMATCH' if self.mode != 'MAPPING' else self._switch('NAVIGATION', 'MODE_ACTIVE', False)
+        operation, params, request_id = request['operation'], request['params'], request['request_id']
+        if operation in ('START_MAPPING', 'STOP_MAPPING'):
+            source, target = ('NAVIGATION', 'MAPPING') if operation == 'START_MAPPING' else ('MAPPING', 'NAVIGATION')
+            if self.mode != source:
+                return 'MODE_MISMATCH'
+            self._require_restarts(1)
+            return self._switch(target, 'MODE_ACTIVE', False, request_id)
         if operation == 'SAVE_MAP':
             return self.save_map(params['name'])
         if operation == 'APPLY_MAP':
-            return self.apply_map(params['name'])
+            return self.apply_map(params['name'], params['imageSha256'], request_id)
         if operation == 'ROLLBACK_MAP':
-            return self.rollback_map()
+            return self.rollback_map(request_id)
         return self.save_start(params)
 
     def _requests(self):
@@ -546,8 +711,8 @@ class ModeManager:
         found = []
         for name in names[:MAX_REQUESTS_PER_TICK]:
             path = self.requests / name
-            if name in self.handled:
-                _unlink(path)  # deletion failed earlier; never processed twice
+            if name in self.handled and name[:-5] not in self.processed:
+                _unlink(path)  # deletion failed earlier; never processed twice (recorded IDs report again)
                 continue
             try:
                 raw = read_regular(path, MAX_REQUEST_BYTES)
@@ -569,6 +734,13 @@ class ModeManager:
         valid, rejected = [], False
         now = self.clock()
         for name, path, raw in self._requests():
+            request_id = name[:-5] if UUID.fullmatch(name[:-5]) else None
+            if request_id in self.processed:
+                # Executed once already (possibly before a restart): report that outcome, never run it again.
+                # A switch interrupted by a Mode Manager restart has no known outcome.
+                self._finish(name, path, request_id, self.processed[request_id] or 'REQUEST_DUPLICATE')
+                rejected = True
+                continue
             request, code = validate_request(raw, name, now)
             if code is not None:
                 self._finish(name, path, request, code)
@@ -585,6 +757,7 @@ class ModeManager:
         except Exception as exc:
             self.log('MODE_REQUEST_ERROR %s: %s' % (request['operation'], type(exc).__name__))
             result = 'STORAGE_ERROR'
+        self._remember(request['request_id'], result)
         self._finish(name, path, request['request_id'], result)
         return True
 

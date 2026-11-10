@@ -60,8 +60,10 @@ def map_identity(local):
 
 
 def operation(wall, kind='SET_INITIAL_POSE', params=None, request=REQUEST, window=10):
-    if kind in ('SAVE_MAP', 'APPLY_MAP'):
+    if kind == 'SAVE_MAP':
         params = params if params is not None else {'name': 'home_20261110'}
+    elif kind == 'APPLY_MAP':
+        params = params if params is not None else {'name': 'home_20261110', 'imageSha256': 'a' * 64}
     elif kind != 'SET_INITIAL_POSE':
         params = {}
     elif params is None:

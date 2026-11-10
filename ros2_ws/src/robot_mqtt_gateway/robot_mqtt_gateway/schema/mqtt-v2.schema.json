@@ -1756,6 +1756,13 @@
                   ],
                   "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
                 },
+                "activeMapSha256": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[0-9a-f]{64}$"
+                },
                 "previousMap": {
                   "type": [
                     "string",
@@ -2331,10 +2338,7 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
         "operation": {
-          "enum": [
-            "SAVE_MAP",
-            "APPLY_MAP"
-          ]
+          "const": "SAVE_MAP"
         },
         "sentAt": {
           "type": "string",
@@ -2354,6 +2358,65 @@
             "name": {
               "type": "string",
               "pattern": "^[a-z][a-z0-9_]{2,47}$"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "requestId",
+        "operation",
+        "sentAt",
+        "expiresAt",
+        "params"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "OPERATION"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "operation": {
+          "const": "APPLY_MAP"
+        },
+        "sentAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "imageSha256"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+            },
+            "imageSha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
             }
           }
         }

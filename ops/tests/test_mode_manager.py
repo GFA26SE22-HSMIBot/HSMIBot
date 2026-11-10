@@ -23,7 +23,9 @@ ROOT = Path(__file__).resolve().parents[2]
 OFFICIAL = 'map_apartment_20261104'
 FULL = 'python3 /opt/ros/humble/bin/ros2 launch /home/ubuntu/ros2_ws/src/bringup/launch/hsmibot_full.launch.py'
 MAPPING = 'python3 /opt/ros/humble/bin/ros2 launch /home/ubuntu/ros2_ws/src/bringup/launch/hsmibot_mapping.launch.py'
-STATUS_KEYS = {'mode', 'state', 'activeMap', 'previousMap', 'maps', 'lastRequestId', 'lastResult', 'updatedAt'}
+STATUS_KEYS = {'mode', 'state', 'activeMap', 'activeMapSha256', 'previousMap', 'maps', 'lastRequestId', 'lastResult',
+               'updatedAt'}
+OFFICIAL_SHA = json.loads((ROOT / active_map.CONFIG_REL).read_text())['active_map']['image_sha256']
 
 
 class SyncJob:
@@ -129,6 +131,12 @@ class ModeManagerCase(unittest.TestCase):
     def configured(self):
         return self.start_module.configured_start(self.config.parent, self.maps)[0]
 
+    def sha(self, stem):
+        return active_map.sha256_file(self.maps / (stem + '.pgm'))
+
+    def apply(self, stem, sha=None, **kwargs):
+        return self.request('APPLY_MAP', {'name': stem, 'imageSha256': sha or self.sha(stem)}, **kwargs)
+
 
 class StartupAndStatusTests(ModeManagerCase):
     def test_no_mode_file_is_navigation_and_status_is_written_atomically(self):
@@ -136,8 +144,9 @@ class StartupAndStatusTests(ModeManagerCase):
         self.assertEqual(self.manager.state, 'SWITCHING')
         self.manager.tick()
         value = self.status()
-        self.assertEqual(value, dict(mode='NAVIGATION', state='ACTIVE', activeMap=OFFICIAL, previousMap=None,
-                                     maps=[OFFICIAL], lastRequestId=None, lastResult=None, updatedAt=self.wall))
+        self.assertEqual(value, dict(mode='NAVIGATION', state='ACTIVE', activeMap=OFFICIAL, activeMapSha256=OFFICIAL_SHA,
+                                     previousMap=None, maps=[OFFICIAL], lastRequestId=None, lastResult=None,
+                                     updatedAt=self.wall))
         path = self.mode_dir / 'status.json'
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644)
         self.assertEqual(sorted(p.name for p in self.mode_dir.iterdir()), ['pending-maps', 'requests', 'status.json'])
@@ -214,8 +223,11 @@ class RequestValidationTests(ModeManagerCase):
         cases = [dict(operation='REBOOT'), dict(operation='SHELL', params={'cmd': 'rm -rf /'}),
                  dict(operation='SAVE_MAP', params={'name': '../../etc/passwd'}),
                  dict(operation='SAVE_MAP', params={'name': 'Home'}), dict(operation='SAVE_MAP', params={'name': 'ab'}),
-                 dict(operation='APPLY_MAP', params={'name': 'home/../x'}), dict(operation='APPLY_MAP', params={}),
-                 dict(operation='APPLY_MAP', params={'name': 'home_1', 'path': '/tmp/x'}),
+                 dict(operation='APPLY_MAP', params={'name': 'home/../x', 'imageSha256': '0' * 64}),
+                 dict(operation='APPLY_MAP', params={}), dict(operation='APPLY_MAP', params={'name': 'home_1'}),
+                 dict(operation='APPLY_MAP', params={'name': 'home_1', 'imageSha256': 'A' * 64}),
+                 dict(operation='APPLY_MAP', params={'name': 'home_1', 'imageSha256': '0' * 63}),
+                 dict(operation='APPLY_MAP', params={'name': 'home_1', 'imageSha256': '0' * 64, 'path': '/tmp/x'}),
                  dict(operation='START_MAPPING', params={'force': True}),
                  dict(operation='SAVE_START', params={'x': True, 'y': 0, 'yaw': 0}),
                  dict(operation='SAVE_START', params={'x': 0, 'y': 0, 'yaw': 4}),
@@ -254,7 +266,7 @@ class RequestValidationTests(ModeManagerCase):
 
     def test_one_request_at_a_time_oldest_first(self):
         first = self.request('START_MAPPING', created=self.wall - 2)
-        second = self.request('APPLY_MAP', {'name': OFFICIAL}, created=self.wall - 1)
+        second = self.apply(OFFICIAL, created=self.wall - 1)
         self.manager.tick()
         self.assertEqual((self.status()['lastRequestId'], self.manager.state), (first, 'SWITCHING'))
         self.manager.tick()  # the launch is not new yet: nothing else is processed while switching
@@ -262,7 +274,11 @@ class RequestValidationTests(ModeManagerCase):
         self.launch = (8, MAPPING)
         self.manager.tick()
         value = self.status()
-        self.assertEqual((value['lastRequestId'], value['lastResult']), (second, 'MAP_ALREADY_ACTIVE'))
+        # The active map from MAPPING: back to NAVIGATION on the same registry, START untouched.
+        self.assertEqual((value['lastRequestId'], value['lastResult'], value['mode']), (second, None, 'NAVIGATION'))
+        self.launch = (9, FULL)
+        self.manager.tick()
+        self.assertEqual((self.status()['lastRequestId'], self.status()['lastResult']), (second, 'MAP_APPLIED'))
 
 
 class ModeSwitchTests(ModeManagerCase):
@@ -331,7 +347,7 @@ class ModeSwitchTests(ModeManagerCase):
         self.pending('home_one')
         self.request('SAVE_MAP', {'name': 'home_one'})
         self.manager.tick()
-        self.request('APPLY_MAP', {'name': 'home_one'})
+        self.apply('home_one')
         self.manager.tick()
         allowed = {(str(self.repo / 'ops/bringup/hsmibot-stop-launch.sh'),),
                    (str(self.repo / 'ops/bringup/hsmibot-containers.sh'), 'restart-gateway')}
@@ -427,7 +443,7 @@ class ApplyRollbackTests(ModeManagerCase):
     def test_apply_backs_up_registry_moves_start_aside_and_restarts_launch_and_gateway(self):
         start = self.write_start()
         self.assertEqual(self.configured(), 'START_POSE_CONFIGURED')
-        request_id = self.request('APPLY_MAP', {'name': 'home_20261110'})
+        request_id = self.apply('home_20261110')
         self.manager.tick()
         self.assertEqual((self.config / 'active-map.previous.json').read_bytes(), self.registry_before)
         report = active_map.inspect(self.repo)
@@ -443,13 +459,14 @@ class ApplyRollbackTests(ModeManagerCase):
         value = self.finish_switch(21)
         self.assertEqual((value['mode'], value['state'], value['activeMap'], value['previousMap'], value['lastResult']),
                          ('NAVIGATION', 'ACTIVE', 'home_20261110', OFFICIAL, 'MAP_APPLIED'))
+        self.assertEqual(value['activeMapSha256'], self.sha('home_20261110'))
 
     def test_apply_from_mapping_returns_to_navigation(self):
         self.request('START_MAPPING')
         self.manager.tick()
         self.launch = (30, MAPPING)
         self.manager.tick()
-        self.request('APPLY_MAP', {'name': 'home_20261110'})
+        self.apply('home_20261110')
         self.manager.tick()
         self.assertEqual((self.mode_dir / 'mode').read_text(), 'NAVIGATION\n')
         self.assertEqual(self.finish_switch(31)['lastResult'], 'MAP_APPLIED')
@@ -457,10 +474,11 @@ class ApplyRollbackTests(ModeManagerCase):
     def test_apply_refusals_change_nothing(self):
         start = self.write_start()
         (self.maps / 'home_broken.yaml').write_bytes(saved_yaml('home_broken'))
-        for name, code in (('home_missing', 'MAP_NOT_FOUND'), ('home_broken', 'MAP_INVALID'),
-                           (OFFICIAL, 'MAP_ALREADY_ACTIVE')):
+        for name, sha, code in (('home_missing', '0' * 64, 'MAP_NOT_FOUND'), ('home_broken', '0' * 64, 'MAP_INVALID'),
+                                ('home_20261110', '0' * 64, 'MAP_HASH_MISMATCH'),
+                                (OFFICIAL, OFFICIAL_SHA, 'MAP_APPLIED')):  # already active: nothing restarts
             with self.subTest(name=name):
-                self.request('APPLY_MAP', {'name': name})
+                self.apply(name, sha)
                 self.manager.tick()
                 self.assertEqual(self.status()['lastResult'], code)
                 self.assertEqual((self.repo / active_map.CONFIG_REL).read_bytes(), self.registry_before)
@@ -473,7 +491,7 @@ class ApplyRollbackTests(ModeManagerCase):
         self.request('ROLLBACK_MAP')
         self.manager.tick()
         self.assertEqual(self.status()['lastResult'], 'NO_PREVIOUS_MAP')
-        self.request('APPLY_MAP', {'name': 'home_20261110'})
+        self.apply('home_20261110')
         self.manager.tick()
         self.finish_switch(40)
         applied = (self.repo / active_map.CONFIG_REL).read_bytes()
@@ -490,7 +508,7 @@ class ApplyRollbackTests(ModeManagerCase):
                          (OFFICIAL, 'home_20261110', request_id, 'MAP_ROLLED_BACK'))
 
     def test_rollback_refuses_a_previous_registry_whose_files_changed(self):
-        self.request('APPLY_MAP', {'name': 'home_20261110'})
+        self.apply('home_20261110')
         self.manager.tick()
         self.finish_switch(50)
         previous = json.loads((self.config / 'active-map.previous.json').read_text())
@@ -503,6 +521,189 @@ class ApplyRollbackTests(ModeManagerCase):
         self.assertEqual(self.status()['lastResult'], 'NO_PREVIOUS_MAP')
         self.assertEqual((self.repo / active_map.CONFIG_REL).read_bytes(), current)
         self.assertEqual(self.calls, [])
+
+
+class MultiMapTests(ModeManagerCase):
+    """docs/contracts/multi-map-v1.md section 4: hash pin, start limit, rollback on failure, once per request."""
+
+    def setUp(self):
+        super().setUp()
+        self.activate()
+        self.pending('home_20261110')
+        self.request('SAVE_MAP', {'name': 'home_20261110'})
+        self.manager.tick()
+        self.registry_before = (self.repo / active_map.CONFIG_REL).read_bytes()
+        self.start_before = self.write_start()
+
+    def restarts(self, *ages):
+        (self.mode_dir / 'restarts.json').write_text(json.dumps(dict(schema_version=1,
+                                                                     starts=[self.wall - age for age in ages])))
+
+    def assert_unchanged(self, mode='NAVIGATION'):
+        self.assertEqual((self.repo / active_map.CONFIG_REL).read_bytes(), self.registry_before)
+        self.assertEqual((self.config / 'start-pose.json').read_bytes(), self.start_before)
+        self.assertFalse((self.config / 'active-map.previous.json').exists())
+        self.assertEqual(self.manager.mode, mode)
+
+    def test_status_reports_the_registry_image_hash_of_the_verified_active_map(self):
+        self.manager.write_status()
+        self.assertEqual(self.status()['activeMapSha256'], OFFICIAL_SHA)
+        registry = json.loads(self.registry_before)
+        registry['active_map']['image_sha256'] = '0' * 64
+        (self.repo / active_map.CONFIG_REL).write_text(json.dumps(registry))
+        self.manager.write_status()
+        self.assertEqual((self.status()['activeMap'], self.status()['activeMapSha256']), (None, None))
+
+    def test_a_switch_beyond_the_systemd_start_limit_is_refused_before_stopping_anything(self):
+        self.restarts(10, 100, 200, 599)
+        for operation, params in (('START_MAPPING', {}), ('ROLLBACK_MAP', None)):
+            if operation == 'ROLLBACK_MAP':
+                shutil.copyfile(self.repo / active_map.CONFIG_REL, self.config / 'active-map.previous.json')
+            request_id = self.request(operation, params)
+            self.manager.tick()
+            value = self.status()
+            self.assertEqual((value['lastRequestId'], value['lastResult'], value['mode'], value['state']),
+                             (request_id, 'MODE_SWITCH_RATE_LIMITED', 'NAVIGATION', 'ACTIVE'))
+            (self.config / 'active-map.previous.json').unlink(missing_ok=True)
+        self.apply('home_20261110')
+        self.manager.tick()
+        self.assertEqual(self.status()['lastResult'], 'MODE_SWITCH_RATE_LIMITED')
+        self.assert_unchanged()
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.mode_dir / 'mode').exists())
+
+    def test_apply_needs_room_for_its_own_rollback_and_old_restarts_expire(self):
+        self.restarts(10, 20, 30)  # a switch fits, an apply (new map + possible rollback relaunch) does not
+        self.apply('home_20261110')
+        self.manager.tick()
+        self.assertEqual(self.status()['lastResult'], 'MODE_SWITCH_RATE_LIMITED')
+        self.assert_unchanged()
+        self.restarts(10, 20, 600.5, 900)
+        self.apply('home_20261110')
+        self.manager.tick()
+        self.assertEqual(self.manager.state, 'SWITCHING')
+        starts = json.loads((self.mode_dir / 'restarts.json').read_text())['starts']
+        self.assertEqual(sorted(self.wall - t for t in starts), [0, 10, 20], 'recorded before anything stopped')
+
+    def test_restarts_are_counted_across_manager_restarts(self):
+        for index in range(2):
+            self.request('START_MAPPING')
+            self.manager.tick()
+            self.launch = (100 + 2 * index, MAPPING)
+            self.manager.tick()
+            self.request('STOP_MAPPING')
+            self.manager.tick()
+            self.launch = (101 + 2 * index, FULL)
+            self.manager.tick()
+        self.assertEqual(self.status()['lastResult'], 'MODE_ACTIVE')
+        self.manager = self.make()
+        self.activate_after_restart()
+        self.request('START_MAPPING')
+        self.manager.tick()
+        self.assertEqual(self.status()['lastResult'], 'MODE_SWITCH_RATE_LIMITED')
+        self.assertEqual(len(self.calls), 4)
+        self.wall += mode_manager.START_LIMIT_INTERVAL_SECONDS
+        self.request('START_MAPPING')
+        self.manager.tick()
+        self.assertEqual(self.manager.mode, 'MAPPING')
+
+    def activate_after_restart(self):
+        self.launch = (self.launch[0] + 50, FULL)
+        self.manager.tick()
+        self.assertEqual(self.manager.state, 'ACTIVE')
+
+    def test_a_relaunch_that_never_comes_back_is_switch_failed_and_never_success(self):
+        request_id = self.request('START_MAPPING')
+        self.manager.tick()
+        for _ in range(3):
+            self.mono += mode_manager.SWITCH_TIMEOUT_SECONDS / 3
+            self.manager.tick()
+        value = self.status()
+        self.assertEqual((value['state'], value['lastRequestId'], value['lastResult']),
+                         ('FAILED', request_id, 'SWITCH_FAILED'))
+        self.launch = (70, MAPPING)  # systemd came back later (e.g. after reset-failed + robot-up)
+        self.mono += mode_manager.FAILED_PROBE_SECONDS
+        self.manager.tick()
+        self.assertEqual((self.status()['state'], self.status()['lastResult']), ('ACTIVE', 'SWITCH_FAILED'))
+
+    def test_apply_whose_relaunch_is_not_observed_restores_registry_and_start_then_relaunches(self):
+        request_id = self.apply('home_20261110')
+        self.manager.tick()
+        self.assertEqual(active_map.inspect(self.repo)['map_name'], 'home_20261110.yaml')
+        self.assertFalse((self.config / 'start-pose.json').exists())
+        self.mono += mode_manager.SWITCH_TIMEOUT_SECONDS  # the launch with the new map never appeared
+        self.manager.tick()
+        self.assert_unchanged()
+        self.assertEqual(self.configured(), 'START_POSE_CONFIGURED')
+        value = self.status()
+        self.assertEqual((value['state'], value['activeMap'], value['lastRequestId'], value['lastResult']),
+                         ('SWITCHING', OFFICIAL, request_id, None))
+        stop = [str(self.repo / 'ops/bringup/hsmibot-stop-launch.sh')]
+        gateway = [str(self.repo / 'ops/bringup/hsmibot-containers.sh'), 'restart-gateway']
+        self.assertEqual(self.calls, [stop, gateway, stop, gateway])
+        self.launch = (80, FULL)
+        self.manager.tick()
+        value = self.status()
+        self.assertEqual((value['state'], value['activeMap'], value['activeMapSha256'], value['lastResult']),
+                         ('ACTIVE', OFFICIAL, OFFICIAL_SHA, 'MAP_APPLY_FAILED_ROLLED_BACK'))
+
+    def test_failed_restart_scripts_roll_back_and_a_dead_rollback_relaunch_is_failed(self):
+        self.codes['hsmibot-containers.sh'] = 1
+        self.apply('home_20261110')
+        self.manager.tick()
+        self.manager.tick()  # the Gateway restart failed: rolled back and relaunched (that also fails)
+        self.manager.tick()
+        self.assert_unchanged()
+        value = self.status()
+        self.assertEqual((value['state'], value['activeMap'], value['lastResult']),
+                         ('FAILED', OFFICIAL, 'MAP_APPLY_FAILED_ROLLED_BACK'))
+
+    def test_a_registry_that_does_not_verify_after_the_write_is_restored_without_any_restart(self):
+        original = self.manager._registry_raw
+
+        def corrupt(record):
+            return original(dict(record, yaml_sha256='0' * 64))
+        self.manager._registry_raw = corrupt
+        request_id = self.apply('home_20261110')
+        self.manager.tick()
+        value = self.status()
+        self.assertEqual((value['state'], value['lastRequestId'], value['lastResult'], value['activeMap']),
+                         ('ACTIVE', request_id, 'MAP_APPLY_FAILED_ROLLED_BACK', OFFICIAL))
+        self.assert_unchanged()
+        self.assertEqual(self.calls, [])
+
+    def test_a_request_id_is_executed_once_even_across_manager_restarts(self):
+        request_id = self.apply('home_20261110')
+        self.manager.tick()
+        self.launch = (90, FULL)
+        self.manager.tick()
+        self.assertEqual(self.status()['lastResult'], 'MAP_APPLIED')
+        calls, registry = list(self.calls), (self.repo / active_map.CONFIG_REL).read_bytes()
+        self.request('SAVE_START', {'x': 0.0, 'y': 0.0, 'yaw': 0.0})  # another request in between
+        self.manager.tick()
+        for manager in (self.manager, self.make()):
+            self.manager = manager
+            if manager.state == 'SWITCHING':
+                self.activate_after_restart()
+            self.wall += 1
+            self.apply('home_20261110', request_id=request_id)  # Backend/Gateway retry of the same request
+            self.manager.tick()
+            value = self.status()
+            self.assertEqual((value['lastRequestId'], value['lastResult'], value['state']),
+                             (request_id, 'MAP_APPLIED', 'ACTIVE'))
+            self.assertEqual(self.calls, calls, 'never switched again')
+            self.assertEqual((self.repo / active_map.CONFIG_REL).read_bytes(), registry)
+
+    def test_a_request_interrupted_by_a_manager_restart_is_never_rerun(self):
+        request_id = self.request('START_MAPPING')
+        self.manager.tick()
+        self.manager = self.make()  # restarted while the switch was pending
+        self.launch = (95, MAPPING)
+        self.manager.tick()
+        self.request('START_MAPPING', request_id=request_id)
+        self.manager.tick()
+        self.assertEqual((self.status()['lastRequestId'], self.status()['lastResult']), (request_id, 'REQUEST_DUPLICATE'))
+        self.assertEqual(len(self.calls), 1)
 
 
 class SaveStartTests(ModeManagerCase):

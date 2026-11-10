@@ -43,9 +43,13 @@ def iso(wall):
     return datetime.fromtimestamp(wall, timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
 
+HASH = 'a' * 64
+
+
 def operation(kind, params=None, request=REQUEST, wall=WALL):
     if params is None:
-        params = {'name': 'home_20261110'} if kind in ('SAVE_MAP', 'APPLY_MAP') else {}
+        params = ({'name': 'home_20261110'} if kind == 'SAVE_MAP' else
+                  {'name': 'home_20261110', 'imageSha256': HASH} if kind == 'APPLY_MAP' else {})
     return dict(schemaVersion=2, type='OPERATION', robotId='hsmibot', requestId=request, operation=kind,
                 sentAt=iso(wall), expiresAt=iso(wall + 10), params=params)
 
@@ -101,9 +105,20 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(Rejected, '^MAP_NAME_INVALID$'):
                 full_protocol.validate_operation(operation('SAVE_MAP', {'name': name}), WALL + 1)
             self.assertTrue(list(VALIDATOR.iter_errors(operation('SAVE_MAP', {'name': name}))))
-        self.assertEqual(full_protocol.validate_operation(operation('APPLY_MAP', {'name': 'abc'}), WALL + 1)['params'],
-                         {'name': 'abc'})
+        # APPLY_MAP names any catalog stem (imported maps too), always pinned by the PGM hash.
+        for name in ('abc', 'map_apartment_20261104', 'Map-1', 'M'):
+            params = {'name': name, 'imageSha256': HASH}
+            self.assertEqual(full_protocol.validate_operation(operation('APPLY_MAP', params), WALL + 1)['params'],
+                             params)
+            self.assertIsNone(next(VALIDATOR.iter_errors(operation('APPLY_MAP', params)), None))
+        for name in ('1map', 'home map', '../home', 'a' * 65, 'home.yaml', ''):
+            with self.subTest(name=name), self.assertRaisesRegex(Rejected, '^MAP_NAME_INVALID$'):
+                full_protocol.validate_operation(operation('APPLY_MAP', {'name': name, 'imageSha256': HASH}), WALL + 1)
         for kind, params in (('SAVE_MAP', {}), ('SAVE_MAP', {'name': 7}), ('APPLY_MAP', {'name': 'abc', 'x': 1}),
+                             ('APPLY_MAP', {'name': 'abc'}), ('APPLY_MAP', {'name': 'abc', 'imageSha256': 'A' * 64}),
+                             ('APPLY_MAP', {'name': 'abc', 'imageSha256': HASH[:-1]}),
+                             ('APPLY_MAP', {'name': 'abc', 'imageSha256': HASH, 'houseId': 1}),
+                             ('SAVE_MAP', {'name': 'abc', 'imageSha256': HASH}),
                              ('START_MAPPING', {'name': 'abc'}), ('ROLLBACK_MAP', {'force': True}),
                              ('STOP_MAPPING', [])):
             with self.subTest(kind=kind, params=params), self.assertRaisesRegex(Rejected, '^INVALID_OPERATION$'):
@@ -183,8 +198,18 @@ class EngineRoutingTests(GatewayCase):
 class RequestTests(ModeDirCase):
     def request(self, kind, params=None):
         if params is None:
-            params = {'name': 'home_20261110'} if kind in ('SAVE_MAP', 'APPLY_MAP') else {}
+            params = ({'name': 'home_20261110'} if kind == 'SAVE_MAP' else
+                      {'name': 'home_20261110', 'imageSha256': self.catalog_hash} if kind == 'APPLY_MAP' else {})
         return self.support.request(kind, params, REQUEST)
+
+    catalog_hash = HASH
+
+    def catalog_map(self, name='home_20261110', pgm_raw=b'P5\n1 1\n255\n\xfe'):
+        import hashlib
+        (self.map_root / (name + '.pgm')).write_bytes(pgm_raw)
+        (self.map_root / (name + '.yaml')).write_text('image: %s.pgm\nresolution: 0.05\n' % name)
+        self.catalog_hash = hashlib.sha256(pgm_raw).hexdigest()
+        return self.catalog_hash
 
     def assert_refused(self, code, kind, params=None):
         with self.assertRaisesRegex(Rejected, '^%s$' % code):
@@ -228,8 +253,11 @@ class RequestTests(ModeDirCase):
         self.assert_refused('MAP_NOT_FOUND', 'APPLY_MAP')
         self.assert_refused('NO_PREVIOUS_MAP', 'ROLLBACK_MAP')
         self.write_status(maps=['home_20261110', 'map_apartment_20261104'], previousMap='home_20261110')
+        self.assert_refused('MAP_NOT_FOUND', 'APPLY_MAP')  # listed, but the catalog directory decides
+        self.catalog_map()
         self.assertEqual(self.request('APPLY_MAP'), 'MAP_APPLY_REQUESTED')
-        self.assertEqual(self.requests()[REQUEST + '.json']['params'], {'name': 'home_20261110'})
+        self.assertEqual(self.requests()[REQUEST + '.json']['params'],
+                         {'name': 'home_20261110', 'imageSha256': self.catalog_hash})
         self.assertEqual(self.support.request('ROLLBACK_MAP', {}, REQUEST.replace('3f0c', '5f0c')),
                          'MAP_ROLLBACK_REQUESTED')
 
@@ -650,7 +678,7 @@ class TelemetryModeTests(ModeDirCase):
         self.write_status(mode='MAPPING', maps=['home_20261110', 'map_apartment_20261104'],
                           lastRequestId=REQUEST, lastResult='MAP_SAVED', updatedAt=WALL - 0.8)
         self.assertEqual(self.snapshot()['mode'], dict(
-            mode='MAPPING', state='ACTIVE', activeMap='map_apartment_20261104', previousMap=None,
+            mode='MAPPING', state='ACTIVE', activeMap='map_apartment_20261104', activeMapSha256=None, previousMap=None,
             maps=['home_20261110', 'map_apartment_20261104'], lastRequestId=REQUEST, lastResult='MAP_SAVED',
             ageMs=800))
         self.write_status(updatedAt=WALL - 60)
