@@ -206,12 +206,17 @@ class Nav2NavigationAdapter(NavigationAdapter):
             if speed_limit_applied:
                 self._reset_speed_limit()
 
+            # No goal handle was ever obtained, so Nav2 may have accepted this goal and there is
+            # nothing left to cancel or watch: the state is unknown and must stay fenced.
             return NavigationResult(
                 success=False,
                 message="Timed out while sending Nav2 goal",
-                data=self._result_data(
-                    feedback_data,
-                    started_at,
+                data=dict(
+                    self._result_data(
+                        feedback_data,
+                        started_at,
+                    ),
+                    goal_may_still_be_active=True,
                 ),
             )
 

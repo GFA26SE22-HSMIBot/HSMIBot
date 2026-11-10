@@ -123,6 +123,9 @@ class FullRosTests(unittest.TestCase):
         self.clients = {'robot_agent_nav2_adapter': [('/full/navigate_to_pose/_action/send_goal', [])]}
         self.node.get_client_names_and_types_by_node.side_effect = lambda name, ns: self.clients.get(name, [])
         self.adapter = Mock()
+        # A bare Mock answers truthily; navigation admission reads this as a goal still
+        # running, so every case states the real answer.
+        self.adapter.has_active_goal.return_value = False
         self.localization = Mock()
         self.localization.ready.return_value = True
         self.ros = FullRos(self.node, SimpleNamespace, self.adapter, self.localization,
@@ -445,6 +448,10 @@ class FullRosTests(unittest.TestCase):
     def finish_navigation(self, success):
         """Run one real Nav2 execution to its own terminal outcome, as full_runtime's tick does."""
         self.adapter.move_to_point.return_value = SimpleNamespace(success=success)
+        return self.finish_navigation_result()
+
+    def finish_navigation_result(self):
+        """Drain one already-configured Nav2 outcome through the Gateway tick."""
         self.ros.dispatch(dict(workflow_id='mission', step_id='step', type='NAVIGATE', params={}))
         outcome = {}
         def done():
@@ -492,6 +499,83 @@ class FullRosTests(unittest.TestCase):
         self.status()
         self.assertEqual(self.ros.teleop(
             dict(sessionId='web-one', sequence=1, linear={'x': 0.2}, angular={'z': 0.0})), 'ACTIVE')
+
+    def test_a_nav2_execution_timeout_is_reported_apart_from_any_other_failure(self):
+        """The Nav2 execution deadline is distinguishable from a plain Nav2 failure and from a CANCEL."""
+        self.adapter.move_to_point.return_value = SimpleNamespace(
+            success=False, timed_out=True, canceled=False,
+            data={'cancel_requested': True, 'cancel_confirmed': True})
+        self.ros.dispatch(dict(workflow_id='mission', step_id='step', type='NAVIGATE', params={}))
+        outcome = {}
+        def done():
+            result = self.ros.poll()
+            if result is not None:
+                outcome['result'] = result
+            return 'result' in outcome
+        self.wait_until(done, 'the timed-out navigation result')
+        self.status()
+        result = outcome['result']
+        self.assertEqual(result['status'], 'FAILED')
+        self.assertEqual(result['error'], 'NAVIGATION_EXECUTION_TIMEOUT')
+        self.assertEqual(result['output'], {})
+        # A timeout still latches Nav2 exactly like any other navigation failure.
+        self.assertTrue(self.ros.faulted)
+        self.assertFalse(self.ros.ready())
+
+    def test_a_plain_nav2_failure_keeps_its_own_error(self):
+        result = self.finish_navigation(False)
+        self.assertEqual(result['error'], 'NAV2_EXECUTION_FAILED')
+
+    def test_an_unverified_goal_keeps_the_latch_and_blocks_the_next_navigation(self):
+        self.adapter.move_to_point.return_value = SimpleNamespace(
+            success=False, timed_out=True, canceled=False,
+            data={'cancel_requested': True, 'cancel_accepted': False, 'cancel_confirmed': False,
+                  'goal_may_still_be_active': True, 'timeout_seconds': 600})
+        # The adapter still owns the goal handle while the timed-out goal may be running.
+        self.adapter.has_active_goal.return_value = True
+        result = self.finish_navigation_result()
+        self.assertEqual(result['error'], 'NAVIGATION_EXECUTION_TIMEOUT')
+        self.assertIsNone(self.ros.active, 'no stale ownership is left behind')
+        self.assertTrue(self.ros.faulted)
+        self.assertFalse(self.ros.clear_fault(), 'an unverified goal is never cleared')
+        self.assertFalse(self.ros.ready(), 'admission stays closed')
+        with self.assertRaisesRegex(RuntimeError, 'FULL_ADMISSION_FAILED'):
+            self.ros.dispatch(dict(workflow_id='mission', step_id='next', type='NAVIGATE', params={}))
+        self.assertEqual(self.adapter.move_to_point.call_count, 1, 'Nav2 is never asked again')
+
+    def test_a_verified_terminal_failure_can_be_cleared_for_the_next_mission(self):
+        self.adapter.move_to_point.return_value = SimpleNamespace(
+            success=False, timed_out=False, canceled=False, data={'status': 6})  # ABORTED
+        self.adapter.has_active_goal.return_value = False
+        self.finish_navigation_result()
+        self.assertTrue(self.ros.faulted)
+        self.assertTrue(self.ros.clear_fault(), 'an observed terminal status reopens admission')
+        self.assertTrue(self.ros.ready())
+
+    def test_a_succeeded_goal_leaves_no_latch_and_no_stale_ownership(self):
+        result = self.finish_navigation(True)
+        self.assertEqual(result['status'], 'SUCCEEDED')
+        self.assertIsNone(self.ros.active)
+        self.assertFalse(self.ros.faulted)
+        self.assertTrue(self.ros.idle())
+        self.assertTrue(self.ros.ready())
+
+    def test_no_motor_lease_is_renewed_while_the_goal_state_is_unverified(self):
+        self.ros.active = dict(step_id='step', params={})
+        self.ros.admitted_model = self.ros.configuration.world_model
+        # A goal that Nav2 has not accepted grants no authority, and neither does a foreign step.
+        self.adapter.has_active_goal.return_value = False
+        self.ros.renew('step', 2)
+        self.ros.lease.publish.assert_not_called()
+        self.ros.renew('other', 2)
+        self.ros.lease.publish.assert_not_called()
+        # Authority follows only an accepted goal owned by this step.
+        self.adapter.has_active_goal.return_value = True
+        self.ros.renew('step', 2)
+        lease = json.loads(self.ros.lease.publish.call_args.args[0].data)
+        self.assertEqual(lease['execution'].split(':')[-1], 'step')
+        self.assertLessEqual(lease['deadline'] - time.monotonic(), 0.25,
+                             'the 600s execution deadline never widens the motor lease')
 
     def test_configuration_cannot_bypass_localization_or_swap_during_navigation(self):
         request = dict(workflow_id='mission', step_id='step', type='NAVIGATE', params={})
@@ -580,6 +664,8 @@ class FullRosTests(unittest.TestCase):
             cancelled.set()
         self.adapter.move_to_point.side_effect = move
         self.adapter.cancel_current_goal.side_effect = cancel
+        # Nav2 accepted this goal, which is what earns the motor lease below.
+        self.adapter.has_active_goal.return_value = True
         self.ros.dispatch(dict(workflow_id='owned', step_id='step', type='NAVIGATE', action='MOVE_TO_POINT', params={}))
         self.assertTrue(entered.wait(1))
         self.ros.renew('step', 2)
