@@ -196,6 +196,26 @@ class FullMapDefaultTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'FULL requires the registered active map'):
                     function(override)
                 self.assertEqual(len(function(dict(override, full_navigation='false'))), 1)
+                # Right after Apply Map START is moved aside: FULL still comes up with AMCL unseeded; a START
+                # recorded for another map is INVALID (unseeded, admission fails closed) and start_pose:=true aborts.
+                start = root / 'start-pose.json'
+                with mock.patch.dict(function.__globals__, {
+                        'START_POSE_CONFIG': start, 'PARAMS_FILE': NAV / 'config/nav2_params.yaml'}), \
+                        mock.patch.object(launch['seeded_params'], '__defaults__', (directory,)):
+                    for record in (None, dict(schema_version='1.0', map_name=NEW_MAP, endpoint_key='START',
+                                              x=1.2, y=-2.3, yaw=0.0)):
+                        if record is not None:
+                            start.write_text(json.dumps(record))
+                        with self.subTest(record=record), contextlib.redirect_stdout(io.StringIO()) as out:
+                            include, = function(dict(context, autostart='true', start_pose='auto'))
+                        params_file = evaluate(dict(include.kwargs['launch_arguments'])['params_file'], {})
+                        import yaml
+                        amcl = yaml.safe_load(Path(params_file).read_text())['amcl']['ros__parameters']
+                        self.assertIs(amcl['set_initial_pose'], False)
+                        self.assertIn('START_POSE_UNCONFIGURED' if record is None else 'START_POSE_INVALID',
+                                      out.getvalue())
+                    with self.assertRaisesRegex(RuntimeError, 'START_POSE_VERIFICATION_FAILED'):
+                        function(dict(context, start_pose='true'))
                 data = image.read_bytes()
                 image.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
                 with self.assertRaisesRegex(RuntimeError, 'ACTIVE_MAP_VERIFICATION_FAILED'):
