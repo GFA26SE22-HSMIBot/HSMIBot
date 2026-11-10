@@ -160,7 +160,7 @@ def _decimal(value):
 
 def map_yaml(name, grid):
     return ('image: %s.pgm\nmode: trinary\nresolution: %s\norigin: [%s, %s, %s]\nnegate: 0\n'
-            'occupied_thresh: 0.65\nfree_thresh: 0.25\n' % (
+            'occupied_thresh: 0.65\nfree_thresh: 0.196\n' % (
                 name, _decimal(grid.resolution), _decimal(grid.origin_x), _decimal(grid.origin_y),
                 _decimal(grid.origin_yaw))).encode()
 

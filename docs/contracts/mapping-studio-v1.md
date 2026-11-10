@@ -26,7 +26,9 @@ Builds on navigation-ops-v1 (OPERATION / OPERATION_ACK channel and telemetry `lo
 - Maps: saved maps are written by the Gateway from the live `/map` into
   `$HSMIBOT_MODE_DIR/pending-maps/<name>.yaml|.pgm`; the Mode Manager validates them (YAML fields,
   trinary PGM, size, unique name) and moves them into the existing map directory
-  `ros2_ws/src/slam/maps` read-only (0444), never overwriting. Apply Map keeps
+  `ros2_ws/src/slam/maps` read-only (0444), never overwriting. Saved YAML: `mode: trinary`, `negate: 0`,
+  `occupied_thresh: 0.65`, `free_thresh: 0.196` (unexplored 205 pixels stay UNKNOWN; the existing official map
+  keeps 0.25). Apply Map keeps
   `active-map.previous.json`, registers the new map hash-pinned in `active-map.json`, moves the
   START file aside (localization can only become READY again after a new Initial Pose saved as
   START and a confirmation) and restarts NAVIGATION and the Gateway container. Rollback restores

@@ -90,11 +90,10 @@ or `SWITCH_FAILED` after 240 s or a failing restart script.
 
 ## Known limitations / open items
 
-- **205 = FREE with `free_thresh 0.25`.** Saved maps follow the specified map_saver YAML (`free_thresh 0.25`)
-  and the existing official map. Nav2 Humble's trinary loader computes `1 - 205/255 = 0.196 < 0.25`, so
-  UNKNOWN pixels load as FREE (and `start_pose.validate_map_point` agrees). This is pre-existing for the official
-  map; a `free_thresh` of 0.196 would keep 205 UNKNOWN. Needs a separate decision before relying on saved maps
-  for navigation goals near unexplored space.
+- **Unexplored space stays UNKNOWN in saved maps.** Maps saved by Mapping Studio use `free_thresh 0.196`
+  (decision 2026-11-10): Nav2 Humble's trinary loader computes `1 - 205/255 = 0.19607 > 0.196`, so the 205
+  (unexplored) pixels load as UNKNOWN, not FREE, and `start_pose.validate_map_point` agrees. The existing official
+  map keeps its `free_thresh 0.25` (205 = FREE), unchanged by this work.
 - The attended `scripts/robot-up --approve-live` preflight (`full_probe`) still expects
   `map_apartment_20261104`; after Apply Map use the boot path (`robot-up`) or update that CLI separately.
 - `hsmibot-robot.service` has `StartLimitBurst=5` per 600 s: more than ~4 switches in 10 minutes leaves the

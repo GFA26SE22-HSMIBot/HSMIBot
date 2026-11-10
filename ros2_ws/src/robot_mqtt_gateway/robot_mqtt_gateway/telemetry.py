@@ -123,6 +123,26 @@ def simplify(points, max_points=PLAN_MAX_POINTS, min_spacing=PLAN_MIN_SPACING_M)
     return [[round(x, 2), round(y, 2)] for x, y in kept]
 
 
+def fit_mode_maps(value):
+    """Shorten mode.maps until the sample fits the 4096-byte envelope: an oversized sample is dropped
+    whole (pose and battery included). The active and previous maps are always kept."""
+    mode = value['mode']
+    keep = {mode.get('activeMap'), mode.get('previousMap')}
+    maps = list(mode.get('maps') or [])
+    while True:
+        try:
+            canonical(value)
+            return
+        except Rejected:
+            for index in range(len(maps) - 1, -1, -1):
+                if maps[index] not in keep:
+                    del maps[index]
+                    break
+            else:
+                return  # nothing left to drop; canonical() still reports the oversize sample
+            mode['maps'] = list(maps)
+
+
 class TelemetryState:
     """Latest observations only; stale values are reported as null, never guessed."""
 
@@ -265,6 +285,8 @@ class TelemetryState:
             present, mode = telemetry_mode(self.mode_status_path, wall)
             if present:
                 value['mode'] = mode
+                if mode is not None:
+                    fit_mode_maps(value)
         canonical(value)
         return value
 

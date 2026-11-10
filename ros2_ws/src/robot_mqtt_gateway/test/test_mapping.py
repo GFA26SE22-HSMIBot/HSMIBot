@@ -252,7 +252,7 @@ class GridTests(unittest.TestCase):
         self.assertEqual(raw, b'P5\n3 2\n255\n' + bytes([205, 0, 0, 205, 254, 254]))
         params = yaml.safe_load(mapping.map_yaml('home_20261110', grid))
         self.assertEqual(params, dict(image='home_20261110.pgm', mode='trinary', resolution=0.05,
-                                      origin=[-1.0, -2.0, 0.0], negate=0, occupied_thresh=0.65, free_thresh=0.25))
+                                      origin=[-1.0, -2.0, 0.0], negate=0, occupied_thresh=0.65, free_thresh=0.196))
         with tempfile.TemporaryDirectory() as directory:
             image = Path(directory) / 'home_20261110.pgm'
             image.write_bytes(raw)
@@ -655,6 +655,37 @@ class TelemetryModeTests(ModeDirCase):
             ageMs=800))
         self.write_status(updatedAt=WALL - 60)
         self.assertEqual(self.snapshot()['mode']['ageMs'], 60000)
+
+    def test_a_long_catalog_is_shortened_so_the_whole_sample_still_fits(self):
+        names = ['m%02d_' % i + 'x' * 59 for i in range(32)]
+        active, previous = names[0], names[31]
+        self.write_status(maps=names, activeMap=active, previousMap=previous)
+        state = TelemetryState(monotonic=lambda: 1.0, environment_source=True, localization_source=True,
+                               mode_status_path=str(self.mode_dir / 'status.json'))
+        state.on_plan('map', [(-123.45 + i, 456.78 - i) for i in range(64)])
+        state.on_pose('map', -123.45, 456.78, 0.1, 0.99)
+        state.on_localization_status('START_POSE_CONFIGURED AMCL_ACTIVE LOCALIZATION_UNVERIFIED')
+        value = state.snapshot('a' * 32, 1, self.wall)
+        self.assertLessEqual(len(canonical(value).encode()), 4096)
+        maps = value['mode']['maps']
+        self.assertIn(active, maps)
+        self.assertIn(previous, maps)
+        self.assertEqual(len(value['plan']['points']), 32)
+        self.assertIsNone(next(VALIDATOR.iter_errors(value), None))
+
+    def test_an_oversize_sample_drops_catalog_names_but_keeps_active_and_previous(self):
+        from robot_mqtt_gateway.telemetry import fit_mode_maps
+        names = ['m%02d_' % i + 'x' * 59 for i in range(32)]
+        value = dict(mode=dict(mode='NAVIGATION', state='ACTIVE', activeMap=names[5], previousMap=names[31],
+                               maps=list(names), lastRequestId=None, lastResult=None, ageMs=0), pad='p' * 2400)
+        self.assertRaises(Rejected, canonical, value)
+        fit_mode_maps(value)
+        self.assertLessEqual(len(canonical(value).encode()), 4096)
+        maps = value['mode']['maps']
+        self.assertLess(len(maps), 32)
+        self.assertEqual(maps, [n for n in names if n in maps], 'order is preserved')
+        self.assertIn(names[5], maps)
+        self.assertIn(names[31], maps)
 
     def test_invalid_unreadable_or_too_old_is_null(self):
         for raw in ('{', json.dumps(status(mode='SLAM')), json.dumps(status(maps=['../x'])),
