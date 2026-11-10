@@ -81,7 +81,8 @@ class NavigationExecution:
             return True
 
     def clear_fault(self):
-        """Clears the failure latch only with evidence that Nav2 holds no goal any more.
+        """
+        Clear the failure latch, only with evidence that Nav2 holds no goal any more.
 
         A goal worker or cancel confirmation still running, an execution that ended without a
         terminal Nav2 outcome, and an adapter that still owns a goal handle each keep the latch:
