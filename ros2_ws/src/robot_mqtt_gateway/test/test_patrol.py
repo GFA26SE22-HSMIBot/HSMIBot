@@ -111,6 +111,9 @@ class FullRosPatrolTests(unittest.TestCase):
         self.callbacks = {}
         self.node.create_subscription.side_effect = lambda _type, topic, cb, _depth: self.callbacks.setdefault(topic, cb)
         self.adapter = Mock()
+        # A bare Mock answers truthily; navigation admission reads this as a goal still
+        # running, so every case states the real answer.
+        self.adapter.has_active_goal.return_value = False
         self.adapter.move_to_point.return_value = SimpleNamespace(success=True)
         self.forbidden = set()
         self.configuration = SimpleNamespace(gate=threading.RLock(), syncing=False, world_model=object(),

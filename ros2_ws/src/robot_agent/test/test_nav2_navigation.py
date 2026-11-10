@@ -39,6 +39,55 @@ def make_adapter(goal_handle):
     return adapter
 
 
+def test_send_goal_timeout_reports_an_unverified_goal(
+    monkeypatch,
+):
+    """Nav2 may have accepted a goal whose handle never arrived: fail closed."""
+    adapter = make_adapter(None)
+    adapter._server_timeout = 1.0
+    adapter._result_timeout = 600.0
+    adapter._speed_limit_topic = "/speed_limit"
+
+    monkeypatch.setattr(
+        adapter,
+        "_action_client",
+        SimpleNamespace(
+            wait_for_server=lambda timeout_sec: True,
+            send_goal_async=lambda goal, feedback_callback: FakeFuture(None),
+        ),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        adapter,
+        "_node",
+        SimpleNamespace(
+            get_clock=lambda: SimpleNamespace(
+                now=lambda: SimpleNamespace(to_msg=lambda: None)
+            )
+        ),
+        raising=False,
+    )
+    # The send-goal future never completes.
+    monkeypatch.setattr(
+        adapter,
+        "_wait_future",
+        lambda future, timeout: False,
+    )
+
+    result = adapter.move_to_point(
+        x=1.0,
+        y=2.0,
+        yaw=0.0,
+        timeout_seconds=600,
+    )
+
+    assert result.success is False
+    assert result.message == "Timed out while sending Nav2 goal"
+    # No handle was obtained, so has_active_goal() cannot speak for this goal.
+    assert adapter.has_active_goal() is False
+    assert result.data["goal_may_still_be_active"] is True
+
+
 def test_timeout_cancel_is_confirmed_when_goal_finishes_canceled(
     monkeypatch,
 ):

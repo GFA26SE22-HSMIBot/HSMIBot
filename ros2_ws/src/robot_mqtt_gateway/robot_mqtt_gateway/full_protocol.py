@@ -135,6 +135,13 @@ def _sensors(value):
             and len(set(value)) == len(value))
 
 
+# The Nav2 execution deadline of one MOVE_TO_POINT goal, measured from goal acceptance: it never
+# includes the COMMAND_ACK wait or Nav2 server discovery. A PATROL_ZONE leg keeps its own, shorter
+# bound because its step budget multiplies the leg timeout by every leg and stop.
+NAVIGATION_MAX_TIMEOUT_SECONDS = 600
+PATROL_LEG_MAX_TIMEOUT_SECONDS = 120
+
+
 def parameters(value):
     """MOVE_TO_POINT input."""
     required = {'x', 'y', 'yaw', 'timeout_seconds'}
@@ -146,7 +153,7 @@ def parameters(value):
         if type(number) not in (int, float) or not -bound <= number <= bound:
             raise Rejected('INVALID_NAVIGATION_POSE')
     timeout = value['timeout_seconds']
-    if type(timeout) is not int or not 1 <= timeout <= 120:
+    if type(timeout) is not int or not 1 <= timeout <= NAVIGATION_MAX_TIMEOUT_SECONDS:
         raise Rejected('INVALID_NAVIGATION_TIMEOUT')
     speed = value.get('max_speed', 0.2)
     if type(speed) not in (int, float) or not 0 < speed <= 0.2:
@@ -350,7 +357,8 @@ def patrol_parameters(value):
             'INVALID_PATROL_PARAMETERS')
     points = value['waypoints']
     if (not isinstance(points, list) or not 1 <= len(points) <= PATROL_MAX_STOPS or value['frame_id'] != 'map'
-            or not _sensors(value['sensors'])):
+            or not _sensors(value['sensors'])
+            or not _integer(value['leg_timeout_seconds'], 1, PATROL_LEG_MAX_TIMEOUT_SECONDS)):
         raise Rejected('INVALID_PATROL_PARAMETERS')
     _fields(value['person'], ('timeout_seconds', 'min_confidence', 'max_age_seconds', 'capture_seconds'), (),
             'INVALID_PATROL_PARAMETERS')

@@ -184,7 +184,8 @@ class CleanStopTests(unittest.TestCase):
         def cancel(timeout):
             release.set()
             return SimpleNamespace(success=confirmed)
-        execution = NavigationExecution(SimpleNamespace(move_to_point=move, cancel_current_goal=cancel, close=Mock()))
+        execution = NavigationExecution(SimpleNamespace(move_to_point=move, cancel_current_goal=cancel,
+                                                        close=Mock(), has_active_goal=lambda: False))
         execution.start({})
         self.assertTrue(entered.wait(1))
         return execution
@@ -224,6 +225,167 @@ class CleanStopTests(unittest.TestCase):
         execution.cancel()
         self.settle(execution)
         self.assertTrue(execution.faulted)
+
+
+class NavigationTimeoutTests(unittest.TestCase):
+    """A Nav2 execution timeout is the adapter's own terminal outcome, not a Backend CANCEL."""
+
+    def execution(self, result, active=False):
+        return NavigationExecution(SimpleNamespace(move_to_point=lambda **_kwargs: result,
+                                                   cancel_current_goal=Mock(), close=Mock(),
+                                                   has_active_goal=lambda: active))
+
+    def settle(self, execution):
+        execution.thread.join(2)
+        done, value = execution.poll()
+        self.assertTrue(done, 'execution did not settle')
+        return value
+
+    def test_a_confirmed_timeout_is_a_failure_and_latches_the_owner(self):
+        # The adapter asked Nav2 to cancel at the deadline and Nav2 confirmed CANCELED.
+        timed_out = SimpleNamespace(success=False, timed_out=True, canceled=False,
+                                    data={'cancel_requested': True, 'cancel_confirmed': True,
+                                          'timeout_seconds': 600})
+        execution = self.execution(timed_out)
+        execution.start({})
+        result = self.settle(execution)
+        self.assertTrue(result.timed_out)
+        self.assertTrue(result.data['cancel_requested'], 'the deadline must request a cancel')
+        # A timeout is never silently a clean stop: the owner stays latched for the next Mission.
+        self.assertTrue(execution.faulted)
+        with self.assertRaises(RuntimeError):
+            execution.start({})
+
+    def test_an_unconfirmed_timeout_reports_no_terminal_cancellation(self):
+        # Nav2 never confirmed the cancel, so the goal may still be active: fail closed.
+        uncertain = SimpleNamespace(success=False, timed_out=True, canceled=False,
+                                    data={'cancel_requested': True, 'cancel_accepted': False,
+                                          'cancel_confirmed': False, 'goal_may_still_be_active': True})
+        execution = self.execution(uncertain)
+        execution.start({})
+        result = self.settle(execution)
+        self.assertFalse(result.canceled, 'an unconfirmed cancel is never reported as CANCELED')
+        self.assertFalse(result.data['cancel_confirmed'])
+        self.assertTrue(result.data['goal_may_still_be_active'])
+        self.assertTrue(execution.faulted)
+
+    def test_success_before_the_deadline_keeps_the_successful_outcome(self):
+        execution = self.execution(SimpleNamespace(success=True, timed_out=False, canceled=False, data={}))
+        execution.start({})
+        result = self.settle(execution)
+        self.assertTrue(result.success)
+        self.assertFalse(result.timed_out)
+        self.assertFalse(execution.faulted, 'a success never latches the owner')
+
+
+class ClearFaultTests(unittest.TestCase):
+    """clear_fault() may only reopen admission with evidence that Nav2 holds no goal."""
+
+    def owner(self, result, active=False, raises=False):
+        def has_active_goal():
+            if raises:
+                raise RuntimeError('adapter unreachable')
+            return active
+        adapter = SimpleNamespace(move_to_point=lambda **_kwargs: result, cancel_current_goal=Mock(),
+                                  close=Mock(), has_active_goal=has_active_goal)
+        execution = NavigationExecution(adapter)
+        execution.start({})
+        execution.thread.join(2)
+        self.assertTrue(execution.poll()[0], 'execution did not settle')
+        return execution
+
+    @staticmethod
+    def outcome(success, **data):
+        return SimpleNamespace(success=success, timed_out=bool(data.get('timed_out')),
+                              canceled=False, data=dict(data))
+
+    def test_a_succeeded_goal_leaves_admission_open(self):
+        execution = self.owner(self.outcome(True, status=4))
+        self.assertFalse(execution.faulted)
+        self.assertTrue(execution.idle())
+        self.assertTrue(execution.clear_fault())
+        execution.start({})  # the next Mission runs
+
+    def test_a_failed_goal_latches_but_leaves_no_stale_ownership(self):
+        # Nav2 ABORTED: a real terminal status, so the next Mission may run once observed.
+        execution = self.owner(self.outcome(False, status=6))
+        self.assertTrue(execution.faulted)
+        self.assertFalse(execution.unverified)
+        self.assertTrue(execution.idle())
+        self.assertTrue(execution.clear_fault())
+        self.assertFalse(execution.faulted)
+        execution.start({})
+
+    def test_an_unconfirmed_timeout_keeps_the_latch_closed_for_the_next_goal(self):
+        execution = self.owner(self.outcome(
+            False, timed_out=True, timeout_seconds=600, cancel_requested=True,
+            cancel_accepted=False, cancel_confirmed=False, goal_may_still_be_active=True))
+        self.assertTrue(execution.faulted)
+        self.assertTrue(execution.unverified)
+        for _ in range(3):
+            self.assertFalse(execution.clear_fault(), 'an unverified goal is never cleared')
+        self.assertTrue(execution.faulted)
+        with self.assertRaises(RuntimeError):
+            execution.start({})
+
+    def test_clear_fault_does_not_ignore_a_goal_the_adapter_still_owns(self):
+        # A terminal-looking result cannot override the adapter still holding the goal handle.
+        execution = self.owner(self.outcome(False, status=6), active=True)
+        self.assertFalse(execution.unverified)
+        self.assertFalse(execution.clear_fault(), 'the adapter still owns a goal')
+        self.assertTrue(execution.faulted)
+        with self.assertRaises(RuntimeError):
+            execution.start({})
+
+    def test_an_unreachable_adapter_is_fail_closed(self):
+        execution = self.owner(self.outcome(False, status=6), raises=True)
+        self.assertFalse(execution.clear_fault(), 'an unanswerable adapter counts as active')
+
+    def test_a_crashed_worker_proves_nothing_about_nav2(self):
+        adapter = SimpleNamespace(move_to_point=Mock(side_effect=ValueError()), cancel_current_goal=Mock(),
+                                  close=Mock(), has_active_goal=lambda: False)
+        execution = NavigationExecution(adapter)
+        execution.start({})
+        execution.thread.join(2)
+        self.assertEqual(execution.poll(), (True, None))
+        self.assertTrue(execution.unverified)
+        self.assertFalse(execution.clear_fault())
+
+    def test_a_restart_never_recovers_a_goal_this_process_never_owned(self):
+        # FullEngine fences on construction when the journal still holds uncertain rows; the fresh
+        # adapter cannot observe the previous process's goal, so nothing may clear it.
+        adapter = SimpleNamespace(move_to_point=Mock(), cancel_current_goal=Mock(), close=Mock(),
+                                  has_active_goal=lambda: False)
+        execution = NavigationExecution(adapter)
+        execution.cancel()
+        self.assertTrue(execution.faulted)
+        self.assertTrue(execution.unverified)
+        self.assertFalse(execution.clear_fault())
+        with self.assertRaises(RuntimeError):
+            execution.start({})
+
+    def test_clearing_the_latch_never_blocks_on_the_adapter(self):
+        entered, release = threading.Event(), threading.Event()
+        def has_active_goal():
+            entered.set()
+            release.wait(2)
+            return False
+        adapter = SimpleNamespace(move_to_point=lambda **_kwargs: self.outcome(False, status=6),
+                                  cancel_current_goal=Mock(), close=Mock(), has_active_goal=has_active_goal)
+        execution = NavigationExecution(adapter)
+        execution.start({})
+        execution.thread.join(2)
+        execution.poll()
+        answers = []
+        worker = threading.Thread(target=lambda: answers.append(execution.clear_fault()), daemon=True)
+        worker.start()
+        self.assertTrue(entered.wait(1))
+        # The adapter is still answering, yet cancellation and shutdown stay responsive.
+        execution.cancel()
+        execution.close()
+        release.set()
+        worker.join(2)
+        self.assertEqual(answers, [False], 'a cancel during the check must not reopen admission')
 
 
 class FullRosCancelTests(unittest.TestCase):
