@@ -42,6 +42,8 @@ runbook: [ops/bringup/README.md — Mapping Studio](../ops/bringup/README.md#map
 /var/lib/hsmibot-mode/            host user, 0755
 ├── mode                          host user, 0644  "NAVIGATION\n" | "MAPPING\n" (Mode Manager only)
 ├── status.json                   host user, 0644  Mode Manager heartbeat (3 s)
+├── restarts.json                 host user, 0644  manager-caused launch restarts (last 600 s; Multi-Map)
+├── processed.json                host user, 0644  executed request IDs + final result (last 256; Multi-Map)
 ├── requests/                     uid 10001 : host group, 0770  Gateway writes, Mode Manager deletes
 │   └── <requestId>.json          {"schema_version":1,"request_id","operation","params","created_at"}
 └── pending-maps/                 uid 10001 : host group, 0770
@@ -52,9 +54,10 @@ ros2_ws/src/navigation/config/
 ├── start-pose.json               START; start-pose.json.previous; start-pose.json.<mapstem>.bak
 ```
 
-`status.json`: `{"mode","state","activeMap","previousMap","maps","lastRequestId","lastResult","updatedAt"}`
-(`updatedAt` epoch seconds). Request operations: `START_MAPPING`, `STOP_MAPPING`, `SAVE_MAP {name}`,
-`APPLY_MAP {name}`, `ROLLBACK_MAP`, `SAVE_START {x,y,yaw}`. Requests older than 60 s (or > 5 s in the
+`status.json`: `{"mode","state","activeMap","activeMapSha256","previousMap","maps","lastRequestId","lastResult",
+"updatedAt"}` (`updatedAt` epoch seconds; `activeMapSha256` added by Multi-Map, see below). Request operations:
+`START_MAPPING`, `STOP_MAPPING`, `SAVE_MAP {name}`, `APPLY_MAP {name, imageSha256}` (Multi-Map; was `{name}`),
+`ROLLBACK_MAP`, `SAVE_START {x,y,yaw}`. Requests older than 60 s (or > 5 s in the
 future) → `REQUEST_EXPIRED`; any other shape (including a file name that is not the request ID) →
 `REQUEST_INVALID`. While a switch is pending `lastResult` is `null`; it becomes `MODE_ACTIVE`,
 `MAP_APPLIED` or `MAP_ROLLED_BACK` when the probe sees a *new* launch PID running the expected launch file,
@@ -80,9 +83,9 @@ or `SWITCH_FAILED` after 240 s or a failing restart script.
 
 ## Deviations and additions (wire shapes unchanged)
 
-- Extra `lastResult` codes (allowed by `[A-Z0-9_]{1,80}`): `REQUEST_INVALID`, `MAP_ALREADY_ACTIVE` (APPLY of the
-  active map is a no-op instead of moving START aside), `MODE_MISMATCH` (host-side double check) and
-  `STORAGE_ERROR` (unexpected filesystem error).
+- Extra `lastResult` codes (allowed by `[A-Z0-9_]{1,80}`): `REQUEST_INVALID`, `MODE_MISMATCH` (host-side double
+  check) and `STORAGE_ERROR` (unexpected filesystem error). T06 answered `MAP_ALREADY_ACTIVE` for an APPLY of the
+  active map; since Multi-Map that is `MAP_APPLIED` without any restart (see below).
 - Telemetry `mode` is `null` when `status.json` is unreadable/invalid **or older than 60 s** (`ageMs` is bounded
   0..60000 by the contract); otherwise values are reported with `ageMs` even when stale (> 10 s).
 - The Robot accepts `APPLY_MAP`/`ROLLBACK_MAP` in MAPPING too (it returns to NAVIGATION); the Backend is stricter.
@@ -94,12 +97,39 @@ or `SWITCH_FAILED` after 240 s or a failing restart script.
   (decision 2026-11-10): Nav2 Humble's trinary loader computes `1 - 205/255 = 0.19607 > 0.196`, so the 205
   (unexplored) pixels load as UNKNOWN, not FREE, and `start_pose.validate_map_point` agrees. The existing official
   map keeps its `free_thresh 0.25` (205 = FREE), unchanged by this work.
-- The attended `scripts/robot-up --approve-live` preflight (`full_probe`) still expects
-  `map_apartment_20261104`; after Apply Map use the boot path (`robot-up`) or update that CLI separately.
-- `hsmibot-robot.service` has `StartLimitBurst=5` per 600 s: more than ~4 switches in 10 minutes leaves the
-  service failed (`SWITCH_FAILED`); recover with `sudo systemctl reset-failed hsmibot-robot.service` + `robot-up`.
+- ~~The attended `scripts/robot-up --approve-live` preflight still expects `map_apartment_20261104`~~ — resolved by
+  Multi-Map: it pins the hash-verified registered map.
+- `hsmibot-robot.service` has `StartLimitBurst=5` per 600 s: since Multi-Map the Mode Manager refuses a switch
+  that would exceed it (`MODE_SWITCH_RATE_LIMITED`); starts systemd makes on its own (a crashing launch) can still
+  leave the service failed (`SWITCH_FAILED`); recover with `sudo systemctl reset-failed hsmibot-robot.service` +
+  `robot-up`.
 - ACTIVE means "the expected launch process is running", not that SLAM/TF/motor chain are healthy; the
   Gateway graph checks are the admission authority.
 - Mapping launch timings (14 s / 20 s), slam_toolbox CPU on the Pi 5, collision monitor behaviour while SLAM
   relocalizes and the whole Teleop-while-mapping chain are **unverified on hardware**.
 - `active-map.json` is tracked in Git: after Apply Map the Pi checkout shows it modified; resolve before `git pull`.
+
+## Multi-Map per House (2026-11-10, source only)
+
+Contract: [multi-map-v1](contracts/multi-map-v1.md) section 4 (verbatim Backend copy). Runbook:
+[ops/bringup/README.md — Multi-Map per House](../ops/bringup/README.md#multi-map-per-house). Offline tests:
+`ops/tests/test_mode_manager.py` (`MultiMapTests`), `robot_mqtt_gateway/test/test_multimap.py`,
+`ops/tests/test_full_session.py` (`RegisteredMapAndReadinessTests`), `ops/tests/test_full_bringup.py`,
+`ops/tests/test_navigation_tuning.py` (`UnknownSpaceTests`).
+
+| Piece | Behaviour |
+| --- | --- |
+| `APPLY_MAP` | `params {name, imageSha256}`; `name` any catalog stem `^[A-Za-z][A-Za-z0-9_-]{0,63}$` (imported maps too), `imageSha256` 64 lower-case hex. Gateway (`mapping.catalog_image_sha256`) and Mode Manager (`_check_catalog_map`) both compare the SHA-256 of the PGM the YAML names: `MAP_HASH_MISMATCH`. The host request carries the same params. |
+| Already active | the verified active map in NAVIGATION/ACTIVE → `MAP_APPLIED`, no restart, START kept (so a House activating the map the Robot already runs can be confirmed); from MAPPING/FAILED it relaunches NAVIGATION (1 restart). |
+| `activeMapSha256` | `status.json` and telemetry `mode`: the registry `image_sha256` of the hash-verified active map, else `null`. The Gateway still reads a T06 `status.json` without it (reported as `null`). |
+| Start limit | `restarts.json` keeps the wall-clock times of manager-caused restarts; budget 4 per 600 s (5-start burst minus the service's own start). Switch/Stop/Rollback need 1, APPLY_MAP 2. Refused before anything stops: `MODE_SWITCH_RATE_LIMITED`. A clock that jumps back keeps entries counted. |
+| Failed apply | registry/previous/START restored exactly; if the launch had already been stopped, relaunch the old map → `MAP_APPLY_FAILED_ROLLED_BACK` with `ACTIVE` (observed) or `FAILED` (not observed). Files that cannot be restored → `SWITCH_FAILED`, `FAILED` (`STORAGE_ERROR` when nothing had been stopped yet). Never `MAP_APPLIED`. |
+| Once per request | `processed.json` (last 256 IDs + final result, `null` while pending). A duplicate file is never executed; it re-reports the recorded result (`REQUEST_DUPLICATE` when the switch outcome was lost to a Mode Manager restart). |
+| Ownership | No House/Map ID on the Robot or in `APPLY_MAP` (extra keys are `INVALID_OPERATION`); only `APPLY_MAP` (Backend) or `robot-map register` (operator) change the registry; nothing dispatches a Mission or goal after a change. |
+| Saved maps / UNKNOWN | `free_thresh 0.196`, planner `allow_unknown: false`, admission refuses UNKNOWN/OCCUPIED goals and PATROL legs; details in [navigation-tuning-t04.md](navigation-tuning-t04.md) section 6. |
+
+Deviations: `MAP_ALREADY_ACTIVE` is replaced by `MAP_APPLIED` (above); new result codes `MAP_HASH_MISMATCH`,
+`MODE_SWITCH_RATE_LIMITED`, `MAP_APPLY_FAILED_ROLLED_BACK`, `REQUEST_DUPLICATE`. No `switchesAllowed` pre-check
+field: a rate-limited request is ACKed `MAP_APPLY_REQUESTED` and its final result arrives in telemetry.
+Unverified on hardware: relaunch timings, a real systemd start-limit hit, the rollback relaunch, Gateway restart
+during APPLY_MAP, and planning behaviour on a real saved map.

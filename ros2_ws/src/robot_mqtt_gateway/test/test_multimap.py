@@ -242,6 +242,16 @@ class ApplyMapHashTests(RobotCase):
         (self.maps / (name + '.yaml')).write_text('image: %s.pgm\nresolution: 0.05\n' % name)
 
 
+class ContractCopyTests(unittest.TestCase):
+    def test_contract_copy_is_verbatim_from_backend_when_beside(self):
+        copy = ROOT / 'docs/contracts/multi-map-v1.md'
+        self.assertIn('## 4. Robot / MQTT changes', copy.read_text())
+        for backend in (ROOT.parent / 'BE-HSMIBot-multimap/docs/integration/multi-map-v1.md',
+                        ROOT.parent / 'BE-HSMIBot/docs/integration/multi-map-v1.md'):
+            if backend.exists():
+                self.assertEqual(backend.read_bytes(), copy.read_bytes())
+
+
 class StatusCompatibilityTests(unittest.TestCase):
     def status(self, **changes):
         value = dict(mode='NAVIGATION', state='ACTIVE', activeMap=OFFICIAL, activeMapSha256='c' * 64, previousMap=None,

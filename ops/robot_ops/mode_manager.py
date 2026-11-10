@@ -9,8 +9,9 @@ request-supplied commands or paths: restarts use only the existing bringup scrip
 hsmibot-containers.sh restart-gateway; the read-only hsmibot-launch-probe.sh).
 Nothing here arms motion or grants localization: Apply Map moves START aside and every restart
 drops the Gateway's in-memory localization confirmation. Multi-Map (docs/contracts/multi-map-v1.md
-section 4): APPLY_MAP carries the expected PGM SHA-256, restarts stay inside the systemd start limit,
-a failed apply restores the previous registry/START, and a request ID is executed at most once.
+section 4): APPLY_MAP carries the expected PGM SHA-256, restarts stay inside the systemd start limit
+($HSMIBOT_MODE_DIR/restarts.json), a failed apply restores the previous registry/START, and a request ID
+is executed at most once ($HSMIBOT_MODE_DIR/processed.json).
 """
 
 import argparse
