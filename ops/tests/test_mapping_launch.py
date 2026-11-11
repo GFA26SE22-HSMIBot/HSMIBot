@@ -137,6 +137,14 @@ class ModeSelectionTests(unittest.TestCase):
             self.assertIn(flag, exec_call)
         self.assertIn('deptrum_ws/install/setup.bash', exec_call)
 
+    def test_the_launch_hands_the_motor_bridge_the_configured_linear_ceiling(self):
+        # The Gateway container gets it from hsmibot-containers.sh; the bridge runs in this exec.
+        self.session()
+        self.assertNotIn('HSMIBOT_MAX_LINEAR_SPEED', self.run_launch(session=False)[-1])
+        (self.root / 'calls').unlink()
+        (self.root / 'no-bringup.env').write_text('HSMIBOT_MAX_LINEAR_SPEED=0.30\n')
+        self.assertIn('-e HSMIBOT_MAX_LINEAR_SPEED=0.30', self.run_launch(session=False)[-1])
+
     def test_capture_paths_are_omitted_when_capture_is_off(self):
         self.session()  # capture disabled
         exec_call = self.run_launch(session=False)[-1]

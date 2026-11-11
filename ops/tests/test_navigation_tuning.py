@@ -63,7 +63,7 @@ class DefaultConfigurationTests(unittest.TestCase):
         self.assertLessEqual(self.follow['max_vel_x'], smoother['max_velocity'][0])
         self.assertLessEqual(self.follow['max_vel_theta'], smoother['max_velocity'][2])
         self.assertEqual(self.follow['max_vel_y'], 0.0)
-        self.assertEqual(smoother['max_velocity'], [0.50, 0.0, 0.50])
+        self.assertEqual(smoother['max_velocity'], [0.50, 0.0, 0.80])
 
     def test_bridge_gateway_and_contract_defaults_are_unchanged(self):
         bridge = (SRC / 'driver/controller/controller/minimal_motor_bridge.py').read_text()
@@ -84,7 +84,7 @@ class DefaultConfigurationTests(unittest.TestCase):
         self.assertIn('TELEOP_LINEAR_FLOOR <= value <= TELEOP_LINEAR_CEILING', protocol)
         self.assertIn("speed = value.get('max_speed', 0.2)", protocol)
         self.assertIn('not 0 < speed <= 0.2', protocol)
-        self.assertIn("abs(linear['x']) > 0.5 or abs(angular['z']) > 0.5", protocol)
+        self.assertIn("abs(linear['x']) > 0.5 or abs(angular['z']) > TELEOP_MAX_ANGULAR_SPEED", protocol)
 
     def test_collision_monitor_is_configured_around_the_footprint(self):
         monitor = self.params['collision_monitor']['ros__parameters']

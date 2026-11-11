@@ -303,8 +303,8 @@ velocity_smoother:
     # Mechanical hard ceiling, symmetric in both directions. The operational limit is lower and is
     # enforced downstream: Nav2 FollowPath (max_vel_x 0.2) for Missions and NavigationGate
     # (HSMIBOT_MAX_LINEAR_SPEED, default 0.20) for every motor command including Teleop.
-    max_velocity: [0.50, 0.0, 0.50]
-    min_velocity: [-0.50, 0.0, -0.50]
+    max_velocity: [0.50, 0.0, 0.80]
+    min_velocity: [-0.50, 0.0, -0.80]
     max_accel: [2.5, 0.0, 3.2]
     max_decel: [-2.5, 0.0, -3.2]
     odom_topic: odom

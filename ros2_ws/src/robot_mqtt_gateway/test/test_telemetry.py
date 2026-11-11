@@ -239,7 +239,7 @@ class StateTests(unittest.TestCase):
         """FE sliders must offer what the Gateway admits, so the ceiling travels with telemetry."""
         with patch.dict('os.environ', {}, clear=True):
             value = self.snapshot()
-        self.assertEqual(value['teleop'], dict(maxLinearSpeed=0.2, maxAngularSpeed=0.5))
+        self.assertEqual(value['teleop'], dict(maxLinearSpeed=0.2, maxAngularSpeed=0.8))
 
     def test_reported_ceiling_follows_the_opt_in_profile_and_never_the_mechanical_one(self):
         for raw, expected in (('0.30', 0.3), ('0.05', 0.05), ('0.50', 0.5)):
@@ -247,7 +247,7 @@ class StateTests(unittest.TestCase):
                 self.assertEqual(self.snapshot()['teleop']['maxLinearSpeed'], expected)
         # Angular is fixed, so a turn never depends on which linear profile is in force.
         with patch.dict('os.environ', {'HSMIBOT_MAX_LINEAR_SPEED': '0.30'}, clear=True):
-            self.assertEqual(self.snapshot()['teleop']['maxAngularSpeed'], 0.5)
+            self.assertEqual(self.snapshot()['teleop']['maxAngularSpeed'], 0.8)
 
     def test_an_unusable_ceiling_reports_zero_rather_than_a_speed_nobody_configured(self):
         for raw in ('0.6', '0.04', 'fast', 'nan', ''):

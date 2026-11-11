@@ -324,7 +324,7 @@ class FullRos:
                 not self.execution.idle()):
             raise Rejected('NAVIGATION_ACTIVE')
         if (self.teleop_velocity is None or self.max_linear_speed == 0.0 or
-                abs(linear) > self.max_linear_speed or abs(angular) > 0.5 or
+                abs(linear) > self.max_linear_speed or abs(angular) > full_protocol.TELEOP_MAX_ANGULAR_SPEED or
                 not self.teleop_graph_ready()):
             raise Rejected('TELEOP_NOT_READY')
         session, sequence = value['sessionId'], value['sequence']
