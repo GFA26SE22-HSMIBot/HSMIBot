@@ -28,7 +28,9 @@ FORBIDDEN_NODES = {'amcl', 'map_server', 'bt_navigator', 'controller_server', 'p
 
 def stub_env(root, **extra):
     env = dict(PATH='%s:/usr/bin:/bin' % (root / 'bin'), HSMIBOT_BRINGUP_ENV=str(root / 'no-bringup.env'),
-               HSMIBOT_MODE_DIR=str(root / 'mode'), TEST_CALLS=str(root / 'calls'))
+               HSMIBOT_MODE_DIR=str(root / 'mode'), TEST_CALLS=str(root / 'calls'),
+               # The session file robot-up writes; hsmibot-launch.sh refuses to start without it.
+               HSMIBOT_SESSION_ENV=str(root / 'launch.env'))
     env.update(extra)
     return env
 
@@ -70,7 +72,15 @@ class ModeSelectionTests(unittest.TestCase):
         mode.mkdir()
         self.assertEqual(self.selected(), FULL_PATH)
 
-    def run_launch(self):
+    def session(self, **values):
+        """What robot-up froze for the unit: capability values only, never a command."""
+        lines = ['HSMIBOT_CAPTURE_ENABLED=' + values.pop('capture', 'false')]
+        lines += ['%s=%s' % (key, value) for key, value in values.items()]
+        (self.root / 'launch.env').write_text('\n'.join(lines) + '\n')
+
+    def run_launch(self, session=True):
+        if session:
+            self.session()
         repo = self.root / 'repo'
         repo.mkdir(exist_ok=True)
         (repo / 'start_hsmibot.sh').write_text('#!/bin/sh\nprintf "start_hsmibot\\n" >> "$TEST_CALLS"\n')
@@ -81,18 +91,57 @@ class ModeSelectionTests(unittest.TestCase):
                                   'case "$*" in *"test -s"*) exit 1 ;; esac\nexit 0\n')
         result = subprocess.run(['bash', str(BRINGUP / 'hsmibot-launch.sh')], env=stub_env(self.root, HSMIBOT_REPO=str(repo)),
                                 text=True, capture_output=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return (self.root / 'calls').read_text().splitlines()
+        self.result = result
+        if session:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        return (self.root / 'calls').read_text().splitlines() if (self.root / 'calls').exists() else []
 
     def test_launch_script_execs_the_selected_launch_in_the_ros_container(self):
         calls = self.run_launch()
         self.assertEqual(calls[0], 'start_hsmibot')
-        self.assertTrue(calls[-1].endswith('exec ros2 launch ' + FULL_PATH), calls[-1])
+        self.assertIn('exec ros2 launch ' + FULL_PATH + ' camera:=true vision:=true', calls[-1])
         (self.root / 'calls').unlink()
         (self.root / 'mode/mode').write_text('MAPPING\n')
         calls = self.run_launch()
-        self.assertTrue(calls[-1].endswith('exec ros2 launch ' + MAPPING_PATH), calls[-1])
+        self.assertIn('exec ros2 launch ' + MAPPING_PATH + ' camera:=true vision:=true', calls[-1])
         self.assertIn('-e need_compile=False', calls[-1])
+
+    def test_the_unit_refuses_to_launch_without_a_robot_up_session(self):
+        # Manual bringup: a reboot clears the session file, and a stray `systemctl start` finds none,
+        # so neither can bring the robot up unattended.
+        self.run_launch(session=False)
+        self.assertEqual(self.result.returncode, 78)
+        self.assertIn('HSMIBOT_NO_MANAGED_SESSION', self.result.stderr)
+        self.assertEqual(self.run_launch(session=False), [], 'nothing was started')
+        # A symlinked session file is refused as well, never followed.
+        (self.root / 'elsewhere.env').write_text('HSMIBOT_CAPTURE_ENABLED=true\n')
+        (self.root / 'launch.env').symlink_to(self.root / 'elsewhere.env')
+        result = subprocess.run(['bash', str(BRINGUP / 'hsmibot-launch.sh')],
+                                env=stub_env(self.root, HSMIBOT_REPO=str(self.root / 'repo')),
+                                text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 78)
+
+    def test_the_launch_carries_the_capabilities_the_session_froze(self):
+        effects = self.root / 'effects.env'
+        effects.write_text('HSMIBOT_STREAM_PORT=8081\n')
+        self.session(capture='true', HSMIBOT_CAPTURE_ROOT='/capture-ssd/media',
+                     HSMIBOT_CAPTURE_SSD_MOUNT='/capture-ssd', HSMIBOT_CAPTURE_HOST_FS_UUID='uuid-1',
+                     HSMIBOT_EFFECTS_ENV=str(effects))
+        calls = self.run_launch(session=False)
+        exec_call = calls[-1]
+        for flag in ('-u ubuntu', '-e ROS_DOMAIN_ID=0', '-e RMW_IMPLEMENTATION=rmw_fastrtps_cpp',
+                     '-e HSMIBOT_CAPTURE_ENABLED=true', '-e HSMIBOT_CAPTURE_ROOT=/capture-ssd/media',
+                     '-e HSMIBOT_CAPTURE_SSD_MOUNT=/capture-ssd', '-e HSMIBOT_CAPTURE_HOST_FS_UUID=uuid-1',
+                     '--env-file ' + str(effects), 'setsid --wait bash -c'):
+            self.assertIn(flag, exec_call)
+        self.assertIn('deptrum_ws/install/setup.bash', exec_call)
+
+    def test_capture_paths_are_omitted_when_capture_is_off(self):
+        self.session()  # capture disabled
+        exec_call = self.run_launch(session=False)[-1]
+        self.assertIn('-e HSMIBOT_CAPTURE_ENABLED=false', exec_call)
+        self.assertNotIn('HSMIBOT_CAPTURE_ROOT', exec_call)
+        self.assertNotIn('--env-file', exec_call)
 
     def test_restart_gateway_restarts_only_the_gateway_container(self):
         stub(self.root, 'docker', 'printf "docker %s\\n" "$*" >> "$TEST_CALLS"\n')

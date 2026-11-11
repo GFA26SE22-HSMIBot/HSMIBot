@@ -49,14 +49,100 @@ It does not create a lease or send a goal. See
 
 ```bash
 cd /home/hsmibot/GFA26SE22-HSMIBot
-sudo ops/bringup/install.sh --user hsmibot          # unit + /usr/local/bin/robot-*; writes /etc/hsmibot-full/bringup.env
+# Installs both units DISABLED (nothing starts at boot), the polkit rule that lets the operator drive
+# exactly those two units without sudo, and /usr/local/bin/robot-*. Re-runnable: it never touches
+# credentials, the v2 journal, saved maps or an existing bringup.env.
+sudo ops/bringup/install.sh --user hsmibot
 # v2 configs (no secrets in git): /etc/hsmibot-full/{gateway.full.json,fastdds-udp-only.xml,robot-password}
 #                                 /etc/hsmibot-telemetry/{telemetry.json,password}
 ops/bringup/hsmibot-containers.sh create            # Gateway + telemetry, restart unless-stopped, v2 journal
 robot-up && sleep 45 && robot-status
 ```
 
+`robot-up` starts `hsmibot-robot.service` (the launch owner) and `hsmibot-mode-manager.service`; `robot-down`
+stops both. Verify the manual-bring-up contract once after installing:
+
+```bash
+systemctl is-enabled hsmibot-robot.service hsmibot-mode-manager.service   # expect: disabled disabled
+sudo reboot                                                              # then, after the Pi is back:
+robot-status                                                             # expect STOPPED, no managed session
+systemctl start hsmibot-robot.service; systemctl is-active hsmibot-robot.service
+# expect: failed — "HSMIBOT_NO_MANAGED_SESSION … start the robot with ./scripts/robot-up" (exit 78)
+```
+
 Remove the legacy autostart of anything else that publishes motor commands before enabling this.
+
+## Migrating a Pi that is running an older `robot-up` session
+
+Older `robot-up` started the launch itself with `docker exec -d … setsid`, so the launch is not owned by any
+unit and the Mode Manager cannot relaunch it. Stop that session with the **old** checkout first, then update,
+or `robot-down` will not recognise what is running.
+
+```bash
+cd /home/hsmibot/GFA26SE22-HSMIBot
+robot-down && robot-status          # expect STOPPED; nothing owned, no launch in the container
+git fetch origin && git checkout <this change>
+sudo ops/bringup/install.sh --user hsmibot   # re-run: installs the polkit rule, disables both units
+# If an earlier install had enabled them, the re-run disables them; confirm:
+systemctl is-enabled hsmibot-robot.service hsmibot-mode-manager.service   # expect: disabled disabled
+robot-up && sleep 45 && robot-status
+```
+
+If `robot-down` on the old checkout reports `CLEANUP_INCOMPLETE`, do not update yet: inspect
+`docker exec gfa26se22-hsmibot-ros tail -n 100 /tmp/hsmibot-full/launch.log`, rerun `robot-down`, and only
+update once `robot-status` is `STOPPED`. Never delete `/var/lib/hsmibot-v2/journal`, the credentials in
+`/etc/hsmibot-full`, `/etc/hsmibot-telemetry`, or saved maps as part of this migration.
+
+## Updating the Gateway / telemetry to a new image
+
+Both containers are recreated from the image named by `HSMIBOT_GATEWAY_IMAGE` in
+`/etc/hsmibot-full/bringup.env`. They are `restart unless-stopped`, and `create` refuses while they run, so
+the session must be down first.
+
+```bash
+robot-down                                           # stops the units and both containers
+sudo sed -i 's#^HSMIBOT_GATEWAY_IMAGE=.*#HSMIBOT_GATEWAY_IMAGE=<new image tag>#' /etc/hsmibot-full/bringup.env
+ops/bringup/hsmibot-containers.sh create             # recreates both from the new image; keeps mounts/journal
+robot-up && sleep 45 && robot-status
+```
+
+`create` only recreates the two containers: it never touches the Broker, credentials, the v2 journal or the
+mode directory. To change only the speed ceiling, set `HSMIBOT_MAX_LINEAR_SPEED` in the same file and re-run
+`create` — `hsmibot-containers.sh` passes it to both the Gateway (which enforces it) and telemetry (which
+reports it to the Backend), so the Web App's sliders follow the Robot.
+
+## GO / NO-GO before a live run
+
+Every line is NO-GO unless it reads exactly as stated. Nothing here authorizes motion on its own.
+
+| # | Check | GO |
+|---|---|---|
+| 1 | `systemctl is-enabled hsmibot-robot.service hsmibot-mode-manager.service` | `disabled disabled` |
+| 2 | `robot-status` before starting | `STOPPED`, no managed session |
+| 3 | `robot-up` output | `PREFLIGHT_PASS`, no `blocker:` line |
+| 4 | `robot-status` row `conflicts` | `none` |
+| 5 | `robot-status` row `launch_owner` | `hsmibot-robot.service (this session)`, unit `active` |
+| 6 | `robot-status` row `mode` | `NAVIGATION`, Mode Manager `active` |
+| 7 | `robot-status` row `motor_bridge` | `READY_IDLE` at zero |
+| 8 | `robot-status` `MOTION_READY` | `false` until an approved `--approve-live` confirms the measured START |
+| 9 | Robot physically at the measured START before `--approve-live` | confirmed by the operator, by eye |
+| 10 | `robot-down` then `robot-status` | `STOPPED`; both units `inactive`; launch gone |
+| 11 | Mode switch from FE, then `robot-status` | `mode` `MAPPING`, `conflicts` `none`, one launch only |
+| 12 | Clear path around the robot, operator at the STOP control | confirmed |
+
+`robot-up` now consumes one of `hsmibot-robot.service`'s `StartLimitBurst=5` starts per 600 s window, which
+it shares with the Mode Manager's switches (the Mode Manager already reserves one start for `robot-up` and
+caps itself at 4). A tight `robot-down`/`robot-up` debugging loop can exhaust it; the start then fails with
+"start request repeated too quickly". Clear the counter and retry — it starts nothing by itself:
+
+```bash
+systemctl reset-failed hsmibot-robot.service
+robot-up
+```
+
+NO-GO if `robot-status` reports `CONFLICT`, `UNVERIFIED`, two launches, `launch_owner` `WARN` while the unit is
+`active`, or `SYSTEMD_FULL_SERVICE_ACTIVE` at preflight: that is a second owner, and nothing may be started on
+top of it.
 
 Before the next live rollout, use a Gateway image containing the updated dependencies in
 `docker/robot-mqtt-gateway.Dockerfile` (tf2, lifecycle/sensor messages, std_srvs, PyYAML,
@@ -172,15 +258,14 @@ boots FULL navigation exactly as before; without a Mode Manager every mapping op
 
 ```bash
 cd /home/hsmibot/GFA26SE22-HSMIBot            # updated checkout with this change
-sudo ops/bringup/install.sh --user hsmibot    # also: /var/lib/hsmibot-mode + hsmibot-mode-manager.service (enabled)
+sudo ops/bringup/install.sh --user hsmibot    # also: /var/lib/hsmibot-mode + hsmibot-mode-manager.service (DISABLED)
 # install.sh creates (HSMIBOT_MODE_DIR may override the path; use the same value in bringup.env):
 #   /var/lib/hsmibot-mode               hsmibot:hsmibot 0755  (mode, status.json written by the host user)
 #   /var/lib/hsmibot-mode/requests      10001:hsmibot   0770  (Gateway writes, Mode Manager deletes)
 #   /var/lib/hsmibot-mode/pending-maps  10001:hsmibot   0770
 robot-down
 ops/bringup/hsmibot-containers.sh create      # mounts the mode dir rw (Gateway) / ro (telemetry) at the same path
-sudo systemctl start hsmibot-mode-manager.service
-robot-up && sleep 45 && robot-status          # new 'mode' row; expect NAVIGATION
+robot-up && sleep 45 && robot-status          # robot-up starts the Mode Manager; 'mode' row expects NAVIGATION
 python3 -m robot_ops.mode_manager status      # from ops/: read-only status (no writes)
 ```
 

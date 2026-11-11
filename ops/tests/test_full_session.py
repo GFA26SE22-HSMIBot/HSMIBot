@@ -20,6 +20,8 @@ from robot_ops import full_session as fs
 ROOT = Path(__file__).resolve().parents[2]
 ROS_ID, GW_ID, TM_ID = 'a' * 64, 'b' * 64, 'c' * 64
 LAUNCH_ARGV = ['/usr/bin/python3', '/opt/ros/humble/bin/ros2', 'launch', fs.LAUNCH, 'camera:=true', 'vision:=true']
+MAPPING_LAUNCH_ARGV = ['/usr/bin/python3', '/opt/ros/humble/bin/ros2', 'launch',
+                       fs.WS + '/src/bringup/launch/' + fs.MAPPING_LAUNCH_FILE, 'camera:=true', 'vision:=true']
 CHILDREN = (
     ['/home/ubuntu/ros2_ws/install/sllidar_ros2/lib/sllidar_ros2/sllidar_node', '--ros-args', '-r', '__node:=hsmibot_sllidar'],
     ['/opt/ros/humble/lib/rclcpp_components/component_container_isolated', '--ros-args', '-r', '__node:=nav2_container'],
@@ -110,16 +112,42 @@ class FakeHost:
                            dict(Source='/var/lib/hsmibot-mqtt', Destination='/var/lib/hsmibot-mqtt', RW=True),
                        ]}
         self.systemd, self.stationary = 'inactive', None
+        # hsmibot-robot.service owns the ROS launch; robot-up starts it, robot-down stops it.
+        self.mode_unit, self.mode = 'inactive', None
+        self.service_start_rc, self.mode_unit_rc = 0, 0
+        self.unit_stop_clears_launch = False
+        self.launch_pgid = None
         self.calls, self.next_pid, self.start_script_rc = [], 100, 0
-        self.stubborn, self.unstoppable, self.launch_args, self.fail_processes = set(), set(), None, 0
+        self.stubborn, self.unstoppable, self.fail_processes = set(), set(), 0
         self.setsid, self.ps_fails, self.logs_fail, self.after_launch = True, False, False, None
-        self.wrapper_only, self.exec_d_rc = False, 0
+        self.wrapper_only = False
         self.confirm_success = True
         self.since_empty = False
         self.tail_logs = {}
         self.start_times = {name: (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
                             for name in self.containers}
         self.start_inspect_fail = False
+
+    def spawn_launch(self, launch_argv=None):
+        """What hsmibot-robot.service's ExecStart produces inside the ROS container.
+
+        `setsid --wait` in ops/bringup/hsmibot-launch.sh is why the launch leads its own process
+        group, which is what robot-down's group cleanup depends on."""
+        leader = self.next_pid
+        self.next_pid += 10
+        self.launch_pgid = leader if self.setsid else 7
+        group = self.launch_pgid
+        if self.wrapper_only:  # still sourcing ROS in bash, before `exec ros2 launch` (argv as probed)
+            self.procs.append(proc(leader, ['bash', '-c', 'echo $$ > /tmp/hsmibot-full-launch.pid && exec ros2 launch'],
+                                   pgid=group, ppid=0))
+            return
+        self.procs.append(proc(leader, list(launch_argv or LAUNCH_ARGV), pgid=group, ppid=0))
+        self.procs += [proc(leader + 1 + i, list(child), pgid=group, ppid=leader) for i, child in enumerate(CHILDREN)]
+        if self.media_capture_enabled:
+            self.procs.append(proc(leader + len(CHILDREN) + 1, ['python3', '-B', '-m', 'robot_agent.media.node'],
+                                   pgid=group, ppid=leader))
+        if self.after_launch:
+            self.after_launch(self)
 
     def by_id(self, ident):
         for name, item in self.containers.items():
@@ -138,7 +166,30 @@ class FakeHost:
         if argv[0] == 'systemctl':
             if self.systemd == 'TIMEOUT':
                 return 124, '', ''
-            return (0 if self.systemd == 'active' else 3), self.systemd + '\n', ''
+            verb, unit = argv[1], argv[2]
+            if verb == 'is-active':
+                state = self.mode_unit if unit == fs.MODE_UNIT else self.systemd
+                return (0 if state == 'active' else 3), state + '\n', ''
+            if unit == fs.MODE_UNIT:
+                if verb == 'start':
+                    if self.mode_unit_rc:
+                        return self.mode_unit_rc, '', 'mode manager start failed'
+                    self.mode_unit = 'active'
+                else:
+                    self.mode_unit = 'inactive'
+                return 0, '', ''
+            if verb == 'start':
+                if self.service_start_rc:
+                    return self.service_start_rc, '', 'service start failed'
+                self.systemd = 'active'
+                self.spawn_launch()
+                return 0, '', ''
+            # `systemctl stop` is the real stop; the session still verifies absence afterwards, so by
+            # default the processes survive here and that backstop is what the Down tests exercise.
+            self.systemd = 'inactive'
+            if self.unit_stop_clears_launch:
+                self.procs = [row for row in self.procs if row['pgid'] != self.launch_pgid]
+            return 0, '', ''
         if argv[0].endswith('start_hsmibot.sh'):
             if self.start_script_rc == 0:
                 self.containers[fs.CONTAINER]['state'] = 'running'
@@ -180,23 +231,8 @@ class FakeHost:
         assert self.containers[fs.CONTAINER]['state'] == 'running', argv
         assert fs.CONTAINER in argv and 'pkill' not in argv and 'rm' not in argv
         if '-d' in argv:
-            self.launch_args = argv
-            if self.exec_d_rc:
-                return self.exec_d_rc, '', 'OCI runtime exec failed'
-            leader = self.next_pid
-            self.next_pid += 10
-            group = leader if self.setsid else 7  # without setsid the launch stays in docker exec's group
-            if self.wrapper_only:  # still sourcing ROS in bash, before `exec ros2 launch` (argv as probed)
-                self.procs.append(proc(leader, ['bash', '-c', fs.LAUNCH_SCRIPT[:200]], pgid=group, ppid=0))
-                return 0, '', ''
-            self.procs.append(proc(leader, list(LAUNCH_ARGV), pgid=group, ppid=0))
-            self.procs += [proc(leader + 1 + i, list(child), pgid=group, ppid=leader) for i, child in enumerate(CHILDREN)]
-            if self.media_capture_enabled:
-                self.procs.append(proc(leader + len(CHILDREN) + 1, ['python3', '-B', '-m', 'robot_agent.media.node'],
-                                       pgid=group, ppid=leader))
-            if self.after_launch:
-                self.after_launch(self)
-            return 0, '', ''
+            # Nothing starts the launch with `docker exec -d` any more: the unit owns it.
+            raise AssertionError('unexpected detached docker exec: ' + ' '.join(argv))
         if 'kill' in argv:
             index = argv.index('kill')
             self.kill(argv[index + 1], [int(pid) for pid in argv[index + 2:]])
@@ -255,13 +291,31 @@ class FullSessionTestCase(unittest.TestCase):
         session = fs.FullSession(run=host.run, state_dir=self.tmp / 'state',
                                  effects_env=effects or self.tmp / 'absent.env', repo=Path('/srv/repo'),
                                  clock=lambda: self.now, sleep=self.advance, out=self.out,
-                                 registered_map=lambda: dict(host.registry))
+                                 registered_map=lambda: dict(host.registry),
+                                 mode_dir=self.tmp / 'mode')
         session.stationary = lambda: host.stationary
         return session
 
     def record(self):
         path = self.tmp / 'state' / 'session.json'
         return json.loads(path.read_text()) if path.exists() else None
+
+    def launch_env(self):
+        """The capabilities robot-up froze for hsmibot-robot.service, as the unit would read them."""
+        path = self.tmp / 'state' / 'launch.env'
+        if not path.exists():
+            return None
+        values = {}
+        for line in path.read_text().splitlines():
+            if line and not line.startswith('#'):
+                key, _, value = line.partition('=')
+                values[key] = value
+        return values
+
+    def set_mode(self, mode):
+        directory = self.tmp / 'mode'
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / 'mode').write_text(mode + '\n')
 
     def up(self, host, approved=True, timeout=60, effects=None):
         return self.make(host, effects).up(approved, timeout)
@@ -302,9 +356,10 @@ class ManagedMediaCaptureTests(FullSessionTestCase):
         host = self.media_host()
         self.assertEqual(self.up(host), 0)
         self.assertTrue(self.record()['media_capture_enabled'])
-        self.assertIn('HSMIBOT_CAPTURE_ENABLED=true', host.launch_args)
-        self.assertIn('HSMIBOT_CAPTURE_ROOT=/capture-ssd/media', host.launch_args)
-        self.assertIn('HSMIBOT_CAPTURE_SSD_MOUNT=/capture-ssd', host.launch_args)
+        env = self.launch_env()
+        self.assertEqual(env['HSMIBOT_CAPTURE_ENABLED'], 'true')
+        self.assertEqual(env['HSMIBOT_CAPTURE_ROOT'], '/capture-ssd/media')
+        self.assertEqual(env['HSMIBOT_CAPTURE_SSD_MOUNT'], '/capture-ssd')
         report = self.status(host)
         self.assertEqual(report['state'], 'WAITING_BACKEND')
         self.assertEqual(next(r for r in report['rows'] if r['name'] == 'media_capture')['status'], 'OK')
@@ -324,7 +379,7 @@ class ManagedMediaCaptureTests(FullSessionTestCase):
         next(c for c in host.checks if c['code'] == 'MEDIA_CAPTURE').update(ok=False, detail='SSD missing')
         with self.assertRaisesRegex(fs.Refused, 'PREFLIGHT_FAILED'):
             self.up(host)
-        self.assertIsNone(host.launch_args)
+        self.assertIsNone(self.launch_env())
         self.assertEqual(host.mutations(), [])
 
     def test_host_system_disk_fallback_blocks_even_after_container_preflight_passes(self):
@@ -332,14 +387,14 @@ class ManagedMediaCaptureTests(FullSessionTestCase):
         host.media_mount_problems = ['MEDIA_HOST_SSD_UNVERIFIED']
         with self.assertRaisesRegex(fs.Refused, 'PREFLIGHT_FAILED'):
             self.up(host)
-        self.assertIsNone(host.launch_args)
+        self.assertIsNone(self.launch_env())
         self.assertEqual(host.mutations(), [])
 
     def test_enabled_flag_is_frozen_in_launch_and_default_remains_disabled(self):
         host = FakeHost()
         self.assertEqual(self.up(host), 0)
         self.assertFalse(self.record()['media_capture_enabled'])
-        self.assertIn('HSMIBOT_CAPTURE_ENABLED=false', host.launch_args)
+        self.assertEqual(self.launch_env()['HSMIBOT_CAPTURE_ENABLED'], 'false')
         self.assertFalse(any(r['name'] == 'media_capture' for r in self.status(host)['rows']))
 
     def test_heartbeat_failures_are_degraded_and_do_not_bypass_motion_gates(self):
@@ -529,7 +584,12 @@ class PreflightTests(FullSessionTestCase):
         host = FakeHost()
         self.up(host, approved=False)
         # Every configured subsystem comes up, in the same order as an attended session.
-        self.assertEqual([m[1] for m in host.mutations()], ['exec', 'start', 'start'])
+        self.assertEqual(host.mutations(), [
+            ('systemctl', 'start', fs.SYSTEMD_UNIT),
+            ('systemctl', 'start', fs.MODE_UNIT),
+            ('docker', 'start', GW_ID),
+            ('docker', 'start', TM_ID),
+        ])
         self.assertIsNotNone(self.record())
         text = self.out.getvalue()
         self.assertIn('PREFLIGHT_PASS', text)
@@ -618,7 +678,7 @@ class PreflightTests(FullSessionTestCase):
         host.checks = [c for c in host.checks if c['code'] != 'DEVICES']
         self.assertEqual(self.up(host), 3)
         self.assertIn('IN_CONTAINER_PREFLIGHT_INCOMPLETE: missing DEVICES', self.out.getvalue())
-        self.assertIsNone(host.launch_args)
+        self.assertIsNone(self.launch_env())
         self.assertEqual(host.containers[fs.CONTAINER]['state'], 'exited')
         self.assertIsNone(self.record())
 
@@ -682,27 +742,208 @@ class PreflightTests(FullSessionTestCase):
         self.assertIn('EFFECTS_ENV_MUST_BE_PRIVATE', self.out.getvalue())
         env.chmod(0o600)
         self.assertEqual(self.up(host, effects=env), 0)
-        self.assertEqual(host.launch_args[host.launch_args.index('--env-file') + 1], str(env))
+        # Passed to the unit by path, never inlined, so its 0600 contents stay out of the session record.
+        self.assertEqual(self.launch_env()['HSMIBOT_EFFECTS_ENV'], str(env))
+
+
+class LaunchUnitContractTests(FullSessionTestCase):
+    """hsmibot-robot.service is the launch owner, so the capabilities robot-up froze must be in its
+    ExecStart. These assertions used to cover full_session's own `docker exec`; they move with the
+    behaviour rather than disappearing with it."""
+
+    def setUp(self):
+        super().setUp()
+        self.launch_sh = (Path(fs.__file__).resolve().parents[2] / 'ops/bringup/hsmibot-launch.sh').read_text()
+        self.common_sh = (Path(fs.__file__).resolve().parents[2] / 'ops/bringup/common.sh').read_text()
+
+    def test_the_unit_launches_the_same_capabilities_the_session_froze(self):
+        self.assertIn('camera:=true vision:=true', self.launch_sh)
+        self.assertIn('echo \\$\\$ > $LAUNCH_PID', self.launch_sh)
+        for flag in ('ROS_DOMAIN_ID=0', 'ROS_LOCALHOST_ONLY=0', 'RMW_IMPLEMENTATION=rmw_fastrtps_cpp',
+                     'need_compile=False', '-u ubuntu'):
+            self.assertIn(flag, self.launch_sh)
+        # The Aurora overlay is optional but must be sourced when present, as the session did.
+        self.assertIn('/home/ubuntu/deptrum_ws/install/setup.bash', self.launch_sh)
+        self.assertIn('/home/ubuntu/ros2_ws/install/setup.bash', self.launch_sh)
+        # A mode switch relaunches through this same path, so capture and effects travel with it.
+        self.assertIn('HSMIBOT_CAPTURE_ENABLED', self.launch_sh)
+        self.assertIn('HSMIBOT_CAPTURE_ROOT', self.launch_sh)
+        self.assertIn('--env-file', self.launch_sh)
+        self.assertIn('HSMIBOT_EFFECTS_ENV', self.launch_sh)
+
+    def test_the_launch_leads_its_own_process_group_in_the_foreground(self):
+        # setsid gives robot-down a process group to clean up; --wait keeps the service foreground, so
+        # the launch exiting still ends the unit and lets a mode switch relaunch it.
+        self.assertIn('setsid --wait bash -c', self.launch_sh)
+
+    def test_the_unit_refuses_to_start_without_a_session(self):
+        # No boot start, no stray `systemctl start`: the session file robot-up writes is mandatory.
+        self.assertIn('HSMIBOT_NO_MANAGED_SESSION', self.launch_sh)
+        self.assertIn('exit 78', self.launch_sh)
+        self.assertIn('[ ! -f "$SESSION_ENV" ] || [ -L "$SESSION_ENV" ]', self.launch_sh)
+        # The session file lives in the session's own /tmp directory, which a reboot clears.
+        self.assertIn('/tmp/hsmibot-full-$(id -u)/launch.env', self.common_sh)
+        self.assertEqual(fs.SESSION_ENV_NAME, 'launch.env')
+
+    def test_the_unit_follows_the_mode_manager_for_which_launch_to_run(self):
+        self.assertIn('LAUNCH=$(mode_launch)', self.launch_sh)
+        self.assertIn('hsmibot_mapping.launch.py', self.common_sh)
+
+    def test_neither_unit_is_enabled_at_boot(self):
+        install = (Path(fs.__file__).resolve().parents[2] / 'ops/bringup/install.sh').read_text()
+        self.assertNotIn('systemctl enable', install)
+        self.assertIn('systemctl disable hsmibot-robot.service hsmibot-mode-manager.service', install)
+        # The operator drives the two units without sudo, and only these verbs on only these units.
+        self.assertIn('org.freedesktop.systemd1.manage-units', install)
+        for verb in ('"start"', '"stop"', '"restart"'):
+            self.assertIn(verb, install)
+        self.assertNotIn('"enable"', install)
+
+    def test_restart_always_is_what_relaunches_a_mode_switch(self):
+        unit = (Path(fs.__file__).resolve().parents[2]
+                / 'ops/bringup/systemd/hsmibot-robot.service').read_text()
+        self.assertIn('Restart=always', unit)
+        self.assertNotIn('WantedBy=multi-user.target\nWantedBy', unit)
+        self.assertIn('ExecStop=', unit)
+
+
+class ModeSwitchAndRebootTests(FullSessionTestCase):
+    """The Mode Manager switches modes through the owning unit, and a reboot starts nothing."""
+
+    def started(self):
+        path = self.tmp / 'state' / 'session.json'
+        if path.exists():
+            path.unlink()  # each scenario opens its own session
+        host = FakeHost()
+        self.assertEqual(self.up(host), 0)
+        host.calls.clear()
+        self.out = io.StringIO()
+        return host
+
+    def mode_manager_switch(self, host, target):
+        """What the Mode Manager does: write the mode, stop the launch, let Restart=always relaunch.
+
+        It never starts anything itself (ops/robot_ops/mode_manager.py `_switch`), which is exactly
+        why the unit has to be the owner.
+        """
+        self.set_mode(target)
+        host.procs = [row for row in host.procs if row['pgid'] != host.launch_pgid]
+        host.spawn_launch(MAPPING_LAUNCH_ARGV if target == 'MAPPING' else LAUNCH_ARGV)
+
+    def test_a_mode_switch_keeps_one_owner_and_robot_down_still_stops_it(self):
+        host = self.started()
+        self.mode_manager_switch(host, 'MAPPING')
+        report = self.status(host)
+        self.assertEqual(report['mode'], 'MAPPING')
+        self.assertEqual(report['launch_owner'], fs.SYSTEMD_UNIT)
+        rows = {r['name']: r for r in report['rows']}
+        self.assertEqual(rows['conflicts']['detail'], 'none', 'a relaunch in MAPPING is not a second owner')
+        # The MAPPING launch is the owned process now, so robot-down stops that one.
+        self.assertEqual(self.make(host).down(), 0)
+        self.assertEqual(host.systemd, 'inactive')
+        self.assertIsNone(self.record())
+        self.assertIsNone(self.launch_env())
+
+    def test_the_relaunched_mapping_launch_is_recognised_as_the_owned_process(self):
+        host = self.started()
+        self.mode_manager_switch(host, 'MAPPING')
+        session = self.make(host)
+        found = session._launch_processes()
+        self.assertEqual([fs.process_role(r['argv']) for r in found],
+                         ['launch:' + fs.MAPPING_LAUNCH_FILE])
+        # And switching back is recognised just the same.
+        self.mode_manager_switch(host, 'NAVIGATION')
+        self.assertEqual([fs.process_role(r['argv']) for r in self.make(host)._launch_processes()],
+                         ['launch:' + fs.LAUNCH_FILE])
+
+    def test_a_mode_switch_never_needs_a_second_launch_mechanism(self):
+        """The Mode Manager's switch runs only the stop script; the relaunch is the unit's own."""
+        manager = (Path(fs.__file__).resolve().parents[2] / 'ops/robot_ops/mode_manager.py').read_text()
+        self.assertIn("commands = [[self.bringup / 'hsmibot-stop-launch.sh']]", manager)
+        self.assertNotIn('docker exec -d', manager)
+        self.assertNotIn('full_session', manager)
+
+    def test_a_relaunch_is_adopted_but_a_reused_pid_never_is(self):
+        """The discriminator is the pid: systemd's relaunch is a new process, pid reuse is not."""
+        host = self.started()
+        before = self.record()['launch']['pid']
+        self.mode_manager_switch(host, 'MAPPING')
+        self.status(host)
+        after = self.record()['launch']
+        self.assertNotEqual(after['pid'], before, 'the relaunch is a different process')
+        # Same pid, different start time: pid reuse, which must never be adopted.
+        host = self.started()
+        recorded = self.record()['launch']
+        host.launch_leader()['ticks'] += 1
+        session = self.make(host)
+        session.reconcile_launch(self.record(), host.procs)
+        self.assertEqual(self.record()['launch'], recorded, 'a reused pid is not this session\'s launch')
+
+    def test_an_ambiguous_second_launch_is_never_adopted(self):
+        host = self.started()
+        recorded = self.record()['launch']
+        host.spawn_launch(MAPPING_LAUNCH_ARGV)  # two launches: which one is owned is unknowable
+        session = self.make(host)
+        session.reconcile_launch(self.record(), host.procs)
+        self.assertEqual(self.record()['launch'], recorded)
+        rows = {r['name']: r for r in self.status(host)['rows']}
+        self.assertNotEqual(rows['conflicts']['detail'], 'none')
+
+    def test_nothing_is_adopted_under_a_unit_this_session_does_not_own(self):
+        host = self.started()
+        path = self.tmp / 'state' / 'session.json'
+        record = json.loads(path.read_text())
+        del record['launch_owner']
+        recorded = record['launch']
+        path.write_text(json.dumps(record))
+        self.mode_manager_switch(host, 'MAPPING')
+        self.make(host).reconcile_launch(json.loads(path.read_text()), host.procs)
+        self.assertEqual(json.loads(path.read_text())['launch'], recorded)
+
+    def test_after_a_reboot_nothing_runs_and_the_unit_cannot_start_itself(self):
+        # A reboot clears /tmp: no session record and no launch.env, so there is nothing to relaunch.
+        host = FakeHost(ros_state='exited')
+        host.systemd, host.mode_unit = 'inactive', 'inactive'
+        self.assertIsNone(self.record())
+        self.assertIsNone(self.launch_env())
+        report = self.status(host)
+        self.assertEqual((report['state'], report['exit_code']), ('STOPPED', 4))
+        self.assertFalse(report['managed_session'])
+        self.assertIsNone(report['launch_owner'])
+        # robot-down after a reboot stops nothing and never reports a false cleanup.
+        session = self.make(host)
+        self.assertEqual(session.down(), 0)
+        self.assertIn('NO_MANAGED_SESSION; nothing to stop', self.out.getvalue())
+        self.assertEqual(host.mutations(), [])
+
+    def test_a_unit_left_running_across_a_reboot_blocks_instead_of_being_adopted(self):
+        # Docker restarts containers unless-stopped, and a wrongly enabled unit would come back too.
+        host = FakeHost()
+        host.systemd = 'active'
+        with self.assertRaisesRegex(fs.Refused, 'PREFLIGHT_FAILED'):
+            self.up(host)
+        self.assertIn('SYSTEMD_FULL_SERVICE_ACTIVE', self.out.getvalue())
+        self.assertEqual(host.mutations(), [], 'nothing is started on top of another owner')
+        self.assertIsNone(self.record())
+        self.assertIsNone(self.launch_env())
 
 
 class StartupTests(FullSessionTestCase):
     def test_approved_up_starts_once_in_order_and_waits_stationary(self):
         host = FakeHost()
         self.assertEqual(self.up(host), 0)
-        mutations = host.mutations()
-        self.assertEqual([m[1] for m in mutations], ['exec', 'start', 'start'])
-        launch, gateway, telemetry = mutations
-        self.assertEqual(gateway[2], GW_ID)
-        self.assertEqual(telemetry[2], TM_ID)
-        for flag in ('ROS_DOMAIN_ID=0', 'RMW_IMPLEMENTATION=rmw_fastrtps_cpp', 'need_compile=False'):
-            self.assertIn(flag, launch)
-        self.assertEqual(launch[launch.index(fs.CONTAINER) + 1:launch.index(fs.CONTAINER) + 3], ('setsid', 'bash'))
-        script = launch[-1]
-        self.assertIn('exec ros2 launch ' + fs.LAUNCH + ' camera:=true vision:=true', script)
-        self.assertIn('echo $$ > ' + fs.LAUNCH_PID, script)
-        self.assertNotIn('/tmp/rf2o', script)
-        self.assertNotIn('--env-file', launch)
+        # One owner: the launch is started by its unit, then the Mode Manager, then the containers.
+        self.assertEqual(host.mutations(), [
+            ('systemctl', 'start', fs.SYSTEMD_UNIT),
+            ('systemctl', 'start', fs.MODE_UNIT),
+            ('docker', 'start', GW_ID),
+            ('docker', 'start', TM_ID),
+        ])
+        # Nothing starts the launch behind the unit's back.
+        self.assertFalse([c for c in host.calls if c[0] == 'docker' and '-d' in c])
         record = self.record()
+        self.assertEqual(record['launch_owner'], 'systemd')
+        self.assertTrue(record['mode_manager'])
         self.assertEqual(record['launch']['pid'], host.launch_leader()['pid'])
         self.assertEqual(record['containers'], {fs.GATEWAY: GW_ID, fs.TELEMETRY: TM_ID})
         self.assertFalse(record['ros_container']['started_by_session'])
@@ -735,8 +976,8 @@ class StartupTests(FullSessionTestCase):
         self.assertEqual(self.up(host), 0)
         self.assertEqual(host.mutations()[0], ('/srv/repo/start_hsmibot.sh',))
         preflight = next(i for i, c in enumerate(host.calls) if ' preflight ' in c[-1])
-        launch = host.calls.index(host.launch_args)
-        self.assertLess(preflight, launch)
+        launch = host.calls.index(('systemctl', 'start', fs.SYSTEMD_UNIT))
+        self.assertLess(preflight, launch, 'the in-container preflight runs before the unit is started')
         self.assertTrue(self.record()['ros_container']['started_by_session'])
 
     def test_readiness_waits_for_nav2_autostart(self):
@@ -841,11 +1082,11 @@ class RollbackTests(FullSessionTestCase):
         def runtime(current):
             polls.append(1)
             if len(polls) == 1:  # seen by the next (final) observation, after Gateway/telemetry started
-                current.systemd = 'active'
+                current.stationary = 'ACTIVE'
             return healthy_runtime()
         host.runtime = runtime
         self.assertEqual(self.up(host), 3)
-        self.assertIn('CONFLICT_DURING_STARTUP: systemd hsmibot-robot.service', self.out.getvalue())
+        self.assertIn('CONFLICT_DURING_STARTUP: robot-stationary session', self.out.getvalue())
         self.assertEqual(host.containers[fs.GATEWAY]['state'], 'exited')
         self.assertIsNone(self.record())
 
@@ -907,7 +1148,7 @@ class RollbackTests(FullSessionTestCase):
 
     def test_failed_exec_with_a_verified_empty_scan_is_a_complete_rollback(self):
         host = FakeHost()
-        host.exec_d_rc = 1
+        host.service_start_rc = 1
         self.assertEqual(self.up(host), 3)
         self.assertIn('LAUNCH_START_FAILED', self.out.getvalue())
         self.assertIn('ROLLBACK_COMPLETE', self.out.getvalue())
@@ -975,7 +1216,7 @@ class RollbackTests(FullSessionTestCase):
         host.start_script_rc = 1
         self.assertEqual(self.up(host), 3)
         self.assertIn('ROS_CONTAINER_START_FAILED', self.out.getvalue())
-        self.assertIsNone(host.launch_args)
+        self.assertIsNone(self.launch_env())
 
     def test_incomplete_rollback_keeps_the_record_for_robot_down(self):
         host = FakeHost(ros_state='exited')
@@ -1084,6 +1325,57 @@ class StatusTests(FullSessionTestCase):
         return report, {r['name']: r for r in report['rows']}
 
     # Review 1: a conflict inside a managed session blocks readiness.
+    def test_the_unit_this_session_started_is_ownership_not_a_conflict(self):
+        host = self.started()
+        self.confirmed(host)
+        self.assertEqual(host.systemd, 'active', 'robot-up started the owning unit')
+        report = self.status(host)
+        self.assertEqual(report['state'], 'WAITING_BACKEND')
+        self.assertEqual(report['launch_owner'], fs.SYSTEMD_UNIT)
+        rows = {r['name']: r for r in report['rows']}
+        self.assertEqual(rows['conflicts']['detail'], 'none')
+        self.assertEqual(rows['launch_owner']['status'], 'OK')
+        self.assertIn('this session', rows['launch_owner']['detail'])
+
+    def test_an_active_unit_this_session_does_not_own_is_a_duplicate_owner(self):
+        """A boot service or a second operator's session: one mechanism owns the launch, not two."""
+        host = self.started()
+        self.confirmed(host)
+        path = self.tmp / 'state' / 'session.json'
+        record = json.loads(path.read_text())
+        del record['launch_owner']  # a session that did not start the unit
+        path.write_text(json.dumps(record))
+        report = self.status(host)
+        self.assertEqual((report['state'], report['exit_code']), ('CONFLICT', 3))
+        rows = {r['name']: r for r in report['rows']}
+        self.assertIn('systemd ' + fs.SYSTEMD_UNIT, rows['conflicts']['detail'])
+        self.assertIsNone(report['launch_owner'])
+        self.assertEqual(rows['launch_owner']['status'], 'WARN')
+
+    def test_status_reports_the_mode_and_whether_switching_is_available(self):
+        host = self.started()
+        self.confirmed(host)
+        report = self.status(host)
+        self.assertEqual(report['mode'], 'NAVIGATION', 'no mode file is NAVIGATION, never a guess')
+        self.assertTrue(report['mode_manager_active'])
+        self.assertEqual({r['name']: r['status'] for r in report['rows']}['mode'], 'OK')
+        self.set_mode('MAPPING')
+        self.assertEqual(self.status(host)['mode'], 'MAPPING')
+        # Anything else in the file is NAVIGATION, matching ops/bringup/common.sh.
+        self.set_mode('SOMETHING')
+        self.assertEqual(self.status(host)['mode'], 'NAVIGATION')
+
+    def test_a_stopped_mode_manager_is_reported_not_hidden(self):
+        host = self.started()
+        self.confirmed(host)
+        host.mode_unit = 'inactive'
+        report = self.status(host)
+        # Switching is a capability: losing it is reported, and it never reads as readiness.
+        self.assertFalse(report['mode_manager_active'])
+        row = {r['name']: r for r in report['rows']}['mode']
+        self.assertEqual(row['status'], 'WARN')
+        self.assertIn('switching unavailable', row['detail'])
+
     def test_conflict_during_a_managed_session_blocks_readiness(self):
         host = self.started()
         self.confirmed(host)
@@ -1092,7 +1384,6 @@ class StatusTests(FullSessionTestCase):
             ('foxglove process', lambda h: h.procs.append(proc(300, FOXGLOVE_ARGV)), 'foxglove_bridge(pid 300)'),
             ('c8 container', lambda h: h.containers.update({'hsmibot-c8-mqtt-gateway': dict(id='d' * 64, state='running')}),
              'container hsmibot-c8-mqtt-gateway'),
-            ('systemd', lambda h: setattr(h, 'systemd', 'active'), 'systemd hsmibot-robot.service'),
             ('stationary', lambda h: setattr(h, 'stationary', 'ACTIVE'), 'robot-stationary session'),
         )
         for name, change, detail in cases:
@@ -1513,7 +1804,16 @@ class DownTests(FullSessionTestCase):
         mutations = host.mutations()
         self.assertEqual(mutations[0], ('docker', 'stop', '-t', '15', GW_ID))
         self.assertEqual(mutations[1], ('docker', 'stop', '-t', '15', TM_ID))
-        self.assertEqual(mutations[2][-2:], ('-INT', str(leader)))
+        # The owner is stopped through its unit: Mode Manager first, so no switch races the shutdown.
+        self.assertEqual(mutations[2], ('systemctl', 'stop', fs.MODE_UNIT))
+        self.assertEqual(mutations[3], ('systemctl', 'stop', fs.SYSTEMD_UNIT))
+        self.assertEqual(host.systemd, 'inactive')
+        self.assertEqual(host.mode_unit, 'inactive')
+        # `systemctl stop` is explicit, so Restart=always does not bring it back; the session then still
+        # proves the launch group is gone rather than trusting the unit's own exit status.
+        self.assertEqual(mutations[4][-2:], ('-INT', str(leader)))
+        # Nothing can relaunch the unit without a new robot-up.
+        self.assertIsNone(self.launch_env())
         self.assertFalse(any(ROS_ID in call for call in mutations))
         self.assertEqual(host.containers[fs.CONTAINER]['state'], 'running')
         self.assertEqual([r['pid'] for r in host.procs], [1, 7])
