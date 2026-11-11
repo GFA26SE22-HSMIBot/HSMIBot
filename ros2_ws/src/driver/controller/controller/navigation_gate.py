@@ -72,6 +72,11 @@ class NavigationGate:
         if self.faulted or token in self.retired:
             self.disarm()
             return
+        if (self.execution is not None and token != self.execution and
+                token.startswith(TELEOP_PREFIX) and self.execution.startswith(TELEOP_PREFIX)):
+            # The Gateway only opens a new Teleop epoch after releasing the previous one ('{}'), but a
+            # STOP and the next press can reach it back to back and that release can be overtaken.
+            self.disarm()
         if self.execution is None:
             self.execution = token
             self.sequence = -1

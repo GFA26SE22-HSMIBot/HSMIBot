@@ -298,6 +298,35 @@ class GateTests(unittest.TestCase):
         self.gate.velocity(0.1, 0, 0)
         self.assertEqual(self.out[-1], (0.1, 0.0, 0.0))
 
+    def test_a_new_teleop_epoch_whose_release_was_overtaken_replaces_the_press(self):
+        """LIVE: STOP and the next press arrived back to back; the '{}' between them was overtaken and the
+        bridge latched LEASE_OWNERSHIP_MISMATCH, refusing every later press."""
+        self.arm(execution='teleop:web-one:1')
+        self.gate.velocity(0.2, 0, 0)
+        self.arm(sequence=1, execution='teleop:web-one:2')
+        self.assertFalse(self.gate.faulted)
+        self.assertEqual(self.gate.execution, 'teleop:web-one:2')
+        self.gate.velocity(0, 0, 0.7)
+        self.assertEqual(self.out[-1], (0.0, 0.0, 0.7))
+        self.arm(sequence=5, execution='teleop:web-one:1')
+        self.assertIsNone(self.gate.execution)
+        self.assertFalse(self.gate.faulted)
+
+    def test_a_teleop_token_during_a_mission_still_latches(self):
+        self.arm(execution='0123abcd:0')
+        self.gate.velocity(0.1, 0, 0)
+        self.arm(execution='teleop:web-one:1')
+        self.assertTrue(self.gate.faulted)
+        self.assertEqual(self.gate.fault_reason, 'LEASE_OWNERSHIP_MISMATCH')
+
+    def test_a_mission_token_during_teleop_still_latches(self):
+        self.arm(execution='teleop:web-one:1')
+        self.gate.velocity(0.1, 0, 0)
+        self.arm(execution='0123abcd:0')
+        self.assertTrue(self.gate.faulted)
+        self.assertEqual(self.gate.fault_reason, 'LEASE_OWNERSHIP_MISMATCH')
+        self.assertEqual(self.out[-1], (0, 0, 0))
+
 
 class BridgeDiagnosticTests(unittest.TestCase):
     @staticmethod

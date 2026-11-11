@@ -86,7 +86,7 @@ class FullRos:
         self.sequence = 0
         self.session = uuid.uuid4().hex
         self.status = {}
-        self.lease = node.create_publisher(string_type, '/full/execution_lease', 1)
+        self.lease = node.create_publisher(string_type, '/full/execution_lease', 10)
         self.twist_type = twist_type
         self.teleop_velocity = (node.create_publisher(twist_type, '/full/cmd_vel_nav', 1)
                                 if twist_type is not None else None)
