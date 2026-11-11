@@ -6,6 +6,8 @@ import time
 
 # Same angular ceiling the Gateway admits for Teleop (full_protocol.TELEOP_MAX_ANGULAR_SPEED).
 MAX_ANGULAR_SPEED = 0.8
+# Execution token prefix of a Teleop press (full_ros.FullRos._renew_teleop).
+TELEOP_PREFIX = 'teleop:'
 
 
 class NavigationGate:
@@ -65,7 +67,7 @@ class NavigationGate:
         if self.execution is not None and now >= self.deadline:
             self.disarm(fault=True, reason='LEASE_TIMEOUT')
         elif self.execution is not None and now - self.last_command >= self.COMMAND_SECONDS:
-            self.disarm(fault=True, reason='COMMAND_TIMEOUT')
+            self._command_timeout()
         token = value['execution']
         if self.faulted or token in self.retired:
             self.disarm()
@@ -104,6 +106,13 @@ class NavigationGate:
             self.disarm(fault=True, reason='LEASE_TIMEOUT')
             return False
         if now - self.last_command >= self.COMMAND_SECONDS:
-            self.disarm(fault=True, reason='COMMAND_TIMEOUT')
+            self._command_timeout()
             return False
         return True
+
+    def _command_timeout(self):
+        # Humble's Collision Monitor publishes one zero and then nothing while its stop zone is occupied,
+        # so a Teleop press that drives into it times out here. Motors are zeroed and the press's token is
+        # retired either way; only a Mission latches, so an obstacle never needs a relaunch to drive again.
+        teleop = self.execution.startswith(TELEOP_PREFIX)
+        self.disarm(fault=not teleop, reason='COMMAND_TIMEOUT')
