@@ -185,9 +185,16 @@ Web → Backend `POST /api/houses/{id}/teleop` → MQTT `P/teleop` → Gateway �
    Mission goal must be refused by the Gateway. Confirm only one velocity publisher drives the robot at a
    time in `robot-status`.
 
-Operational ceiling is `HSMIBOT_MAX_LINEAR_SPEED` (default `0.20`, accepted range `[0.05, 0.5]`). It is read
-independently by the Gateway process and by `minimal_motor_bridge`, so raising it means setting it in **both**
-the Gateway container and the ROS container launch environment; setting it in only one keeps the lower limit.
+Operational ceiling is `HSMIBOT_MAX_LINEAR_SPEED` (default `0.20`, accepted range `[0.05, 0.5]`). Set it once in
+`/etc/hsmibot-full/bringup.env`: `common.sh` sources that file, so `hsmibot-containers.sh` passes the same value to
+the Gateway container (which enforces it for Teleop) and to the telemetry container (which reports it to the Backend
+as TELEMETRY `teleop.maxLinearSpeed`, bounding the Web App's sliders). `minimal_motor_bridge` reads it from the ROS
+container launch environment, which systemd loads from the same file, and clamps every motor command including Nav2's.
+
+Because the Web App is bounded by the reported value, a raised ceiling reaches the operator's slider only after the
+Gateway accepts it — the UI can never offer a speed the Gateway would reject, and a value outside `[0.05, 0.5]` makes
+the Gateway report `0.0` and refuse Teleop rather than fall back to a default. Raising the Nav2 (Mission) speed is a
+separate opt-in: `HSMIBOT_SPEED_PROFILE=speed_0_30`, which itself requires `HSMIBOT_MAX_LINEAR_SPEED` in `[0.30, 0.5]`.
 Do not raise it above 0.20 before real motor/encoder measurements justify it.
 
 ## Pi build (does not start ROS or devices)

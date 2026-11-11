@@ -8,6 +8,7 @@ from collections import namedtuple
 from datetime import datetime, timezone
 from decimal import Decimal
 import math
+import os
 import re
 
 from robot_mqtt_gateway.protocol import (
@@ -16,6 +17,12 @@ from robot_mqtt_gateway.protocol import (
 
 # Only a Backend CANCEL produces this FAILED error; Backend maps it to CANCELED.
 CANCELED_BY_BACKEND = 'CANCELED_BY_BACKEND'
+# Teleop velocity ceilings. The linear one is operational and opt-in (HSMIBOT_MAX_LINEAR_SPEED);
+# the angular one is fixed, so a turn never depends on the linear profile in force.
+TELEOP_LINEAR_CEILING = 0.5
+TELEOP_LINEAR_FLOOR = 0.05
+TELEOP_DEFAULT_LINEAR_SPEED = 0.20
+TELEOP_MAX_ANGULAR_SPEED = 0.5
 MAX_ID = 9223372036854775807
 SENSORS = ('SMOKE', 'TEMPERATURE', 'HUMIDITY', 'AIR_QUALITY')
 VISION_MODES = ('PERSON_DETECTION', 'FACE_DETECTION', 'FACE_RECOGNITION', 'MOTION')
@@ -129,6 +136,24 @@ def operation_ack(request, operation, accepted, status, observed_at):
 
 def _utc(seconds):
     return datetime.fromtimestamp(float(seconds), timezone.utc).isoformat().replace('+00:00', 'Z')
+
+
+def max_linear_speed(environ=None):
+    """The operational Teleop/motor ceiling in force for this process.
+
+    One rule, read by every component that enforces or reports the ceiling, so the Gateway, the motor
+    bridge and telemetry can never disagree about what the robot will actually accept. An unset value
+    keeps the 0.20 default; anything unparseable or outside [0.05, 0.50] returns 0.0, which refuses
+    Teleop outright rather than silently falling back to a speed nobody asked for.
+    """
+    raw = (os.environ if environ is None else environ).get('HSMIBOT_MAX_LINEAR_SPEED')
+    try:
+        value = float(TELEOP_DEFAULT_LINEAR_SPEED if raw is None else raw)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(value) or not TELEOP_LINEAR_FLOOR <= value <= TELEOP_LINEAR_CEILING:
+        return 0.0
+    return value
 
 
 def teleop_time_code(sent, expires, now):

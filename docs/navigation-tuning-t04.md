@@ -32,7 +32,7 @@ The FULL chain is `controller_server`/`behavior_server`/Gateway Teleop → `/ful
 | collision_monitor slowdown zone | `slowdown_ratio` 0.4 | ×0.4 inside (0.08 at 0.20) | ×0.4 | 0.33 m beyond each edge (±0.48 × ±0.455 m) |
 | Motor bridge clamp | `HSMIBOT_MAX_LINEAR_SPEED` | default 0.20, accepted [0.05, 0.5]; out of range aborts the bridge | — | Scales the planar (x, y) vector |
 | NavigationGate | `max_linear_speed`, angular clamp | = bridge value (class default 0.2) | clamp ±0.5 | Lease 0.3 s, command timeout 0.25 s |
-| Gateway Teleop | `validate_teleop` / `FullRos.teleop` | hard ceiling 0.5, then `HSMIBOT_MAX_LINEAR_SPEED` of the Gateway (default 0.20) | 0.5 | `linear.y`, `angular.x/y` must be 0 |
+| Gateway Teleop | `validate_teleop` / `FullRos.teleop` | hard ceiling 0.5, then `full_protocol.max_linear_speed()` (`HSMIBOT_MAX_LINEAR_SPEED`, default 0.20; out of range = 0.0, i.e. Teleop refused) | 0.5 | `linear.y`, `angular.x/y` must be 0; the same value is reported in TELEMETRY `teleop` so the Web App bounds its sliders to it |
 | MotorWatchdog | `timeout` 0.35 s, wheel value \|v\| ≤ 2.0 | — | — | Zeroes all four motors when commands stop |
 
 **Effective limit today:** Missions 0.20 m/s linear (the minimum of the MQTT `max_speed`, DWB 0.20 and the bridge

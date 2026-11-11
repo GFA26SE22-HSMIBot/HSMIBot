@@ -45,13 +45,20 @@ create() {
     # pending-maps/ subdirectories (host permissions), telemetry only reads status.json. Same path inside.
     MODE=()
     TELEMETRY_MODE=()
+    # Opt-in Teleop/motor ceiling. One source (bringup.env) reaches BOTH the Gateway that enforces it and
+    # the telemetry unit that reports it, so FE never offers a speed the Gateway would reject. Unset keeps
+    # each process on its own 0.20 default, exactly as before.
+    SPEED=()
+    if [ -n "${HSMIBOT_MAX_LINEAR_SPEED:-}" ]; then
+        SPEED=(-e "HSMIBOT_MAX_LINEAR_SPEED=$HSMIBOT_MAX_LINEAR_SPEED")
+    fi
     if [ -d "$MODE_DIR" ]; then
         MODE=(-e "HSMIBOT_MODE_DIR=$MODE_DIR" -v "$MODE_DIR:$MODE_DIR")
         TELEMETRY_MODE=(-v "$MODE_DIR:$MODE_DIR:ro")
     fi
     docker rm "$GATEWAY" "$TELEMETRY" >/dev/null 2>&1 || true
 
-    docker create --name "$GATEWAY" "${HARDENED[@]}" --user 10001:10001 --workdir /home/ubuntu "${DDS[@]}" "${CONFIG_SYNC[@]}" \
+    docker create --name "$GATEWAY" "${HARDENED[@]}" --user 10001:10001 --workdir /home/ubuntu "${DDS[@]}" "${CONFIG_SYNC[@]}" "${SPEED[@]}" \
         -e PYTHONPATH=/opt/full-src/robot_mqtt_gateway:/opt/full-src/robot_agent \
         -v "$FULL_DIR/gateway.full.json:/run/mqtt/gateway.full.json:ro" \
         -v "$FULL_DIR/robot-password:/run/mqtt/robot-password:ro" \
@@ -62,7 +69,7 @@ create() {
         -v "$JOURNAL_DIR:/var/lib/hsmibot-mqtt" "${MODE[@]}" \
         "$GATEWAY_IMAGE" -lc "source /opt/ros/humble/setup.bash && exec python3 -B -m robot_mqtt_gateway.full_runtime --config /run/mqtt/gateway.full.json --run-full-navigation" >/dev/null
 
-    docker create --name "$TELEMETRY" --workdir /home/ubuntu "${HARDENED[@]}" --user 1000:1000 "${DDS[@]}" \
+    docker create --name "$TELEMETRY" --workdir /home/ubuntu "${HARDENED[@]}" --user 1000:1000 "${DDS[@]}" "${SPEED[@]}" \
         -e PYTHONPATH=/opt/full-src/robot_mqtt_gateway \
         -v "$REPO/ros2_ws/src/robot_mqtt_gateway:/opt/full-src/robot_mqtt_gateway:ro" \
         -v "$TELEMETRY_DIR/telemetry.json:/run/mqtt/telemetry.json:ro" \

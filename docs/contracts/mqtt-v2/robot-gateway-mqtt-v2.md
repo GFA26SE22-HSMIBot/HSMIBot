@@ -66,7 +66,7 @@ wrong version/robot/type/topic are invalid. JSON null and a missing field are di
 | STEP_RESULT failure | `status:"FAILED"`, `output:null`, `error` nonblank ≤256 code points |
 | RESULT_ACK | `status:"ACCEPTED"` |
 | CANCEL | common fields only |
-| TELEMETRY | `bootId`, `sequence`, `sentAt`, `pose`, `batteryMillivolts`, `navigation`, optional `plan`, `environment`, `localization`, `mode` (no mission identity) |
+| TELEMETRY | `bootId`, `sequence`, `sentAt`, `pose`, `batteryMillivolts`, `navigation`, optional `plan`, `environment`, `localization`, `mode`, `teleop` (no mission identity) |
 | OPERATION / OPERATION_ACK | no command identity: `requestId` UUID instead; see Robot behavior below |
 
 TELEMETRY `pose` is the TF transform `map → base_footprint` (AMCL republishes `map → odom` on every scan, so a
@@ -74,6 +74,15 @@ stationary robot still reports it), falling back to `/amcl_pose`; it is `null` w
 `plan` is the latest Nav2 global plan (`/plan`, frame `map`) reduced to 2..32 points at cm precision
 (`{"frameId":"map","ageMs":…,"points":[[x,y],…]}`); it is display-only and **omitted** (not `null`) when no
 plan arrived in the last 3 s, so a Backend must accept TELEMETRY with and without it.
+
+TELEMETRY `teleop` (optional, display only) is `{maxLinearSpeed, maxAngularSpeed}`: the velocity ceilings this
+Gateway will actually admit, so a Web App can bound its sliders instead of hard-coding a limit. The linear value
+comes from `full_protocol.max_linear_speed()`, the same rule `FullRos.teleop` enforces, so the reported ceiling and
+the enforced one cannot drift; `HSMIBOT_MAX_LINEAR_SPEED` must therefore reach the telemetry unit as well as the
+Gateway (`ops/bringup/hsmibot-containers.sh` passes it to both). `maxLinearSpeed` is `0.0` when the configured value
+is missing or outside `[0.05, 0.5]`, which means this robot refuses Teleop; `maxAngularSpeed` is fixed at `0.5` and
+does not depend on the linear profile. The key being absent is an older Gateway, not a ceiling of zero. It never
+grants execution authority: a sample above the ceiling is rejected with `TELEOP_NOT_READY`, never clamped.
 
 TELEMETRY `localization` (optional, display only; [navigation operations v1](../navigation-ops-v1.md) section 3) is
 `{status READY|UNVERIFIED, startPose CONFIGURED|UNCONFIGURED|INVALID, amcl ACTIVE|INACTIVE, ageMs, covariance}`
