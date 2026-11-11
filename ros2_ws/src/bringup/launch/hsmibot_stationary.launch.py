@@ -44,6 +44,13 @@ def generate_launch_description():
              arguments=['--x', '-0.025', '--y', '0', '--z', '0.25',
                         '--roll', '0', '--pitch', '0', '--yaw', '0',
                         '--frame-id', 'base_link', '--child-frame-id', 'lidar_frame']),
+        # RRC IMU mount from the MentorPi URDF (imu_joint). The EKF transforms every /imu sample into
+        # base_footprint; without this frame each lookup waits transform_timeout and odometry falls behind.
+        Node(package='tf2_ros', executable='static_transform_publisher',
+             name='hsmibot_tf_base_imu',
+             arguments=['--x', '0', '--y', '0', '--z', '0',
+                        '--roll', '0', '--pitch', '0', '--yaw', '-1.57',
+                        '--frame-id', 'base_link', '--child-frame-id', 'imu_link']),
         # Aurora930 mount: provisional MentorPi URDF extrinsics.
         # Aurora930 itself publishes depth_camera_link -> rgb_camera_link.
         Node(package='tf2_ros', executable='static_transform_publisher',
