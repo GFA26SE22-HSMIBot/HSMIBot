@@ -66,8 +66,10 @@ def generate_launch_description():
                         '--child-frame-id', 'depth_camera_link']),
         Node(package='sllidar_ros2', executable='sllidar_node',
              name='hsmibot_sllidar', condition=IfCondition(lidar),
+             # angle_compensate: a fixed beam count per scan. SLAM Toolbox rejects every scan whose count differs
+             # from its first one, so without it the map stops growing as soon as the robot moves.
              parameters=[{'serial_port': '/dev/ttyUSB0', 'serial_baudrate': 115200,
-                          'scan_mode': 'Sensitivity', 'frame_id': 'lidar_frame'}],
+                          'scan_mode': 'Sensitivity', 'frame_id': 'lidar_frame', 'angle_compensate': True}],
              remappings=[('scan', '/scan_raw')], output='screen'),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(camera_launch),
