@@ -1,6 +1,6 @@
-# HSMIBot boot-time FULL bring-up
+# HSMIBot manual FULL bring-up
 
-Power on → the robot starts everything and waits, stationary, for Backend Missions:
+Nothing starts at boot. `robot-up` starts everything and the robot waits, stationary, for Backend Missions:
 
 | Piece | How it starts | On failure |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ The startup sequence is unchanged: ROS/sensors/LiDAR/odometry/EKF, Nav2/AMCL, ca
 Arduino sensors, effects Agent, MQTT Gateway and motor bridge/watchdog. Nothing in the
 bring-up sends a navigation goal or motor lease. Motion additionally requires **verified
 localization in the current Gateway/AMCL session**, a valid Backend Mission and connected motor
-power. Enabling the boot service does not
+power. Starting the bring-up does not
 verify physical placement or authorize motion.
 
 ## Demo quick path (happy case)
@@ -85,8 +85,20 @@ git fetch origin && git checkout <this change>
 sudo ops/bringup/install.sh --user hsmibot   # re-run: installs the polkit rule, disables both units
 # If an earlier install had enabled them, the re-run disables them; confirm:
 systemctl is-enabled hsmibot-robot.service hsmibot-mode-manager.service   # expect: disabled disabled
+
+# A container's restart policy is fixed when it is created, so containers made by an older checkout
+# still carry `unless-stopped` and would come back after a reboot. Recreate them once:
+docker inspect -f '{{.Name}} {{.HostConfig.RestartPolicy.Name}}' \
+    hsmibot-full-gateway hsmibot-robot-telemetry          # if either prints unless-stopped:
+ops/bringup/hsmibot-containers.sh create                  # refuses unless both are stopped
+docker inspect -f '{{.Name}} {{.HostConfig.RestartPolicy.Name}}' \
+    hsmibot-full-gateway hsmibot-robot-telemetry          # expect: no, no
+
 robot-up && sleep 45 && robot-status
 ```
+
+`create` only recreates those two containers from the same `bringup.env` paths: the Broker, credentials, the
+v2 journal, the mode directory and saved maps are untouched, and the Face AI container is not involved.
 
 If `robot-down` on the old checkout reports `CLEANUP_INCOMPLETE`, do not update yet: inspect
 `docker exec gfa26se22-hsmibot-ros tail -n 100 /tmp/hsmibot-full/launch.log`, rerun `robot-down`, and only

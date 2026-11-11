@@ -75,7 +75,8 @@ Manual bring-up is preserved by two things, not by leaving the unit uninstalled:
 - **The unit refuses to start without a session.** `robot-up` writes the capabilities it froze at preflight to
   `/tmp/hsmibot-full-$(id -u)/launch.env`, and `hsmibot-launch.sh` exits `78 HSMIBOT_NO_MANAGED_SESSION`
   when that file is missing or a symlink. A reboot clears `/tmp`, so neither a reboot nor a stray
-  `systemctl start hsmibot-robot` can bring the robot up unattended.
+  `systemctl start hsmibot-robot` can bring the robot up unattended. `RestartPreventExitStatus=78` makes that
+  refusal final (unit `failed`) instead of retrying it into the `StartLimitBurst` that `robot-up` needs.
 
 That file is also why a mode switch cannot quietly relaunch a *reduced* robot: camera, vision, the Aurora
 overlay, media capture and the effects env-file travel with it, so the MAPPING relaunch has exactly the

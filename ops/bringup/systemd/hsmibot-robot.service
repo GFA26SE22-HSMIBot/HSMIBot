@@ -14,6 +14,9 @@ ExecStart=@REPO@/ops/bringup/hsmibot-launch.sh
 ExecStop=@REPO@/ops/bringup/hsmibot-stop-launch.sh
 TimeoutStopSec=150
 Restart=always
+# 78 = HSMIBOT_NO_MANAGED_SESSION: no robot-up session, so retrying cannot succeed and would only use up
+# StartLimitBurst, which robot-up and the Mode Manager need.
+RestartPreventExitStatus=78
 RestartSec=10
 KillMode=mixed
 

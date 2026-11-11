@@ -845,6 +845,10 @@ class LaunchUnitContractTests(FullSessionTestCase):
         unit = (Path(fs.__file__).resolve().parents[2]
                 / 'ops/bringup/systemd/hsmibot-robot.service').read_text()
         self.assertIn('Restart=always', unit)
+        # A refused start (no session, exit 78) is final, not retried into the start limit.
+        self.assertIn('RestartPreventExitStatus=78', unit)
+        launch = (Path(fs.__file__).resolve().parents[2] / 'ops/bringup/hsmibot-launch.sh').read_text()
+        self.assertIn('exit 78', launch)
         self.assertNotIn('WantedBy=multi-user.target\nWantedBy', unit)
         self.assertIn('ExecStop=', unit)
 
