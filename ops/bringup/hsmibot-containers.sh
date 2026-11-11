@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# FULL Gateway and telemetry containers (restart unless-stopped, so they come back after a reboot).
+# FULL Gateway and telemetry containers. `--restart no`: robot-up starts them and robot-down stops them,
+# so an unexpected reboot leaves them down like the two systemd units, instead of reconnecting the Robot
+# to the Broker with no ROS stack behind it. The Broker and the Face AI container keep their own policies.
 #   hsmibot-containers.sh create   # (re)create both from $FULL_DIR / $TELEMETRY_DIR; refuses if running
 #   hsmibot-containers.sh start|stop
 #   hsmibot-containers.sh restart-gateway   # Mode Manager after Apply Map / Rollback (Gateway only)
@@ -10,7 +12,7 @@ DDS=(-e RMW_IMPLEMENTATION=rmw_fastrtps_cpp -e FASTRTPS_DEFAULT_PROFILES_FILE=/r
      -e HOME=/tmp -e ROS_LOG_DIR=/tmp -e ROS_DOMAIN_ID=0 -e ROS_LOCALHOST_ONLY=0
      -v "$FULL_DIR/fastdds-udp-only.xml:/run/mqtt/fastdds-udp-only.xml:ro"
      -v "$BROKER_CA:/run/mqtt/broker-ca.pem:ro")
-HARDENED=(--restart unless-stopped --network host --read-only --cap-drop ALL --security-opt no-new-privileges
+HARDENED=(--restart no --network host --read-only --cap-drop ALL --security-opt no-new-privileges
           --tmpfs /tmp:rw,nosuid,nodev,size=32m,mode=1777 --entrypoint /bin/bash)
 
 require() {
@@ -75,7 +77,7 @@ create() {
         -v "$TELEMETRY_DIR/telemetry.json:/run/mqtt/telemetry.json:ro" \
         -v "$TELEMETRY_DIR/password:/run/mqtt/telemetry-password:ro" "${TELEMETRY_MODE[@]}" \
         "$GATEWAY_IMAGE" -lc "source /opt/ros/humble/setup.bash && python3 -B -m robot_mqtt_gateway.telemetry --config /run/mqtt/telemetry.json --check-config && exec python3 -B -m robot_mqtt_gateway.telemetry --config /run/mqtt/telemetry.json --run" >/dev/null
-    echo "created $GATEWAY $TELEMETRY (restart unless-stopped)"
+    echo "created $GATEWAY $TELEMETRY (restart no; robot-up/robot-down own their lifecycle)"
 }
 
 case "${1:-}" in

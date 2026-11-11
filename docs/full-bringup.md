@@ -14,19 +14,22 @@ default profile; `--minimal` keeps the SB-01 offline plan and starts nothing.
 
 1. The retained ROS container `gfa26se22-hsmibot-ros`, via `start_hsmibot.sh` (device aliases), **only if it is
    stopped**; the session then owns it and `robot-down` stops it again. A running container is used, never owned.
-2. `hsmibot_full.launch.py` inside it (`docker exec -d … setsid`, ROS domain 0 / Fast DDS like the Gateway):
+2. `hsmibot_full.launch.py` inside it, by starting **`hsmibot-robot.service`** (`systemctl start`; the unit's
+   `ExecStart=ops/bringup/hsmibot-launch.sh` runs `docker exec … setsid --wait`, ROS domain 0 / Fast DDS like the Gateway):
    static TF, LiDAR, Aurora930 camera + Vision Worker, RF2O, EKF, Nav2 with the pinned map
    `map_apartment_20261104` and AMCL seeded from START (`start_pose:=auto`), Collision Monitor, RRC Lite
    (`full_navigation_only:=true`) with its
    watchdog, the motor bridge (`READY_IDLE`, zero output), the single-owner Arduino environment monitor and
    `robot_agent_effects`. Log:
    `/tmp/hsmibot-full/launch.log` inside
-   the container. The launch PID is also written to `/tmp/hsmibot-full-launch.pid`, the file the systemd path
-   (`ops/bringup/hsmibot-launch.sh`) checks, so the two paths refuse each other.
-3. After local readiness, the **existing** containers `hsmibot-full-gateway` and `hsmibot-robot-telemetry`
+   the container, and the launch PID to `/tmp/hsmibot-full-launch.pid`.
+3. **`hsmibot-mode-manager.service`**, so Backend/FE can switch NAVIGATION ↔ MAPPING in this session. It is a
+   capability, not navigation core: if it will not start, the robot still drives and `robot-status` reports
+   `mode … switching unavailable` instead of failing the bring-up.
+4. After local readiness, the **existing** containers `hsmibot-full-gateway` and `hsmibot-robot-telemetry`
    (`docker start`; created once with `ops/bringup/hsmibot-containers.sh create`). No container, Broker or
    credential is created or changed; the Broker stays on the VPS.
-4. The attended command waits for the Gateway's current `START_POSE_CONFIGURED`, ACTIVE AMCL, fresh scan,
+5. The attended command waits for the Gateway's current `START_POSE_CONFIGURED`, ACTIVE AMCL, fresh scan,
    single AMCL pose owner and fresh `map → base_footprint` evidence, then attempts the existing in-memory
    localization confirmation during the bounded startup window. It never publishes `/initialpose`. A rejection leaves the stack running
    at zero in `MOTION_BLOCKED`; it never falls through to navigation.
@@ -54,6 +57,76 @@ and Collision Monitor. There is no separate terminal ARM command in the normal M
 Optional private env for the effects node (media upload, live stream): `/etc/hsmibot-full/effects.env`,
 regular file, mode 600, readable by the operator. Docker reads it (`--env-file`); the CLI never reads it.
 Absent means CAPTURE_MEDIA upload and the live stream are off.
+
+## One owner for the ROS launch
+
+`hsmibot-robot.service` is the only thing that starts, stops or relaunches the ROS launch. `robot-up`,
+`robot-down` and `robot-status` drive that unit; they never `docker exec` a launch of their own. This is what
+makes the Mapping Studio mode switch possible: the Mode Manager switches mode by writing
+`$HSMIBOT_MODE_DIR/mode` and running `hsmibot-stop-launch.sh`, and `Restart=always` relaunches the unit, which
+re-reads the mode and comes back on the other launch file. Nothing else owns the launch, so there is never a
+Python session and a systemd unit fighting over it.
+
+Manual bring-up is preserved by two things, not by leaving the unit uninstalled:
+
+- **Neither unit is enabled.** `ops/bringup/install.sh` installs both and runs `systemctl disable`, so a boot
+  starts nothing. A polkit rule (`/etc/polkit-1/rules.d/50-hsmibot-bringup.rules`) lets the operator user
+  `start`/`stop`/`restart` **only these two units** without sudo; it grants no `enable` and nothing else.
+- **The unit refuses to start without a session.** `robot-up` writes the capabilities it froze at preflight to
+  `/tmp/hsmibot-full-$(id -u)/launch.env`, and `hsmibot-launch.sh` exits `78 HSMIBOT_NO_MANAGED_SESSION`
+  when that file is missing or a symlink. A reboot clears `/tmp`, so neither a reboot nor a stray
+  `systemctl start hsmibot-robot` can bring the robot up unattended. `RestartPreventExitStatus=78` makes that
+  refusal final (unit `failed`) instead of retrying it into the `StartLimitBurst` that `robot-up` needs.
+
+That file is also why a mode switch cannot quietly relaunch a *reduced* robot: camera, vision, the Aurora
+overlay, media capture and the effects env-file travel with it, so the MAPPING relaunch has exactly the
+capabilities the attended preflight approved.
+
+`systemctl stop` is an explicit stop, so `Restart=always` does **not** bring the unit back after
+`robot-down` — only an exit the operator did not ask for (the Mode Manager's switch) is restarted.
+
+### A new session is a NAVIGATION session
+
+`$HSMIBOT_MODE_DIR/mode` is persistent: `robot-down` and a reboot leave it exactly as the Mode Manager
+last wrote it. But `robot-up` waits for FULL Navigation readiness, and `hsmibot_mapping.launch.py` starts
+slam_toolbox and the standalone safety chain — not `map_server`, `amcl`, `controller_server` or the rest of
+`NAV2`. Left at `MAPPING`, a new `robot-up` would relaunch mapping while waiting for Nav2, time out and roll
+back.
+
+So `robot-up` resets the mode to `NAVIGATION` before starting the unit, and **only** the mode file.
+`status.json`, `restarts.json`, `processed.json`, `requests/` and `pending-maps/` belong to the Mode
+Manager: a map saved but not yet installed, or a request not yet executed, survives `robot-down`, a reboot
+and this reset. Preflight refuses (`MODE_RESET_FAILED`) when the file records `MAPPING` and cannot be
+rewritten, rather than starting in a mode readiness cannot verify; a refused preflight changes nothing.
+
+To map again, switch to MAPPING from the FE after the session is up. A switch mid-session is unaffected:
+this reset only applies to opening a new session.
+
+An `hsmibot-mode-manager.service` that is already active when `robot-up` runs is also a duplicate owner
+(`MODE_MANAGER_ACTIVE_WITHOUT_SESSION`): it could stop the launch to switch mode in the middle of the
+bring-up, and `robot-up` is what starts it.
+
+### Adopting the relaunched launch
+
+After a switch the launch has a new PID. `robot-status` and `robot-down` adopt it, but adoption has to
+*prove* the process is the unit's, not merely be consistent with it — otherwise a launch started by hand
+inside the container would be adopted, and later signalled, whenever it happened to be the only one while
+the unit was up. The proof is the unit's own PID file: its ExecStart wrapper writes the launch PID to
+`/tmp/hsmibot-full-launch.pid` immediately before `exec ros2 launch`, and its ExecStop removes it.
+
+All of these must hold:
+
+- this session started the unit, and the unit is up now;
+- exactly one launch leads its own process group (two stay an unresolved conflict);
+- the candidate's PID differs from the recorded one, so PID reuse is never adopted;
+- the candidate is the PID the unit recorded.
+
+If that PID cannot be read, nothing is adopted: an unproven launch is reported as a conflict and never
+signalled. `robot-down` then stops only what this session started and leaves the foreign launch running,
+which `robot-status` reports as `CONFLICT`.
+
+An `hsmibot-robot.service` that is already active when `robot-up` runs is a **duplicate owner**
+(`SYSTEMD_FULL_SERVICE_ACTIVE`) and preflight refuses; nothing is started on top of it.
 
 ## Preflight (nothing starts if any check fails)
 
@@ -136,9 +209,27 @@ exits 2; rerun after inspection. Without a record nothing is stopped; unmanaged 
 listed (or the state is UNVERIFIED when Docker/process evidence fails) and the exit code is 2. Journal, map,
 START, logs and secrets are never deleted.
 
-After a Pi reboot the record is gone (it lives in `/tmp`) and Docker restarts the Gateway/telemetry
-(`restart unless-stopped`) without the ROS stack; `robot-up` then reports them as unmanaged. Stop them with
-`docker stop hsmibot-full-gateway hsmibot-robot-telemetry` first. Docker Auto-Boot must settle this policy.
+After a Pi reboot the record is gone (it lives in `/tmp`) and nothing comes back on its own: the Gateway and
+telemetry containers are created `--restart no`, so Docker does not restart them, and neither systemd unit is
+enabled. An unexpected reboot therefore leaves the Robot disconnected from the Broker rather than connected
+with no ROS stack behind it. `robot-up` is the only way back up. A container left running by something else is
+still reported as unmanaged (`UNMANAGED_CONTAINER_RUNNING`); stop it with
+`docker stop hsmibot-full-gateway hsmibot-robot-telemetry` first.
+
+The Broker (`ops/mqtt/broker/compose.yaml`) and the Face AI container keep their own restart policies; this
+applies only to the Gateway/telemetry pair that `robot-up` and `robot-down` own.
+
+### Cleanup is fail-closed about the units
+
+`robot-down` stops the Mode Manager, then the launch owner, then verifies the final state of **both** by
+reading `systemctl is-active` back — the stop command's exit status is not taken as proof. A unit still
+`active`, `activating`, `reloading` or `deactivating`, or a query that times out, means `CLEANUP_INCOMPLETE`:
+the session record is kept so `robot-down` can be retried, and nothing reports STOPPED. `inactive` and
+`failed` are both proof that it is not running.
+
+A failed Mode Manager stop never short-circuits the rest: the Gateway, telemetry, the launch owner and the
+launch group are still stopped and verified. Stopping the owned ROS container is never accepted as proof that
+a host systemd unit went down.
 
 ## First live run on the Pi (operator; not executed offline)
 

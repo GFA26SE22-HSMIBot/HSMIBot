@@ -91,7 +91,7 @@ class ManagedAiTests(FullSessionTestCase):
 
     def test_ros_launch_failure_rolls_back_ai(self):
         host = self.host()
-        host.exec_d_rc = 1
+        host.service_start_rc = 1  # the launch is started by its unit now
         self.assertEqual(self.up(host, approved=False), 3)
         self.assertEqual(host.containers[CONFIG['container']]['state'], 'exited')
 

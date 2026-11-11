@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# One-time host install (run with sudo on the Pi). Enables boot-time bring-up; starts nothing.
+# One-time host install (run with sudo on the Pi). Installs the units DISABLED and starts nothing:
+# the robot comes up only from ./scripts/robot-up, never at boot. Re-runnable; it never touches
+# credentials, the journal, saved maps or an existing bringup.env.
 #   sudo ops/bringup/install.sh [--user hsmibot]
 set -euo pipefail
 DIR="$(dirname "$(readlink -f "$0")")"
@@ -31,8 +33,28 @@ chmod +x "$DIR"/*.sh "$DIR"/robot-up "$DIR"/robot-down "$DIR"/robot-status
 for command in robot-up robot-down robot-status; do
     ln -sfn "$DIR/$command" "/usr/local/bin/$command"
 done
+# robot-up / robot-down drive these two units, so the operator must be able to start and stop exactly
+# them without sudo. Scoped to these unit names and these verbs; nothing else is granted.
+install -d -m 0755 /etc/polkit-1/rules.d
+cat > /etc/polkit-1/rules.d/50-hsmibot-bringup.rules <<POLKIT
+// Installed by ops/bringup/install.sh. Lets the robot operator run the manual bringup
+// (robot-up / robot-down / robot-status) without sudo, for these two units only.
+polkit.addRule(function(action, subject) {
+    if (action.id != "org.freedesktop.systemd1.manage-units") { return undefined; }
+    if (subject.user != "$USER_NAME") { return undefined; }
+    var unit = action.lookup("unit");
+    if (unit != "hsmibot-robot.service" && unit != "hsmibot-mode-manager.service") { return undefined; }
+    var verb = action.lookup("verb");
+    if (verb != "start" && verb != "stop" && verb != "restart") { return undefined; }
+    return polkit.Result.YES;
+});
+POLKIT
+chmod 0644 /etc/polkit-1/rules.d/50-hsmibot-bringup.rules
+
 systemctl daemon-reload
-systemctl enable hsmibot-robot.service hsmibot-mode-manager.service
-echo "installed: hsmibot-robot.service and hsmibot-mode-manager.service enabled (boot); robot-up / robot-down / robot-status in /usr/local/bin"
+# Deliberately NOT enabled: manual bringup only. An earlier install may have enabled them.
+systemctl disable hsmibot-robot.service hsmibot-mode-manager.service >/dev/null 2>&1 || true
+echo "installed: hsmibot-robot.service and hsmibot-mode-manager.service (DISABLED; no boot start)"
+echo "           robot-up / robot-down / robot-status in /usr/local/bin own both units"
 echo "mode dir: $MODE_DIR (no mode file = NAVIGATION, exactly as before)"
-echo "next: ops/bringup/hsmibot-containers.sh create   # Gateway + telemetry, restart unless-stopped"
+echo "next: ops/bringup/hsmibot-containers.sh create   # Gateway + telemetry, restart no (manual bringup)"

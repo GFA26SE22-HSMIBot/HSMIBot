@@ -34,13 +34,33 @@ from robot_ops import active_map, face_ai
 CONTAINER = 'gfa26se22-hsmibot-ros'
 GATEWAY = 'hsmibot-full-gateway'
 TELEMETRY = 'hsmibot-robot-telemetry'
+# The ROS launch has exactly one owner: hsmibot-robot.service. robot-up starts it, robot-down stops it,
+# and the Mode Manager switches NAVIGATION/MAPPING by letting it exit so systemd relaunches in the new
+# mode. Neither unit is enabled at boot, and the service refuses to start without this session's
+# launch.env, so "systemd owns the launch" never means "the robot starts by itself".
 SYSTEMD_UNIT = 'hsmibot-robot.service'
+MODE_UNIT = 'hsmibot-mode-manager.service'
+# Capabilities frozen at preflight, handed to the unit so a mode-switch relaunch keeps camera, vision,
+# capture, effects and the Aurora overlay instead of silently coming back reduced (ops/bringup/common.sh).
+SESSION_ENV_NAME = 'launch.env'
+# Mode Manager state, written only by it (docs/contracts/mapping-studio-v1.md section 1). Read-only here.
+MODE_DIR = Path(os.environ.get('HSMIBOT_MODE_DIR') or '/var/lib/hsmibot-mode')
+MODES = ('NAVIGATION', 'MAPPING')
+# `systemctl is-active` states that prove a unit is not running. Anything else, including a timed-out
+# query or a transitional state, is not proof and keeps cleanup incomplete.
+STOPPED_UNIT_STATES = ('inactive', 'failed', 'unknown', 'dead')
 # Repository default registry entry only. robot-up uses whatever map active-map.json registers once its
 # YAML/image hashes verify (active_map.inspect, multi-map-v1 section 4); it never takes a map path argument.
 EXPECTED_MAP = 'map_apartment_20261104.yaml'
 WS = '/home/ubuntu/ros2_ws'
 LAUNCH_FILE = 'hsmibot_full.launch.py'
+MAPPING_LAUNCH_FILE = 'hsmibot_mapping.launch.py'
 LAUNCH = WS + '/src/bringup/launch/' + LAUNCH_FILE
+# Either mode's launch is the one owned process: the Mode Manager switches which one runs, and robot-down
+# must stop whichever is up (docs/contracts/mapping-studio-v1.md section 1).
+LAUNCH_ROLES = ('launch:' + LAUNCH_FILE, 'launch:' + MAPPING_LAUNCH_FILE)
+# The in-container wrapper of ops/bringup/hsmibot-launch.sh, before it execs ros2 launch.
+LAUNCH_WRAPPER_MARK = 'echo $$ > ' + '/tmp/hsmibot-full-launch.pid'
 # Same PID file as ops/bringup/hsmibot-launch.sh, so the systemd path and this CLI refuse each other.
 LAUNCH_PID = '/tmp/hsmibot-full-launch.pid'
 LAUNCH_LOG = '/tmp/hsmibot-full/launch.log'
@@ -55,7 +75,9 @@ LOCALIZATION_CONFIRM = Path(__file__).with_name('localization_confirm.py')
 SOURCE_ROS = ('source /opt/ros/humble/setup.bash && source %s/install/setup.bash && '
               '{ [ ! -f /home/ubuntu/deptrum_ws/install/setup.bash ] || '
               'source /home/ubuntu/deptrum_ws/install/setup.bash; }' % WS)
-LAUNCH_SCRIPT = ('set +u; (umask 077; mkdir -p /tmp/hsmibot-full; : > %s) && %s && echo $$ > %s && '
+# Retained only so a session started by an older robot-up (which exec'd this itself) is still
+# recognised on sight during the migration; nothing here starts it any more.
+LEGACY_LAUNCH_SCRIPT = ('set +u; (umask 077; mkdir -p /tmp/hsmibot-full; : > %s) && %s && echo $$ > %s && '
                  'exec ros2 launch %s camera:=true vision:=true >> %s 2>&1'
                  % (LAUNCH_LOG, SOURCE_ROS, LAUNCH_PID, LAUNCH, LAUNCH_LOG))
 PROBE_WINDOW = 6.0
@@ -375,7 +397,8 @@ def evaluate(obs, phase='full'):
     session, inventory = obs['session'], obs['inventory']
     if inventory is None:
         row('docker', 'evidence', 'UNKNOWN', 'DOCKER_UNAVAILABLE: no container or process evidence')
-        return dict(state='UNVERIFIED', rows=rows, failing=_failing(rows))
+        return dict(state='UNVERIFIED', rows=rows, failing=_failing(rows),
+                    mode=obs.get('mode'), mode_manager_active=obs.get('mode_unit') == 'active')
     if obs.get('face_ai') is not None:
         ai = obs['face_ai']
         row('face_ai', 'extra', ai['status'], ai['detail'])
@@ -391,12 +414,23 @@ def evaluate(obs, phase='full'):
     if unmanaged:
         conflicts.append('processes: ' + roles(unmanaged))
     conflicts += ['container ' + name for name in container_conflicts(inventory, session)]
-    if obs.get('systemd') in ('active', 'activating', 'reloading'):
+    # hsmibot-robot.service is the launch owner, so an active unit is a conflict only when this session
+    # is not the one that started it: an unattended boot service, or a second operator's session.
+    owned_unit = session is not None and session.get('launch_owner') == 'systemd'
+    if obs.get('systemd') in ('active', 'activating', 'reloading') and not owned_unit:
         conflicts.append('systemd ' + SYSTEMD_UNIT)
     if obs.get('stationary') == 'ACTIVE':
         conflicts.append('robot-stationary session')
     row('session', 'session', 'OK' if session else 'WARN',
         'managed since %s' % session['created_at_utc'] if session else 'NO_MANAGED_SESSION')
+    # Who owns the ROS launch, and in which mode it is running. Reported, never inferred as readiness.
+    row('launch_owner', 'session', 'OK' if owned_unit else 'WARN',
+        '%s (this session) unit=%s' % (SYSTEMD_UNIT, obs.get('systemd')) if owned_unit else
+        'NO_OWNED_LAUNCH; unit %s is %s' % (SYSTEMD_UNIT, obs.get('systemd')))
+    mode_state = obs.get('mode_unit')
+    row('mode', 'session', 'OK' if mode_state == 'active' else 'WARN',
+        '%s; Mode Manager %s=%s' % (obs.get('mode') or 'NAVIGATION', MODE_UNIT, mode_state)
+        + ('' if mode_state == 'active' else ' (NAVIGATION/MAPPING switching unavailable)'))
     if not scanned:
         row('process_scan', 'evidence', 'UNKNOWN', 'PROCESS_SCAN_FAILED: conflicts and launch unverified')
     if obs.get('systemd') == 'QUERY_FAILED':
@@ -563,7 +597,8 @@ def evaluate(obs, phase='full'):
         # Nothing runs: component rows would only list expected absences.
         rows = [r for r in rows if r['group'] in ('session', 'conflict') or r['name'] == 'face_ai']
         next(r for r in rows if r['name'] == 'session')['detail'] += '; ROS container ' + (ros['state'] if ros else 'missing')
-        return dict(state='STOPPED', rows=rows, failing=failing)
+        return dict(state='STOPPED', rows=rows, failing=failing,
+                    mode=obs.get('mode'), mode_manager_active=obs.get('mode_unit') == 'active')
     elif session is None:
         state = 'UNVERIFIED'
     elif failing['core']:
@@ -580,7 +615,8 @@ def evaluate(obs, phase='full'):
         state = 'EXECUTING'
     else:
         state = 'WAITING_BACKEND'
-    return dict(state=state, rows=rows, failing=failing, navigation_subsystem_ready=navigation_subsystem)
+    return dict(state=state, rows=rows, failing=failing, navigation_subsystem_ready=navigation_subsystem,
+                mode=obs.get('mode'), mode_manager_active=obs.get('mode_unit') == 'active')
 
 
 class FullSession:
@@ -588,7 +624,7 @@ class FullSession:
 
     def __init__(self, run=_run, state_dir=STATE_DIR, effects_env=EFFECTS_ENV, repo=REPO,
                  clock=time.monotonic, sleep=time.sleep, out=None, face_ai_config=face_ai.CONFIG,
-                 registered_map=None):
+                 registered_map=None, mode_dir=MODE_DIR):
         self.run = run
         # Host-side hash verification of active-map.json (read-only); tests substitute a fixed report.
         self.registered_map = registered_map or (lambda: active_map.inspect(self.repo))
@@ -597,6 +633,9 @@ class FullSession:
         self.start_pose_state = None
         self.state_dir = Path(state_dir)
         self.session_file = self.state_dir / 'session.json'
+        # Read by hsmibot-robot.service; its absence is what stops the unit starting unattended.
+        self.launch_env = self.state_dir / SESSION_ENV_NAME
+        self.mode_dir = Path(mode_dir)
         self.effects_env_path = Path(effects_env)
         self.media_capture_enabled = False
         self.media_capture_storage = None
@@ -652,11 +691,122 @@ class FullSession:
         value = self.probe('processes', ros=False, timeout=20)
         return value.get('processes') if value else None
 
-    def systemd(self):
-        code, out, _ = self.run(('systemctl', 'is-active', SYSTEMD_UNIT), 10, None)
+    def systemd(self, unit=SYSTEMD_UNIT):
+        code, out, _ = self.run(('systemctl', 'is-active', unit), 10, None)
         if code == 127:
-            return None  # No systemd on this host: the boot service cannot exist.
+            return None  # No systemd on this host: the unit cannot exist.
         return 'QUERY_FAILED' if code == 124 or not out.strip() else out.strip()
+
+    def systemctl(self, verb, unit, timeout=200):
+        """start/stop one owned unit. `systemctl stop` is an explicit stop, so Restart=always does not
+        relaunch after it; only an exit the operator did not ask for (a mode switch) is restarted."""
+        code, _, err = self.run(('systemctl', verb, unit), timeout, None)
+        return code, (err or '').strip()
+
+    def mode_resettable(self):
+        """Whether the mode file could be rewritten, without writing anything yet."""
+        directory, path = self.mode_dir, self.mode_dir / 'mode'
+        if not os.access(directory, os.W_OK | os.X_OK):
+            return False
+        return not path.exists() or (path.is_file() and not path.is_symlink() and os.access(path, os.W_OK))
+
+    def reset_mode(self):
+        """Start this session in NAVIGATION, whatever a previous mapping session left recorded.
+
+        Only the mode file is touched. status.json, restarts.json, processed.json, requests/ and
+        pending-maps/ belong to the Mode Manager: a map saved but not yet installed, or a request not yet
+        executed, must survive a robot-down, a reboot and this reset.
+        """
+        if self.mode() == 'NAVIGATION':
+            return
+        path = self.mode_dir / 'mode'
+        self.say('MODE_RESET: %s recorded MAPPING; this session starts in NAVIGATION' % path)
+        temp = self.mode_dir / 'mode.robot-up.tmp'
+        try:
+            descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+            with os.fdopen(descriptor, 'wb') as handle:
+                handle.write(b'NAVIGATION\n')
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp, path)
+        except OSError as error:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+            raise Failed('MODE_RESET_FAILED: %s (%s)' % (path, type(error).__name__))
+
+    def unit_launch_pid(self):
+        """The launch pid hsmibot-robot.service's own ExecStart recorded, or None.
+
+        Its wrapper writes `$$` into /tmp/hsmibot-full-launch.pid immediately before it execs
+        ros2 launch, and its ExecStop removes the file, so while the unit is up this file is the
+        unit's own claim about which process it started. Anything unreadable, non-numeric or out of
+        range returns None, which makes adoption fail closed.
+        """
+        code, out, _ = self.docker('exec', CONTAINER, 'cat', LAUNCH_PID, timeout=15)
+        if code != 0:
+            return None
+        text = (out or '').strip()
+        if not text.isdigit():
+            return None
+        value = int(text)
+        return value if 0 < value < 2 ** 31 else None
+
+    def reconcile_launch(self, session, processes):
+        """Adopt the launch the owning unit relaunched after a Mode Manager mode switch.
+
+        A switch stops the launch and systemd starts it again, so the new one has a new pid while the
+        session record still names the old. Without this the session's own runtime would read as an
+        unmanaged conflict and robot-down would refuse to stop it.
+
+        Adoption must *prove* the process belongs to this session's unit, not merely be consistent
+        with it: a launch started by hand inside the container would otherwise be adopted, and then
+        signalled, whenever it happened to be the only one while the unit was up. The proof is the
+        unit's own PID file; everything else here narrows what may be considered at all:
+
+        - this session started the unit (`launch_owner`), and the unit is up now;
+        - exactly one launch leads its own process group, so two launches stay an unresolved conflict;
+        - the candidate's pid differs from the recorded one, so pid reuse is never adopted;
+        - the candidate is the pid the unit recorded for the launch it started.
+
+        If that pid cannot be read, nothing is adopted: an unproven launch is left to be reported as a
+        conflict rather than signalled.
+        """
+        if session is None or session.get('launch_owner') != 'systemd' or processes is None:
+            return
+        if self.systemd() not in ('active', 'activating', 'reloading'):
+            return
+        recorded = session.get('launch')
+        if recorded and any(row['pid'] == recorded['pid'] and row['ticks'] == recorded['ticks']
+                            for row in processes):
+            return  # the recorded launch is still the live one
+        leaders = [row for row in processes
+                   if process_role(row['argv']) in LAUNCH_ROLES and row['pid'] == row['pgid'] == row['sid']]
+        if len(leaders) != 1:
+            return
+        if recorded is not None:
+            # A relaunch is a new process: systemd started it, so it has a different pid. The same pid
+            # with a different start time is pid reuse, which must never be adopted or signalled.
+            if leaders[0]['pid'] == recorded['pid'] or leaders[0]['ticks'] < recorded['ticks']:
+                return
+        if self.unit_launch_pid() != leaders[0]['pid']:
+            return  # not the process the unit started, or no proof at all: fail closed
+        session['launch'] = dict(pid=leaders[0]['pid'], ticks=leaders[0]['ticks'])
+        self.save(session)
+
+    def mode(self):
+        """The mode the launch is running, by the same rule hsmibot-launch.sh uses.
+
+        A missing, unreadable, symlinked or unexpected mode file is NAVIGATION, never a guess."""
+        path = self.mode_dir / 'mode'
+        try:
+            if path.is_symlink() or not path.is_file():
+                return 'NAVIGATION'
+            text = path.read_text(errors='replace')[:16].strip()
+        except OSError:
+            return 'NAVIGATION'
+        return text if text in MODES else 'NAVIGATION'
 
     def stationary(self):
         from robot_ops import stationary_runtime
@@ -788,11 +938,14 @@ class FullSession:
         ros = inventory.get(CONTAINER)
         running = bool(ros and ros['state'] == 'running')
         processes = self.processes() if running else None
+        # A Mode Manager switch relaunches the owned launch under a new pid; adopt it before judging,
+        # or this session's own runtime would look unmanaged.
+        self.reconcile_launch(session, processes)
         # No ROS graph participant is created when nothing robot-related runs.
         sample = running and (session is not None or (
             processes is not None and bool(split_processes(processes, None, None)[1])))
         obs = dict(session=session, inventory=inventory, systemd=self.systemd(), stationary=self.stationary(),
-                   processes=processes,
+                   mode_unit=self.systemd(MODE_UNIT), mode=self.mode(), processes=processes,
                    runtime=self.probe('runtime', str(PROBE_WINDOW), timeout=60) if sample else None)
         obs['face_ai'] = self.ai_status(session, inventory)
         if phase == 'full':
@@ -904,6 +1057,18 @@ class FullSession:
                             % (name, name))
         if self.systemd() in ('active', 'activating', 'reloading'):
             blockers.append('SYSTEMD_FULL_SERVICE_ACTIVE: ' + SYSTEMD_UNIT)
+        # The Mode Manager can stop the launch at any moment to switch mode. robot-up is what starts it,
+        # so one already running belongs to nobody and would race this bring-up.
+        if self.systemd(MODE_UNIT) in ('active', 'activating', 'reloading'):
+            blockers.append('MODE_MANAGER_ACTIVE_WITHOUT_SESSION: %s (stop it with its own owner, or '
+                            './scripts/robot-down if a previous session left it)' % MODE_UNIT)
+        # A new session is a NAVIGATION session: readiness waits for Nav2, which the MAPPING launch does
+        # not start. The reset itself happens after preflight passes, so a refusal changes nothing; here
+        # we only prove it will be possible.
+        if self.mode() != 'NAVIGATION' and not self.mode_resettable():
+            blockers.append('MODE_RESET_FAILED: %s records MAPPING and cannot be reset to NAVIGATION; '
+                            'readiness would wait for Nav2 the MAPPING launch never starts'
+                            % (self.mode_dir / 'mode'))
         stationary = self.stationary()
         if stationary == 'ACTIVE':
             blockers.append('ROBOT_STATIONARY_SESSION_ACTIVE: ./scripts/robot-stationary down')
@@ -1032,8 +1197,11 @@ class FullSession:
                 session['media_capture_enabled'] = self.media_capture_enabled
                 session['media_capture_storage'] = self.media_capture_storage
                 self.save(session)
+            # Before the unit starts: it reads the mode file to pick its launch file.
+            self.reset_mode()
             self._start_launch(session)
             local = self._wait_local(session, self.clock() + timeout)
+            self._start_mode_manager(session)
             self._start_containers(session)
             # Subsystems may run unattended; asserting the physical START may not.
             if approved:
@@ -1070,33 +1238,53 @@ class FullSession:
             self.say('note: FULL capability missing at startup; navigation core is running')
         return {'WAITING_BACKEND': 0, 'MOTION_BLOCKED': 0, 'EXECUTING': 0}.get(final['state'], 1)
 
-    def _start_launch(self, session):
-        argv = ['exec', '-d', '-u', 'ubuntu', '-w', WS, '-e', 'need_compile=False']
-        for item in DDS_ENV:
-            argv += ['-e', item]
-        env = self.effects_env()
-        if env:
-            argv += ['--env-file', env]
-        # Freeze this capability's enable flag from the successful preflight/session.
-        argv += ['-e', 'HSMIBOT_CAPTURE_ENABLED=' + ('true' if session.get('media_capture_enabled') else 'false')]
+    def write_launch_env(self, session):
+        """The capabilities this session froze, for hsmibot-robot.service to launch with.
+
+        The unit refuses to start without this file, so it doubles as the session marker that keeps a
+        reboot, or a stray `systemctl start`, from bringing the robot up unattended. It lives in the
+        session's own /tmp directory, which a reboot clears."""
+        lines = ['# Written by robot-up; read by ops/bringup/hsmibot-launch.sh. Values only, never a command.',
+                 'HSMIBOT_CAPTURE_ENABLED=' + ('true' if session.get('media_capture_enabled') else 'false')]
         if session.get('media_capture_enabled'):
             storage = session['media_capture_storage']
-            # Freeze the exact container paths whose host bind was validated, despite env-file edits.
-            argv += ['-e', 'HSMIBOT_CAPTURE_ROOT=' + storage['root'],
-                     '-e', 'HSMIBOT_CAPTURE_SSD_MOUNT=' + storage['ssd_mount']]
-            argv += ['-e', 'HSMIBOT_CAPTURE_HOST_FS_UUID=' + storage.get('host_fs_uuid', '')]
-        # setsid: the launch leads its own process group, so robot-down can find every child it spawned.
-        argv += [CONTAINER, 'setsid', 'bash', '-c', LAUNCH_SCRIPT]
+            # The exact container paths whose host bind was validated, despite later env-file edits.
+            lines += ['HSMIBOT_CAPTURE_ROOT=' + storage['root'],
+                      'HSMIBOT_CAPTURE_SSD_MOUNT=' + storage['ssd_mount'],
+                      'HSMIBOT_CAPTURE_HOST_FS_UUID=' + storage.get('host_fs_uuid', '')]
+        env = self.effects_env()
+        if env:
+            lines.append('HSMIBOT_EFFECTS_ENV=' + env)
+        raw = ('\n'.join(lines) + '\n').encode()
+        temp = self.launch_env.parent / (SESSION_ENV_NAME + '.tmp')
+        descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, 'wb') as handle:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, self.launch_env)
+
+    def _start_launch(self, session):
+        # Recorded before the unit is asked to start, so a crash in between still leaves a session
+        # record that robot-down acts on rather than an orphaned service nobody owns.
         session['launch_requested'] = True
+        session['launch_owner'] = 'systemd'
         self.save(session)
-        self.say('STARTING %s (log inside container: %s)' % (LAUNCH_FILE, LAUNCH_LOG))
-        if self.docker(*argv, timeout=30)[0] != 0:
-            raise Failed('LAUNCH_START_FAILED')
+        self.write_launch_env(session)
+        self.say('STARTING %s via %s (log inside container: %s)' % (LAUNCH_FILE, SYSTEMD_UNIT, LAUNCH_LOG))
+        code, err = self.systemctl('start', SYSTEMD_UNIT)
+        if code != 0:
+            # StartLimitBurst=5 per 600 s covers this start plus the Mode Manager's switches, so a tight
+            # robot-down/robot-up loop can exhaust it. Name the remedy instead of leaving "repeated too
+            # quickly" to be decoded; it only clears the counter and starts nothing.
+            raise Failed('LAUNCH_START_FAILED: %s %s (if the start limit is exhausted: '
+                         'systemctl reset-failed %s, then retry)'
+                         % (SYSTEMD_UNIT, err or 'systemctl start failed', SYSTEMD_UNIT))
         deadline = self.clock() + 20
         while self.clock() < deadline:
             # Identity needs the exec'd ros2 launch itself; a failed scan is simply retried.
             launches = [row for row in self._launch_processes() or ()
-                        if process_role(row['argv']) == 'launch:' + LAUNCH_FILE]
+                        if process_role(row['argv']) in LAUNCH_ROLES]
             if len(launches) > 1:
                 raise Failed('DUPLICATE_FULL_LAUNCH')
             if launches:
@@ -1110,15 +1298,15 @@ class FullSession:
         raise Failed('LAUNCH_IDENTITY_UNVERIFIED')
 
     def _launch_processes(self):
-        """The FULL launch, also as its setsid/bash wrapper before exec; None when the scan failed.
+        """The launch of either mode, also as its setsid/bash wrapper before exec; None when the scan failed.
 
-        Preflight proved no FULL launch existed, so any one seen after the start is this session's."""
+        Preflight proved no launch existed, so any one seen after the start is this session's. Both mode
+        launch files count: after a Mode Manager switch the owned process is the MAPPING one."""
         processes = self.processes()
         if processes is None:
             return None
-        wrapper = LAUNCH_SCRIPT[:200]  # the probe truncates each argv element to 200 characters
         return [row for row in processes
-                if process_role(row['argv']) == 'launch:' + LAUNCH_FILE or wrapper in row['argv']]
+                if process_role(row['argv']) in LAUNCH_ROLES or LAUNCH_WRAPPER_MARK in ' '.join(row['argv'])]
 
     def _wait_local(self, session, deadline):
         while True:
@@ -1144,6 +1332,63 @@ class FullSession:
                     if r['group'] in ('core', 'evidence') and r['status'] in ('FAIL', 'UNKNOWN')))
             self.say('  waiting: ' + ', '.join(result['failing']['core'] + result['failing']['extra']))
             self.sleep(POLL_SECONDS)
+
+    def unit_stopped(self, unit):
+        """True only when this unit is *proven* not to be running.
+
+        A timed-out or unreadable query, a transitional state, or anything unexpected is not proof, so
+        cleanup reports CLEANUP_INCOMPLETE and keeps the session record instead of claiming STOPPED."""
+        state = self.systemd(unit)
+        if state is None:
+            return True  # no systemd on this host: the unit cannot be running
+        return state in STOPPED_UNIT_STATES
+
+    def _stop_units(self, session):
+        """Stop the units this session started and prove both are down; True only when proven.
+
+        Mode Manager first, so no mode switch races the shutdown. A failed stop never short-circuits
+        the rest of the cleanup: the launch owner is still stopped and the launch still verified, and
+        the final state of both units is read back whatever the stop commands returned.
+
+        Also removes launch.env, so nothing can relaunch the service without a new robot-up."""
+        if session.get('mode_manager_requested'):
+            code, err = self.systemctl('stop', MODE_UNIT, timeout=60)
+            if code != 0:
+                self.say('  note: MODE_MANAGER_STOP_FAILED %s (%s)' % (MODE_UNIT, err or 'systemctl stop failed'))
+        if session.get('launch_owner') == 'systemd':
+            self.say('STOPPING %s' % SYSTEMD_UNIT)
+            code, err = self.systemctl('stop', SYSTEMD_UNIT)
+            if code != 0:
+                self.say('  note: SERVICE_STOP_FAILED %s (%s); verifying the launch directly'
+                         % (SYSTEMD_UNIT, err or 'systemctl stop failed'))
+        try:
+            self.launch_env.unlink()
+        except OSError:
+            pass
+        # Verified after both stops, so one failure still leaves the other attempted and reported.
+        clean = True
+        for requested, unit in ((session.get('mode_manager_requested'), MODE_UNIT),
+                                (session.get('launch_owner') == 'systemd', SYSTEMD_UNIT)):
+            if requested and not self.unit_stopped(unit):
+                self.say('  %s is still %s; cleanup is not complete' % (unit, self.systemd(unit)))
+                clean = False
+        return clean
+
+    def _start_mode_manager(self, session):
+        """Start the Mode Manager so Backend/FE can switch NAVIGATION <-> MAPPING in this session.
+
+        A capability, not navigation core: if it will not start, the robot still drives and this is
+        reported instead of failing the bringup. It is never left running by robot-down."""
+        session['mode_manager_requested'] = True
+        self.save(session)
+        code, err = self.systemctl('start', MODE_UNIT, timeout=60)
+        if code != 0:
+            self.say('  note: MODE_MANAGER_START_FAILED %s (%s); NAVIGATION/MAPPING switching unavailable'
+                     % (MODE_UNIT, err or 'systemctl start failed'))
+            return
+        session['mode_manager'] = True
+        self.save(session)
+        self.say('MODE_MANAGER_ACTIVE: %s accepts NAVIGATION/MAPPING requests from the Gateway' % MODE_UNIT)
 
     def _start_containers(self, session):
         inventory = self.inventory()
@@ -1253,6 +1498,7 @@ class FullSession:
                     inventory = None
                 running = (inventory or {}).get(CONTAINER, {}).get('state') == 'running'
                 obs = dict(session=None, inventory=inventory, systemd=self.systemd(), stationary=self.stationary(),
+                           mode_unit=self.systemd(MODE_UNIT), mode=self.mode(),
                            processes=self.processes() if running else None)
                 result = evaluate(obs, phase='local')
                 if result['state'] == 'CONFLICT':
@@ -1264,6 +1510,13 @@ class FullSession:
                     return 2
                 self.say('NO_MANAGED_SESSION; nothing to stop')
                 return 0
+            # A mode switch may have relaunched under a new pid since the record was written, so the
+            # backstop below verifies the live launch instead of signalling a pid that is already gone.
+            try:
+                if self.inventory().get(CONTAINER, {}).get('state') == 'running':
+                    self.reconcile_launch(session, self.processes())
+            except Refused:
+                pass  # Docker unavailable: stop_session reports the unverified state itself.
             if self.stop_session(session):
                 self.session_file.unlink()
                 self.say('ROBOT_DOWN: managed FULL session stopped')
@@ -1280,6 +1533,10 @@ class FullSession:
         for name in (GATEWAY, TELEMETRY):
             if name in session['containers']:
                 clean = self._stop_container(name, session['containers'][name], 15) and clean
+        # `systemctl stop` is an explicit stop, so Restart=always does not relaunch after it, which is
+        # what separates robot-down from a mode switch. Its result is kept separate from the container
+        # and process results below: stopping a container cannot prove a host unit is down.
+        units_clean = self._stop_units(session)
         launch_clean = self._stop_launch(session)
         ros = session['ros_container']
         if ros['started_by_session']:
@@ -1287,11 +1544,11 @@ class FullSession:
             # A verified-stopped container holds no processes, even when the scan had failed.
             launch_clean = launch_clean or container_clean
             clean = container_clean and clean
-        if launch_clean and clean:
+        if launch_clean and clean and units_clean:
             ai = session.get('face_ai')
             if ai and ai['started_by_session']:
                 clean = self._stop_container(ai['config']['container'], ai['id'], 15) and clean
-        return launch_clean and clean
+        return launch_clean and clean and units_clean
 
     def ai_status(self, session, inventory):
         try:
@@ -1349,6 +1606,8 @@ class FullSession:
         return True
 
     def _stop_launch(self, session):
+        """Verify the launch group is gone. The unit stop itself is stop_session's, so that its result
+        is never masked by the owned ROS container being stopped."""
         if not session['launch_requested']:
             return True
         try:
@@ -1446,7 +1705,9 @@ class FullSession:
                           managed_session=session is not None, subsystem_ready=subsystem_ready,
                           motion_ready=ready_for_motion, control_authorized=False, rows=result['rows'],
                           readiness=level, navigation_subsystem_ready=bool(result.get('navigation_subsystem_ready')),
-                          active_map=registered, active_map_code=registry.get('code'))
+                          active_map=registered, active_map_code=registry.get('code'),
+                          launch_owner=SYSTEMD_UNIT if (session or {}).get('launch_owner') == 'systemd' else None,
+                          mode=result.get('mode'), mode_manager_active=bool(result.get('mode_manager_active')))
             print(json.dumps(report, sort_keys=True), file=self.out)
         else:
             self.say('active map: %s' % ('%s (image sha256 %s, hash-verified)' % (
