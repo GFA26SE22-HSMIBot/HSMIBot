@@ -23,6 +23,10 @@ class StationaryLaunchTests(unittest.TestCase):
         self.assertIn("'publish_tf': False", text)
         self.assertIn("'odom_topic': '/odom_rf2o'", text)
 
+    def test_the_lidar_publishes_a_fixed_beam_count_for_slam(self):
+        # LIVE: without it every scan after the first had another count and SLAM Toolbox dropped it while moving.
+        self.assertIn("'frame_id': 'lidar_frame', 'angle_compensate': True}", FILE.read_text())
+
     def test_the_imu_input_the_ekf_fuses_is_started_with_the_lidar_odometry(self):
         # ekf.yaml reads /imu (yaw rate); without it the odom TF only advances at the LiDAR rate.
         text = FILE.read_text()
