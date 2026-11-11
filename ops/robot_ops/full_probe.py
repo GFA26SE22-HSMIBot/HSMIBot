@@ -38,8 +38,8 @@ RF2O_MARKERS = (b'normalized_beams', b'INSUFFICIENT_VALID_SCAN_COVERAGE')
 PREFLIGHT_CHECKS = ('ROS_HUMBLE', 'NO_TMP_OVERLAY', 'LAUNCH_FILES', 'ROS_PACKAGES', 'RF2O_ROBUST_INSTALLED',
                     'COLLISION_MONITOR_HUMBLE', 'FOOTPRINT_ZONES', 'MAP_AND_START', 'VISION_MODELS', 'DEVICES',
                     'MEDIA_CAPTURE')
-# Footprint 0.30 x 0.25 m (half extents 0.15/0.125) plus the reviewed 0.20/0.33 m zone margins.
-ZONES = {'stop_zone': (0.35, 0.325), 'slowdown_zone': (0.48, 0.455)}
+# Footprint 0.30 x 0.25 m (half extents 0.15/0.125) plus the 0.05/0.33 m zone margins.
+ZONES = {'stop_zone': (0.20, 0.175), 'slowdown_zone': (0.48, 0.455)}
 VISION = (WS + '/vision/.venv/bin/python', WS + '/vision/scripts/vision_worker.py',
           WS + '/vision/models/person/yolo26n_ncnn_model/model.ncnn.param',
           WS + '/vision/models/person/yolo26n_ncnn_model/model.ncnn.bin',

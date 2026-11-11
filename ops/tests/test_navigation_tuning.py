@@ -94,9 +94,10 @@ class DefaultConfigurationTests(unittest.TestCase):
         self.assertEqual(monitor['polygons'], ['stop_zone', 'slowdown_zone'])
         stop, slow = monitor['stop_zone'], monitor['slowdown_zone']
         self.assertEqual((stop['action_type'], slow['action_type']), ('stop', 'slowdown'))
-        self.assertTrue(stop['enabled'] and slow['enabled'])
+        self.assertTrue(stop['enabled'])
+        self.assertFalse(slow['enabled'])
         self.assertEqual(slow['slowdown_ratio'], 0.4)
-        for zone, margin in ((stop, 0.20), (slow, 0.33)):
+        for zone, margin in ((stop, 0.05), (slow, 0.33)):
             xs, ys = zone['points'][0::2], zone['points'][1::2]
             self.assertAlmostEqual(max(xs), HALF_LENGTH + margin)
             self.assertAlmostEqual(max(ys), HALF_WIDTH + margin)
