@@ -227,8 +227,10 @@ class MappingLaunchTests(unittest.TestCase):
         lifecycle = nodes['lifecycle_manager_mapping']['parameters'][0]
         self.assertEqual(lifecycle, dict(use_sim_time=False, autostart=True,
                                          node_names=['velocity_smoother', 'collision_monitor']))
-        for name in ('velocity_smoother', 'collision_monitor'):
-            self.assertEqual(nodes[name]['parameters'], ['/home/ubuntu/ros2_ws/src/navigation/config/nav2_params.yaml'])
+        params = '/home/ubuntu/ros2_ws/src/navigation/config/nav2_params.yaml'
+        self.assertEqual(nodes['velocity_smoother']['parameters'], [params])
+        self.assertEqual(nodes['collision_monitor']['parameters'],
+                         [params, {'stop_zone.enabled': False, 'slowdown_zone.enabled': False}])
 
     def test_safety_chain_remaps_are_identical_to_full_navigation(self):
         with fake_ros(), mock.patch.dict(os.environ, {'need_compile': 'False'}):

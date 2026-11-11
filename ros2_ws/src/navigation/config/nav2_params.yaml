@@ -332,9 +332,9 @@ collision_monitor:
     polygons: ["stop_zone", "slowdown_zone"]
     stop_zone:
       type: "polygon"
-      # 0.20 m beyond each footprint edge. This is an engineering reserve for scan,
-      # processing, command and braking delay; it is not a measured 0.10 m guarantee.
-      points: [0.35, 0.325, 0.35, -0.325, -0.35, -0.325, -0.35, 0.325]
+      # 0.05 m beyond each footprint edge: little braking reserve at 0.20 m/s.
+      # hsmibot_mapping.launch.py disables both zones for supervised Teleop.
+      points: [0.20, 0.175, 0.20, -0.175, -0.20, -0.175, -0.20, 0.175]
       action_type: "stop"
       # ROS 2 Humble name/semantics: trigger when points_inside > max_points.
       max_points: 0
@@ -350,7 +350,8 @@ collision_monitor:
       slowdown_ratio: 0.4
       visualize: True
       polygon_pub_topic: "/full/collision_slowdown_polygon"
-      enabled: True
+      # Off: only the 0.05 m stop zone restricts motion.
+      enabled: False
     observation_sources: ["scan"]
     scan:
       type: "scan"

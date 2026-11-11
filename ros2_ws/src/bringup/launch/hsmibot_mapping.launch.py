@@ -28,6 +28,8 @@ ACTUATION_DELAY_SECONDS = 20.0
 # Activation order as in FULL: no safe output exists until the collision monitor is active.
 LIFECYCLE_NODES = ('velocity_smoother', 'collision_monitor')
 TF_REMAPS = [('/tf', 'tf'), ('/tf_static', 'tf_static')]
+# Supervised Teleop maps right up to walls: the monitor stays in the chain (graph checks) but never limits.
+MAPPING_ZONES_OFF = {'stop_zone.enabled': False, 'slowdown_zone.enabled': False}
 
 
 def slam_arguments():
@@ -43,7 +45,7 @@ def safety_chain_specs():
              remappings=TF_REMAPS + [('cmd_vel', '/full/cmd_vel_nav'), ('cmd_vel_smoothed', '/full/cmd_vel_smoothed')]),
         # Topics /full/cmd_vel_smoothed -> /full/cmd_vel_safe come from nav2_params.yaml, as in FULL.
         dict(package='nav2_collision_monitor', executable='collision_monitor', name='collision_monitor',
-             parameters=[NAV2_PARAMS], remappings=list(TF_REMAPS)),
+             parameters=[NAV2_PARAMS, MAPPING_ZONES_OFF], remappings=list(TF_REMAPS)),
         dict(package='nav2_lifecycle_manager', executable='lifecycle_manager', name='lifecycle_manager_mapping',
              parameters=[{'use_sim_time': False, 'autostart': True, 'node_names': list(LIFECYCLE_NODES)}],
              remappings=[]),

@@ -61,7 +61,9 @@ class FullNavigationLaunchTests(unittest.TestCase):
         self.assertGreater(params['source_timeout'], 2 / 6.8)
         self.assertLess(params['source_timeout'], 3 / 6.8)
         self.assertNotIn('min_points', str(params))
-        for name, clearance in (('stop_zone', 0.20), ('slowdown_zone', 0.33)):
+        self.assertTrue(params['stop_zone']['enabled'])
+        self.assertFalse(params['slowdown_zone']['enabled'])
+        for name, clearance in (('stop_zone', 0.05), ('slowdown_zone', 0.33)):
             zone = params[name]
             self.assertEqual(zone['max_points'], 0)  # Humble triggers at points_inside > max_points.
             points = list(zip(zone['points'][::2], zone['points'][1::2]))
@@ -81,18 +83,17 @@ class FullNavigationLaunchTests(unittest.TestCase):
         velocity = (0.2, -0.1, 0.5)
         ratio = params['slowdown_zone']['slowdown_ratio']
         def configured_action(point):
-            if inside('stop_zone', point):
+            if params['stop_zone']['enabled'] and inside('stop_zone', point):
                 return (0.0, 0.0, 0.0)
-            if inside('slowdown_zone', point):
+            if params['slowdown_zone']['enabled'] and inside('slowdown_zone', point):
                 return tuple(round(value * ratio, 3) for value in velocity)
             return velocity
 
-        self.assertTrue(inside('stop_zone', (0.34, 0.0)))
-        self.assertEqual(configured_action((0.34, 0.0)), (0.0, 0.0, 0.0))
-        self.assertFalse(inside('stop_zone', (0.40, 0.0)))
-        self.assertTrue(inside('slowdown_zone', (0.40, 0.0)))
-        self.assertEqual(configured_action((0.40, 0.0)), (0.08, -0.04, 0.2))
-        for point in ((-0.34, 0.0), (0.0, 0.32), (0.0, -0.32)):
+        self.assertTrue(inside('stop_zone', (0.19, 0.0)))
+        self.assertEqual(configured_action((0.19, 0.0)), (0.0, 0.0, 0.0))
+        self.assertFalse(inside('stop_zone', (0.25, 0.0)))
+        self.assertEqual(configured_action((0.25, 0.0)), velocity)
+        for point in ((-0.19, 0.0), (0.0, 0.17), (0.0, -0.17)):
             self.assertTrue(inside('stop_zone', point))
 
     def test_real_and_full_sim_bridges_have_no_smoothed_velocity_subscription(self):
