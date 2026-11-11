@@ -181,6 +181,45 @@ class GateTests(unittest.TestCase):
         self.assertEqual(self.out[-1], (0, 0, 0))
         self.assertEqual(self.gate.fault_reason, 'COMMAND_TIMEOUT')
 
+    def test_teleop_command_timeout_retires_the_press_without_latching(self):
+        """LIVE: the Collision Monitor stop zone went silent mid-press and latched the bridge until relaunch."""
+        self.arm(execution='teleop:web-one:1')
+        self.gate.velocity(0.1, 0, 0)
+        self.now += 0.2
+        self.arm(sequence=2, execution='teleop:web-one:1')
+        self.now += 0.051
+        self.gate.tick()
+        self.assertEqual(self.out[-1], (0, 0, 0))
+        self.assertIsNone(self.gate.execution)
+        self.assertFalse(self.gate.faulted)
+        self.arm(sequence=3, execution='teleop:web-one:1')   # the same press keeps renewing: never re-armed
+        self.assertIsNone(self.gate.execution)
+        self.assertEqual(self.out[-1], (0, 0, 0))
+        self.arm(sequence=1, execution='teleop:web-one:2')   # a new press after STOP drives again
+        self.gate.velocity(0.1, 0, 0)
+        self.assertEqual(self.out[-1], (0.1, 0.0, 0.0))
+
+    def test_teleop_command_timeout_on_renewal_is_not_latched_either(self):
+        self.arm(execution='teleop:web-one:1')
+        self.gate.velocity(0.1, 0, 0)
+        self.now += 0.1
+        self.arm(sequence=2, execution='teleop:web-one:1')
+        self.now += 0.151
+        self.arm(sequence=3, execution='teleop:web-one:1')
+        self.assertIsNone(self.gate.execution)
+        self.assertFalse(self.gate.faulted)
+        self.assertEqual(self.out[-1], (0, 0, 0))
+
+    def test_mission_command_timeout_on_renewal_still_latches(self):
+        self.arm()
+        self.gate.velocity(0.1, 0, 0)
+        self.now += 0.1
+        self.arm(sequence=2)
+        self.now += 0.151
+        self.arm(sequence=3)
+        self.assertTrue(self.gate.faulted)
+        self.assertEqual(self.gate.fault_reason, 'COMMAND_TIMEOUT')
+
     def test_authority_timeout_despite_fresh_velocity(self):
         self.arm()
         self.now += 0.2
