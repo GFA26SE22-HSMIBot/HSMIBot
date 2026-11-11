@@ -4,6 +4,10 @@ import math
 import time
 
 
+# Same angular ceiling the Gateway admits for Teleop (full_protocol.TELEOP_MAX_ANGULAR_SPEED).
+MAX_ANGULAR_SPEED = 0.8
+
+
 class NavigationGate:
     LEASE_SECONDS = 0.3
     COMMAND_SECONDS = 0.25
@@ -87,7 +91,7 @@ class NavigationGate:
         speed = math.hypot(x, y)
         if speed > self.max_linear_speed:
             x, y = self.max_linear_speed * (x / speed), self.max_linear_speed * (y / speed)
-        z = max(-0.5, min(0.5, z))
+        z = max(-MAX_ANGULAR_SPEED, min(MAX_ANGULAR_SPEED, z))
         self.last_command = self.clock()
         self.send(float(x), float(y), float(z))
 

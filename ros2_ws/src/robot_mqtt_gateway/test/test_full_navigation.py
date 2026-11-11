@@ -151,9 +151,9 @@ class GateTests(unittest.TestCase):
         self.gate.velocity(2, -2, 10)
         x, y, z = self.out[-1]
         self.assertAlmostEqual(math.hypot(x, y), 0.2)
-        self.assertEqual(z, 0.5)
+        self.assertEqual(z, 0.8)
         self.gate.velocity(-2, 2, -10)
-        self.assertEqual(self.out[-1][2], -0.5)
+        self.assertEqual(self.out[-1][2], -0.8)
 
     def test_nonfinite_or_unsupported_axes_zero_and_latch(self):
         for bad in (math.nan, math.inf, -math.inf):

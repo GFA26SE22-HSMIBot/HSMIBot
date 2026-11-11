@@ -41,6 +41,11 @@ if [ "${HSMIBOT_CAPTURE_ENABLED:-false}" = true ]; then
            -e "HSMIBOT_CAPTURE_SSD_MOUNT=${HSMIBOT_CAPTURE_SSD_MOUNT:-}"
            -e "HSMIBOT_CAPTURE_HOST_FS_UUID=${HSMIBOT_CAPTURE_HOST_FS_UUID:-}")
 fi
+# The motor bridge enforces the same opt-in ceiling the Gateway admits and telemetry reports
+# (hsmibot-containers.sh); without it the bridge stays at its 0.20 default whatever the Web App offers.
+if [ -n "${HSMIBOT_MAX_LINEAR_SPEED:-}" ]; then
+    EXEC+=(-e "HSMIBOT_MAX_LINEAR_SPEED=$HSMIBOT_MAX_LINEAR_SPEED")
+fi
 if [ -n "${HSMIBOT_EFFECTS_ENV:-}" ] && [ -f "${HSMIBOT_EFFECTS_ENV}" ]; then
     EXEC+=(--env-file "$HSMIBOT_EFFECTS_ENV")
 fi

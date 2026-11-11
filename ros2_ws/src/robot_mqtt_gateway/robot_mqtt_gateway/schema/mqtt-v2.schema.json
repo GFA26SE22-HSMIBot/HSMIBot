@@ -1656,7 +1656,7 @@
             "maxAngularSpeed": {
               "type": "number",
               "minimum": 0,
-              "maximum": 0.5
+              "maximum": 0.8
             }
           }
         },

@@ -22,7 +22,7 @@ CANCELED_BY_BACKEND = 'CANCELED_BY_BACKEND'
 TELEOP_LINEAR_CEILING = 0.5
 TELEOP_LINEAR_FLOOR = 0.05
 TELEOP_DEFAULT_LINEAR_SPEED = 0.20
-TELEOP_MAX_ANGULAR_SPEED = 0.5
+TELEOP_MAX_ANGULAR_SPEED = 0.8
 MAX_ID = 9223372036854775807
 SENSORS = ('SMOKE', 'TEMPERATURE', 'HUMIDITY', 'AIR_QUALITY')
 VISION_MODES = ('PERSON_DETECTION', 'FACE_DETECTION', 'FACE_RECOGNITION', 'MOTION')
@@ -201,7 +201,7 @@ def validate_teleop(value, now):
     values = tuple(linear[k] for k in ('x', 'y', 'z')) + tuple(angular[k] for k in ('x', 'y', 'z'))
     if (any(type(number) not in (int, float) or not math.isfinite(number) for number in values) or
             linear['y'] != 0 or linear['z'] != 0 or angular['x'] != 0 or angular['y'] != 0 or
-            abs(linear['x']) > 0.5 or abs(angular['z']) > 0.5):
+            abs(linear['x']) > 0.5 or abs(angular['z']) > TELEOP_MAX_ANGULAR_SPEED):
         raise Rejected('INVALID_TELEOP_VELOCITY')
     canonical(value)
     return value

@@ -446,6 +446,18 @@ class TeleopTimeTests(unittest.TestCase):
         self.assertIsNone(code)
         self.assertTrue(window_ok and sent_ok and fresh)
 
+    def test_angular_ceiling_is_point_eight_rad_per_second(self):
+        now = 1_700_000_000
+        self.assertEqual(full_protocol.TELEOP_MAX_ANGULAR_SPEED, 0.8)
+        for z in (0.8, -0.8):
+            message = self.message(now, now + 0.35)
+            message['angular']['z'] = z
+            self.assertEqual(full_protocol.validate_teleop(message, now)['angular']['z'], z)
+        message = self.message(now, now + 0.35)
+        message['angular']['z'] = 0.81
+        with self.assertRaisesRegex(Rejected, '^INVALID_TELEOP_VELOCITY$'):
+            full_protocol.validate_teleop(message, now)
+
     def test_timestamp_rejections_keep_separate_codes(self):
         now = 1_700_000_000
         cases = (
