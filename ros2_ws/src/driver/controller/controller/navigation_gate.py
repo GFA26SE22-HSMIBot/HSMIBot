@@ -112,7 +112,15 @@ class NavigationGate:
 
     def _command_timeout(self):
         # Humble's Collision Monitor publishes one zero and then nothing while its stop zone is occupied,
-        # so a Teleop press that drives into it times out here. Motors are zeroed and the press's token is
-        # retired either way; only a Mission latches, so an obstacle never needs a relaunch to drive again.
-        teleop = self.execution.startswith(TELEOP_PREFIX)
-        self.disarm(fault=not teleop, reason='COMMAND_TIMEOUT')
+        # so a Teleop press that drives into it times out here.
+        self.not_ready('COMMAND_TIMEOUT')
+
+    def not_ready(self, reason):
+        """A failed readiness check or command timeout: zero and retire the execution.
+
+        Only a Mission latches. A Teleop press is retired without latching, so a transient stale TF/scan
+        (e.g. while a mode switch relaunches the stack) or an obstacle never needs a relaunch; readiness is
+        still checked before every velocity, and only a new press after STOP can re-arm.
+        """
+        teleop = self.execution is not None and self.execution.startswith(TELEOP_PREFIX)
+        self.disarm(fault=self.execution is not None and not teleop, reason=reason)
