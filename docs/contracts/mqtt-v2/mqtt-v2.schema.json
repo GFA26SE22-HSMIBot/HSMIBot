@@ -1640,6 +1640,26 @@
             }
           ]
         },
+        "teleop": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "maxLinearSpeed",
+            "maxAngularSpeed"
+          ],
+          "properties": {
+            "maxLinearSpeed": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 0.5
+            },
+            "maxAngularSpeed": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 0.5
+            }
+          }
+        },
         "localization": {
           "oneOf": [
             {

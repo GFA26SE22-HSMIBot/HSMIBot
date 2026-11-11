@@ -74,8 +74,14 @@ class DefaultConfigurationTests(unittest.TestCase):
         defaults = dict(zip([a.arg for a in init.args.args][-len(init.args.defaults):], init.args.defaults))
         self.assertEqual(defaults['max_linear_speed'].value, 0.2)
         gateway = (SRC / 'robot_mqtt_gateway/robot_mqtt_gateway/full_ros.py').read_text()
-        self.assertIn("os.environ.get('HSMIBOT_MAX_LINEAR_SPEED', '0.20')", gateway)
+        # The Gateway reads the ceiling through the one shared rule rather than its own copy of the
+        # environment lookup, so what it enforces is exactly what telemetry reports to the Backend.
+        self.assertIn('self.max_linear_speed = full_protocol.max_linear_speed()', gateway)
+        self.assertNotIn("os.environ.get('HSMIBOT_MAX_LINEAR_SPEED'", gateway)
         protocol = (SRC / 'robot_mqtt_gateway/robot_mqtt_gateway/full_protocol.py').read_text()
+        self.assertIn("raw = (os.environ if environ is None else environ).get('HSMIBOT_MAX_LINEAR_SPEED')", protocol)
+        self.assertIn('TELEOP_DEFAULT_LINEAR_SPEED = 0.20', protocol)
+        self.assertIn('TELEOP_LINEAR_FLOOR <= value <= TELEOP_LINEAR_CEILING', protocol)
         self.assertIn("speed = value.get('max_speed', 0.2)", protocol)
         self.assertIn('not 0 < speed <= 0.2', protocol)
         self.assertIn("abs(linear['x']) > 0.5 or abs(angular['z']) > 0.5", protocol)

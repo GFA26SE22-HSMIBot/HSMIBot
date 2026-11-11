@@ -19,7 +19,7 @@ import time
 import uuid
 
 from robot_mqtt_gateway.config import private_file
-from robot_mqtt_gateway.full_protocol import topics
+from robot_mqtt_gateway.full_protocol import TELEOP_MAX_ANGULAR_SPEED, max_linear_speed, topics
 from robot_mqtt_gateway.mapping import telemetry_mode
 from robot_mqtt_gateway.protocol import Rejected, canonical, decode
 
@@ -280,6 +280,11 @@ class TelemetryState:
             value['localization'] = (None if localization is None else
                                      dict(localization, ageMs=max(0, int(localization_age * 1000)),
                                           covariance=self.covariance))
+        # Optional key: the Teleop ceilings this robot will actually accept, so the Web App can offer the
+        # speeds the Gateway admits instead of a hard-coded guess. Read through the same shared rule the
+        # Gateway enforces; 0.0 is a robot that refuses Teleop, which is reported rather than hidden.
+        value['teleop'] = dict(maxLinearSpeed=round(max_linear_speed(), 3),
+                               maxAngularSpeed=round(float(TELEOP_MAX_ANGULAR_SPEED), 3))
         if self.mode_status_path is not None:
             # docs/contracts/mapping-studio-v1.md section 3; age from the Mode Manager's own updatedAt.
             present, mode = telemetry_mode(self.mode_status_path, wall)

@@ -235,6 +235,34 @@ class StateTests(unittest.TestCase):
                 self.state.on_plan(frame, points)
                 self.assertNotIn('plan', self.snapshot())
 
+    def test_teleop_ceilings_are_reported_so_the_web_app_never_guesses(self):
+        """FE sliders must offer what the Gateway admits, so the ceiling travels with telemetry."""
+        with patch.dict('os.environ', {}, clear=True):
+            value = self.snapshot()
+        self.assertEqual(value['teleop'], dict(maxLinearSpeed=0.2, maxAngularSpeed=0.5))
+
+    def test_reported_ceiling_follows_the_opt_in_profile_and_never_the_mechanical_one(self):
+        for raw, expected in (('0.30', 0.3), ('0.05', 0.05), ('0.50', 0.5)):
+            with patch.dict('os.environ', {'HSMIBOT_MAX_LINEAR_SPEED': raw}, clear=True):
+                self.assertEqual(self.snapshot()['teleop']['maxLinearSpeed'], expected)
+        # Angular is fixed, so a turn never depends on which linear profile is in force.
+        with patch.dict('os.environ', {'HSMIBOT_MAX_LINEAR_SPEED': '0.30'}, clear=True):
+            self.assertEqual(self.snapshot()['teleop']['maxAngularSpeed'], 0.5)
+
+    def test_an_unusable_ceiling_reports_zero_rather_than_a_speed_nobody_configured(self):
+        for raw in ('0.6', '0.04', 'fast', 'nan', ''):
+            with patch.dict('os.environ', {'HSMIBOT_MAX_LINEAR_SPEED': raw}, clear=True):
+                self.assertEqual(self.snapshot()['teleop']['maxLinearSpeed'], 0.0,
+                                 'unusable %r must refuse Teleop, not fall back to a default' % raw)
+
+    def test_the_reported_ceiling_is_the_one_the_gateway_enforces(self):
+        """One rule: telemetry cannot advertise a speed the Gateway would reject."""
+        from robot_mqtt_gateway import full_protocol
+        for raw in ('0.30', '0.20', '0.6', 'fast'):
+            with patch.dict('os.environ', {'HSMIBOT_MAX_LINEAR_SPEED': raw}, clear=True):
+                self.assertEqual(self.snapshot()['teleop']['maxLinearSpeed'],
+                                 round(full_protocol.max_linear_speed(), 3))
+
     def test_plan_matches_the_optional_schema_property(self):
         branch = next(b for b in SCHEMA['oneOf'] if b['properties']['type'].get('const') == 'TELEMETRY')
         self.assertNotIn('plan', branch['required'])

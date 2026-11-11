@@ -96,12 +96,9 @@ class FullRos:
         self.teleop_expiry = self.teleop_deadline = 0.0
         self.teleop_lease = -1
         self.teleop_epoch = 0
-        try:
-            self.max_linear_speed = float(os.environ.get('HSMIBOT_MAX_LINEAR_SPEED', '0.20'))
-        except ValueError:
-            self.max_linear_speed = 0.0
-        if not 0.05 <= self.max_linear_speed <= 0.5:
-            self.max_linear_speed = 0.0
+        # Same rule as the motor bridge and telemetry, so the ceiling the robot enforces is the
+        # ceiling it reports: 0.0 refuses Teleop instead of quietly driving at some other speed.
+        self.max_linear_speed = full_protocol.max_linear_speed()
         self.subscription = node.create_subscription(string_type, '/full/motor_status', self._status, 1)
         # WAIT and the non-motion effects never touch the motor lease or the Nav2 execution.
         self.local = self.local_started = self.effect_result = None
