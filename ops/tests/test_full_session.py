@@ -79,7 +79,9 @@ def healthy_runtime(confirmed=False, execution=None):
 class FakeHost:
     """Docker CLI double: containers, one ROS container process table and canned in-container probes."""
 
-    def __init__(self, ros_state='running'):
+    def __init__(self, ros_state='running', mode_path=None):
+        # When given, the unit picks its launch by reading this file, exactly as mode_launch() does.
+        self.mode_path = Path(mode_path) if mode_path else None
         self.containers = {fs.CONTAINER: dict(id=ROS_ID, state=ros_state),
                            fs.GATEWAY: dict(id=GW_ID, state='exited'), fs.TELEMETRY: dict(id=TM_ID, state='exited')}
         self.procs = [proc(1, ['sleep', 'infinity']), proc(7, ['bash'])] if ros_state == 'running' else []
@@ -117,6 +119,9 @@ class FakeHost:
         self.service_start_rc, self.mode_unit_rc = 0, 0
         self.unit_stop_clears_launch = False
         self.launch_pgid = None
+        # /tmp/hsmibot-full-launch.pid inside the container, written by the unit's ExecStart wrapper.
+        self.launch_pid_file = None
+        self.pid_file_unreadable = False
         self.calls, self.next_pid, self.start_script_rc = [], 100, 0
         self.stubborn, self.unstoppable, self.fail_processes = set(), set(), 0
         self.setsid, self.ps_fails, self.logs_fail, self.after_launch = True, False, False, None
@@ -128,11 +133,23 @@ class FakeHost:
                             for name in self.containers}
         self.start_inspect_fail = False
 
+    def current_mode(self):
+        """The mode the unit would read now: the file wins, so a reset by robot-up is seen."""
+        if self.mode_path is None:
+            return self.mode
+        if not self.mode_path.is_file() or self.mode_path.is_symlink():
+            return 'NAVIGATION'
+        text = self.mode_path.read_text(errors='replace')[:16].strip()
+        return text if text in ('NAVIGATION', 'MAPPING') else 'NAVIGATION'
+
     def spawn_launch(self, launch_argv=None):
         """What hsmibot-robot.service's ExecStart produces inside the ROS container.
 
         `setsid --wait` in ops/bringup/hsmibot-launch.sh is why the launch leads its own process
-        group, which is what robot-down's group cleanup depends on."""
+        group, which is what robot-down's group cleanup depends on. The launch file follows the mode
+        file, exactly as the unit's own mode_launch() does."""
+        if launch_argv is None and self.current_mode() == 'MAPPING':
+            launch_argv = MAPPING_LAUNCH_ARGV
         leader = self.next_pid
         self.next_pid += 10
         self.launch_pgid = leader if self.setsid else 7
@@ -148,6 +165,9 @@ class FakeHost:
                                    pgid=group, ppid=leader))
         if self.after_launch:
             self.after_launch(self)
+        if not self.wrapper_only:
+            # The unit's wrapper records the pid it started, before exec'ing ros2 launch.
+            self.launch_pid_file = leader
 
     def by_id(self, ident):
         for name, item in self.containers.items():
@@ -187,6 +207,7 @@ class FakeHost:
             # `systemctl stop` is the real stop; the session still verifies absence afterwards, so by
             # default the processes survive here and that backstop is what the Down tests exercise.
             self.systemd = 'inactive'
+            self.launch_pid_file = None  # ExecStop removes the pid file
             if self.unit_stop_clears_launch:
                 self.procs = [row for row in self.procs if row['pgid'] != self.launch_pgid]
             return 0, '', ''
@@ -233,6 +254,11 @@ class FakeHost:
         if '-d' in argv:
             # Nothing starts the launch with `docker exec -d` any more: the unit owns it.
             raise AssertionError('unexpected detached docker exec: ' + ' '.join(argv))
+        if 'cat' in argv and fs.LAUNCH_PID in argv:
+            # /tmp/hsmibot-full-launch.pid: written by the unit's ExecStart, removed by its ExecStop.
+            if self.pid_file_unreadable or self.launch_pid_file is None:
+                return 1, '', 'cat: no such file'
+            return 0, '%s\n' % self.launch_pid_file, ''
         if 'kill' in argv:
             index = argv.index('kill')
             self.kill(argv[index + 1], [int(pid) for pid in argv[index + 2:]])
@@ -273,7 +299,8 @@ class FakeHost:
                 self.procs = [r for r in self.procs if r['pid'] != pid]
 
     def launch_leader(self):
-        return next((r for r in self.procs if r['argv'] == LAUNCH_ARGV), None)
+        """The running launch of either mode: after a switch the owned one is the MAPPING launch."""
+        return next((r for r in self.procs if r['argv'] in (LAUNCH_ARGV, MAPPING_LAUNCH_ARGV)), None)
 
 
 class FullSessionTestCase(unittest.TestCase):
@@ -312,10 +339,16 @@ class FullSessionTestCase(unittest.TestCase):
                 values[key] = value
         return values
 
-    def set_mode(self, mode):
+    def set_mode(self, mode, host=None):
         directory = self.tmp / 'mode'
         directory.mkdir(parents=True, exist_ok=True)
         (directory / 'mode').write_text(mode + '\n')
+        if host is not None:
+            host.mode = mode  # the unit reads the same file to pick its launch
+
+    def mode_file(self):
+        path = self.tmp / 'mode' / 'mode'
+        return path.read_text().strip() if path.exists() else None
 
     def up(self, host, approved=True, timeout=60, effects=None):
         return self.make(host, effects).up(approved, timeout)
@@ -814,7 +847,7 @@ class ModeSwitchAndRebootTests(FullSessionTestCase):
         path = self.tmp / 'state' / 'session.json'
         if path.exists():
             path.unlink()  # each scenario opens its own session
-        host = FakeHost()
+        host = FakeHost(mode_path=self.tmp / 'mode' / 'mode')
         self.assertEqual(self.up(host), 0)
         host.calls.clear()
         self.out = io.StringIO()
@@ -826,7 +859,7 @@ class ModeSwitchAndRebootTests(FullSessionTestCase):
         It never starts anything itself (ops/robot_ops/mode_manager.py `_switch`), which is exactly
         why the unit has to be the owner.
         """
-        self.set_mode(target)
+        self.set_mode(target, host)
         host.procs = [row for row in host.procs if row['pgid'] != host.launch_pgid]
         host.spawn_launch(MAPPING_LAUNCH_ARGV if target == 'MAPPING' else LAUNCH_ARGV)
 
@@ -879,6 +912,66 @@ class ModeSwitchAndRebootTests(FullSessionTestCase):
         session.reconcile_launch(self.record(), host.procs)
         self.assertEqual(self.record()['launch'], recorded, 'a reused pid is not this session\'s launch')
 
+    def test_a_launch_the_unit_did_not_start_is_never_adopted(self):
+        """The gap the circumstantial checks left: a launch started by hand inside the container.
+
+        The unit is up, the old launch is gone and this is the only one left, so every other condition
+        holds. Only the unit's own PID file distinguishes it, and without that match nothing is adopted
+        and nothing is signalled.
+        """
+        host = self.started()
+        recorded = self.record()['launch']
+        # The unit's launch is gone; something else started one and the unit never recorded it.
+        host.procs = [row for row in host.procs if row['pgid'] != host.launch_pgid]
+        host.spawn_launch()
+        host.launch_pid_file = recorded['pid']  # the unit still claims the launch it started
+        session = self.make(host)
+        session.reconcile_launch(self.record(), host.procs)
+        self.assertEqual(self.record()['launch'], recorded, 'a foreign launch is not this session\'s')
+        rows = {r['name']: r for r in self.status(host)['rows']}
+        self.assertNotEqual(rows['conflicts']['detail'], 'none', 'it is reported, not adopted')
+        # robot-down stops only what this session started and never signals the foreign launch, which
+        # keeps running. robot-status then reports it as unmanaged runtime rather than claiming success.
+        leader = host.launch_leader()['pid']
+        self.assertEqual(self.make(host).down(), 0)
+        self.assertFalse([c for c in host.calls if 'kill' in c], 'the foreign launch is never signalled')
+        self.assertTrue(any(row['pid'] == leader for row in host.procs), 'it is left running')
+        after = self.status(host)
+        self.assertEqual((after['state'], after['exit_code']), ('CONFLICT', 3))
+
+    def test_adoption_fails_closed_when_the_unit_cannot_prove_which_launch_it_started(self):
+        for name, break_proof in (
+            ('pid file unreadable', lambda h: setattr(h, 'pid_file_unreadable', True)),
+            ('pid file absent', lambda h: setattr(h, 'launch_pid_file', None)),
+        ):
+            with self.subTest(name):
+                host = self.started()
+                recorded = self.record()['launch']
+                self.mode_manager_switch(host, 'MAPPING')
+                break_proof(host)
+                self.make(host).reconcile_launch(self.record(), host.procs)
+                self.assertEqual(self.record()['launch'], recorded,
+                                 'no proof means no adoption, never a guess')
+
+    def test_a_proven_relaunch_is_adopted(self):
+        host = self.started()
+        before = self.record()['launch']['pid']
+        self.mode_manager_switch(host, 'MAPPING')
+        self.assertEqual(host.launch_pid_file, host.launch_leader()['pid'],
+                         'the unit recorded the launch it started')
+        self.make(host).reconcile_launch(self.record(), host.procs)
+        self.assertEqual(self.record()['launch']['pid'], host.launch_leader()['pid'])
+        self.assertNotEqual(self.record()['launch']['pid'], before)
+
+    def test_a_pid_file_naming_a_process_that_is_not_a_launch_is_not_proof(self):
+        host = self.started()
+        recorded = self.record()['launch']
+        self.mode_manager_switch(host, 'MAPPING')
+        # A stale or wrong claim must not be stretched onto whichever launch happens to be running.
+        host.launch_pid_file = 999999
+        self.make(host).reconcile_launch(self.record(), host.procs)
+        self.assertEqual(self.record()['launch'], recorded)
+
     def test_an_ambiguous_second_launch_is_never_adopted(self):
         host = self.started()
         recorded = self.record()['launch']
@@ -899,6 +992,84 @@ class ModeSwitchAndRebootTests(FullSessionTestCase):
         self.mode_manager_switch(host, 'MAPPING')
         self.make(host).reconcile_launch(json.loads(path.read_text()), host.procs)
         self.assertEqual(json.loads(path.read_text())['launch'], recorded)
+
+    def test_a_new_session_starts_in_navigation_even_after_a_mapping_session(self):
+        """The mode file is persistent, but robot-up waits for FULL Navigation readiness.
+
+        Left at MAPPING, the unit would relaunch slam_toolbox while robot-up waited for Nav2, so the
+        session would time out and roll back. A new session is a NAVIGATION session.
+        """
+        host = self.started()
+        self.mode_manager_switch(host, 'MAPPING')
+        self.assertEqual(self.make(host).down(), 0)
+        self.assertEqual(self.mode_file(), 'MAPPING', 'the Mode Manager owns this file; down leaves it')
+        host = self.started()           # a new robot-up, with MAPPING still recorded on disk
+        self.assertEqual(self.mode_file(), 'NAVIGATION')
+        self.assertEqual(self.status(host)['mode'], 'NAVIGATION')
+        self.assertEqual([fs.process_role(r['argv']) for r in self.make(host)._launch_processes()],
+                         ['launch:' + fs.LAUNCH_FILE])
+
+    def test_the_mode_reset_survives_a_reboot_that_left_mapping_recorded(self):
+        # A reboot clears /tmp (session, launch.env) but not /var/lib/hsmibot-mode/mode.
+        self.set_mode('MAPPING')
+        host = FakeHost(mode_path=self.tmp / 'mode' / 'mode')
+        self.assertEqual(self.up(host), 0)
+        self.assertEqual(self.mode_file(), 'NAVIGATION')
+        self.assertEqual([fs.process_role(r['argv']) for r in self.make(host)._launch_processes()],
+                         ['launch:' + fs.LAUNCH_FILE])
+
+    def test_the_reset_touches_only_the_mode_file(self):
+        """Mapping Studio data is the Mode Manager's; robot-up resets the mode and nothing else."""
+        self.set_mode('MAPPING')
+        directory = self.tmp / 'mode'
+        (directory / 'requests').mkdir(parents=True, exist_ok=True)
+        (directory / 'pending-maps').mkdir(parents=True, exist_ok=True)
+        keep = {
+            directory / 'status.json': '{"mode":"MAPPING","state":"ACTIVE"}',
+            directory / 'restarts.json': '[1.0]',
+            directory / 'processed.json': '{}',
+            directory / 'requests/a.json': '{"operation":"SAVE_MAP"}',
+            directory / 'pending-maps/home_1.pgm': 'unsaved map bytes',
+            directory / 'pending-maps/home_1.yaml': 'image: home_1.pgm',
+        }
+        for path, text in keep.items():
+            path.write_text(text)
+        host = FakeHost(mode_path=directory / 'mode')
+        self.assertEqual(self.up(host), 0)
+        self.assertEqual(self.mode_file(), 'NAVIGATION')
+        for path, text in keep.items():
+            self.assertTrue(path.exists(), '%s was removed' % path.name)
+            self.assertEqual(path.read_text(), text, '%s was rewritten' % path.name)
+
+    def test_a_mode_manager_already_running_is_a_duplicate_owner(self):
+        """It can stop the launch mid-bringup, so robot-up refuses rather than racing it."""
+        host = FakeHost()
+        host.mode_unit = 'active'
+        with self.assertRaisesRegex(fs.Refused, 'PREFLIGHT_FAILED'):
+            self.up(host)
+        self.assertIn('MODE_MANAGER_ACTIVE_WITHOUT_SESSION', self.out.getvalue())
+        self.assertEqual(host.mutations(), [])
+        self.assertIsNone(self.record())
+        self.assertEqual(self.mode_file(), None, 'a refused preflight changes nothing')
+
+    def test_an_unwritable_mode_file_blocks_instead_of_launching_the_wrong_mode(self):
+        self.set_mode('MAPPING')
+        path = self.tmp / 'mode' / 'mode'
+        path.chmod(0o444)
+        (self.tmp / 'mode').chmod(0o555)
+        self.addCleanup(lambda: (self.tmp / 'mode').chmod(0o755))
+        host = FakeHost(mode_path=path)
+        with self.assertRaisesRegex(fs.Refused, 'PREFLIGHT_FAILED'):
+            self.up(host)
+        self.assertIn('MODE_RESET_FAILED', self.out.getvalue())
+        self.assertEqual(host.mutations(), [], 'nothing starts in a mode readiness cannot verify')
+
+    def test_a_navigation_mode_file_is_left_exactly_as_it_is(self):
+        self.set_mode('NAVIGATION')
+        before = (self.tmp / 'mode' / 'mode').read_bytes()
+        host = FakeHost()
+        self.assertEqual(self.up(host), 0)
+        self.assertEqual((self.tmp / 'mode' / 'mode').read_bytes(), before)
 
     def test_after_a_reboot_nothing_runs_and_the_unit_cannot_start_itself(self):
         # A reboot clears /tmp: no session record and no launch.env, so there is nothing to relaunch.

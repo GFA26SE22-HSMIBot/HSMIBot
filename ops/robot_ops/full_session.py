@@ -700,6 +700,56 @@ class FullSession:
         code, _, err = self.run(('systemctl', verb, unit), timeout, None)
         return code, (err or '').strip()
 
+    def mode_resettable(self):
+        """Whether the mode file could be rewritten, without writing anything yet."""
+        directory, path = self.mode_dir, self.mode_dir / 'mode'
+        if not os.access(directory, os.W_OK | os.X_OK):
+            return False
+        return not path.exists() or (path.is_file() and not path.is_symlink() and os.access(path, os.W_OK))
+
+    def reset_mode(self):
+        """Start this session in NAVIGATION, whatever a previous mapping session left recorded.
+
+        Only the mode file is touched. status.json, restarts.json, processed.json, requests/ and
+        pending-maps/ belong to the Mode Manager: a map saved but not yet installed, or a request not yet
+        executed, must survive a robot-down, a reboot and this reset.
+        """
+        if self.mode() == 'NAVIGATION':
+            return
+        path = self.mode_dir / 'mode'
+        self.say('MODE_RESET: %s recorded MAPPING; this session starts in NAVIGATION' % path)
+        temp = self.mode_dir / 'mode.robot-up.tmp'
+        try:
+            descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+            with os.fdopen(descriptor, 'wb') as handle:
+                handle.write(b'NAVIGATION\n')
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp, path)
+        except OSError as error:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+            raise Failed('MODE_RESET_FAILED: %s (%s)' % (path, type(error).__name__))
+
+    def unit_launch_pid(self):
+        """The launch pid hsmibot-robot.service's own ExecStart recorded, or None.
+
+        Its wrapper writes `$$` into /tmp/hsmibot-full-launch.pid immediately before it execs
+        ros2 launch, and its ExecStop removes the file, so while the unit is up this file is the
+        unit's own claim about which process it started. Anything unreadable, non-numeric or out of
+        range returns None, which makes adoption fail closed.
+        """
+        code, out, _ = self.docker('exec', CONTAINER, 'cat', LAUNCH_PID, timeout=15)
+        if code != 0:
+            return None
+        text = (out or '').strip()
+        if not text.isdigit():
+            return None
+        value = int(text)
+        return value if 0 < value < 2 ** 31 else None
+
     def reconcile_launch(self, session, processes):
         """Adopt the launch the owning unit relaunched after a Mode Manager mode switch.
 
@@ -707,9 +757,18 @@ class FullSession:
         session record still names the old. Without this the session's own runtime would read as an
         unmanaged conflict and robot-down would refuse to stop it.
 
-        Only ever adopts under this session's own unit, which refuses to start without this session's
-        launch.env and which preflight proved was not already running: any launch under it is this
-        session's. Two launches stay ambiguous and remain a conflict, as before.
+        Adoption must *prove* the process belongs to this session's unit, not merely be consistent
+        with it: a launch started by hand inside the container would otherwise be adopted, and then
+        signalled, whenever it happened to be the only one while the unit was up. The proof is the
+        unit's own PID file; everything else here narrows what may be considered at all:
+
+        - this session started the unit (`launch_owner`), and the unit is up now;
+        - exactly one launch leads its own process group, so two launches stay an unresolved conflict;
+        - the candidate's pid differs from the recorded one, so pid reuse is never adopted;
+        - the candidate is the pid the unit recorded for the launch it started.
+
+        If that pid cannot be read, nothing is adopted: an unproven launch is left to be reported as a
+        conflict rather than signalled.
         """
         if session is None or session.get('launch_owner') != 'systemd' or processes is None:
             return
@@ -728,6 +787,8 @@ class FullSession:
             # with a different start time is pid reuse, which must never be adopted or signalled.
             if leaders[0]['pid'] == recorded['pid'] or leaders[0]['ticks'] < recorded['ticks']:
                 return
+        if self.unit_launch_pid() != leaders[0]['pid']:
+            return  # not the process the unit started, or no proof at all: fail closed
         session['launch'] = dict(pid=leaders[0]['pid'], ticks=leaders[0]['ticks'])
         self.save(session)
 
@@ -993,6 +1054,18 @@ class FullSession:
                             % (name, name))
         if self.systemd() in ('active', 'activating', 'reloading'):
             blockers.append('SYSTEMD_FULL_SERVICE_ACTIVE: ' + SYSTEMD_UNIT)
+        # The Mode Manager can stop the launch at any moment to switch mode. robot-up is what starts it,
+        # so one already running belongs to nobody and would race this bring-up.
+        if self.systemd(MODE_UNIT) in ('active', 'activating', 'reloading'):
+            blockers.append('MODE_MANAGER_ACTIVE_WITHOUT_SESSION: %s (stop it with its own owner, or '
+                            './scripts/robot-down if a previous session left it)' % MODE_UNIT)
+        # A new session is a NAVIGATION session: readiness waits for Nav2, which the MAPPING launch does
+        # not start. The reset itself happens after preflight passes, so a refusal changes nothing; here
+        # we only prove it will be possible.
+        if self.mode() != 'NAVIGATION' and not self.mode_resettable():
+            blockers.append('MODE_RESET_FAILED: %s records MAPPING and cannot be reset to NAVIGATION; '
+                            'readiness would wait for Nav2 the MAPPING launch never starts'
+                            % (self.mode_dir / 'mode'))
         stationary = self.stationary()
         if stationary == 'ACTIVE':
             blockers.append('ROBOT_STATIONARY_SESSION_ACTIVE: ./scripts/robot-stationary down')
@@ -1121,6 +1194,8 @@ class FullSession:
                 session['media_capture_enabled'] = self.media_capture_enabled
                 session['media_capture_storage'] = self.media_capture_storage
                 self.save(session)
+            # Before the unit starts: it reads the mode file to pick its launch file.
+            self.reset_mode()
             self._start_launch(session)
             local = self._wait_local(session, self.clock() + timeout)
             self._start_mode_manager(session)

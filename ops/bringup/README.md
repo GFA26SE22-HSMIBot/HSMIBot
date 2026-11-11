@@ -128,7 +128,9 @@ Every line is NO-GO unless it reads exactly as stated. Nothing here authorizes m
 | 9 | Robot physically at the measured START before `--approve-live` | confirmed by the operator, by eye |
 | 10 | `robot-down` then `robot-status` | `STOPPED`; both units `inactive`; launch gone |
 | 11 | Mode switch from FE, then `robot-status` | `mode` `MAPPING`, `conflicts` `none`, one launch only |
-| 12 | Clear path around the robot, operator at the STOP control | confirmed |
+| 12 | After a MAPPING session: `robot-down`, `robot-up`, `robot-status` | `mode` `NAVIGATION` (robot-up resets it), `conflicts` `none` |
+| 13 | `ls /var/lib/hsmibot-mode/{requests,pending-maps}` before and after that `robot-up` | unchanged; the reset touches only the `mode` file |
+| 14 | Clear path around the robot, operator at the STOP control | confirmed |
 
 `robot-up` now consumes one of `hsmibot-robot.service`'s `StartLimitBurst=5` starts per 600 s window, which
 it shares with the Mode Manager's switches (the Mode Manager already reserves one start for `robot-up` and
@@ -139,6 +141,27 @@ caps itself at 4). A tight `robot-down`/`robot-up` debugging loop can exhaust it
 systemctl reset-failed hsmibot-robot.service
 robot-up
 ```
+
+### A mapping session and the next bring-up
+
+`/var/lib/hsmibot-mode/mode` is persistent, but `robot-up` waits for FULL Navigation readiness, which the
+MAPPING launch cannot satisfy (no `amcl`/`map_server`/`controller_server`). `robot-up` therefore resets the
+mode to `NAVIGATION` and starts a navigation session; switch to MAPPING again from the FE afterwards.
+
+The reset rewrites **only** `mode`. A map saved but not yet installed (`pending-maps/`) or a request not yet
+executed (`requests/`), and `status.json` / `restarts.json` / `processed.json`, are the Mode Manager's and
+survive `robot-down`, a reboot and the reset. Verify once after a mapping session:
+
+```bash
+ls -l /var/lib/hsmibot-mode /var/lib/hsmibot-mode/requests /var/lib/hsmibot-mode/pending-maps  # before
+robot-down && robot-up && robot-status      # 'mode' row expects NAVIGATION
+ls -l /var/lib/hsmibot-mode /var/lib/hsmibot-mode/requests /var/lib/hsmibot-mode/pending-maps  # unchanged
+```
+
+If preflight reports `MODE_RESET_FAILED`, the mode file records MAPPING and cannot be rewritten — fix its
+ownership/permissions (`hsmibot:hsmibot 0644`, directory `0755`) rather than starting the robot in a mode
+readiness cannot verify. If it reports `MODE_MANAGER_ACTIVE_WITHOUT_SESSION`, a Mode Manager is running that
+no session owns; `robot-down` clears one left by a previous session.
 
 NO-GO if `robot-status` reports `CONFLICT`, `UNVERIFIED`, two launches, `launch_owner` `WARN` while the unit is
 `active`, or `SYSTEMD_FULL_SERVICE_ACTIVE` at preflight: that is a second owner, and nothing may be started on

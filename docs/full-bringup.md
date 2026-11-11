@@ -84,9 +84,45 @@ capabilities the attended preflight approved.
 `systemctl stop` is an explicit stop, so `Restart=always` does **not** bring the unit back after
 `robot-down` — only an exit the operator did not ask for (the Mode Manager's switch) is restarted.
 
-After a switch the launch has a new PID. `robot-status` and `robot-down` adopt it, but only under this
-session's own unit and only when the new PID differs from the recorded one: the same PID with a different
-start time is PID reuse and is never adopted or signalled, and two launches stay an unresolved conflict.
+### A new session is a NAVIGATION session
+
+`$HSMIBOT_MODE_DIR/mode` is persistent: `robot-down` and a reboot leave it exactly as the Mode Manager
+last wrote it. But `robot-up` waits for FULL Navigation readiness, and `hsmibot_mapping.launch.py` starts
+slam_toolbox and the standalone safety chain — not `map_server`, `amcl`, `controller_server` or the rest of
+`NAV2`. Left at `MAPPING`, a new `robot-up` would relaunch mapping while waiting for Nav2, time out and roll
+back.
+
+So `robot-up` resets the mode to `NAVIGATION` before starting the unit, and **only** the mode file.
+`status.json`, `restarts.json`, `processed.json`, `requests/` and `pending-maps/` belong to the Mode
+Manager: a map saved but not yet installed, or a request not yet executed, survives `robot-down`, a reboot
+and this reset. Preflight refuses (`MODE_RESET_FAILED`) when the file records `MAPPING` and cannot be
+rewritten, rather than starting in a mode readiness cannot verify; a refused preflight changes nothing.
+
+To map again, switch to MAPPING from the FE after the session is up. A switch mid-session is unaffected:
+this reset only applies to opening a new session.
+
+An `hsmibot-mode-manager.service` that is already active when `robot-up` runs is also a duplicate owner
+(`MODE_MANAGER_ACTIVE_WITHOUT_SESSION`): it could stop the launch to switch mode in the middle of the
+bring-up, and `robot-up` is what starts it.
+
+### Adopting the relaunched launch
+
+After a switch the launch has a new PID. `robot-status` and `robot-down` adopt it, but adoption has to
+*prove* the process is the unit's, not merely be consistent with it — otherwise a launch started by hand
+inside the container would be adopted, and later signalled, whenever it happened to be the only one while
+the unit was up. The proof is the unit's own PID file: its ExecStart wrapper writes the launch PID to
+`/tmp/hsmibot-full-launch.pid` immediately before `exec ros2 launch`, and its ExecStop removes it.
+
+All of these must hold:
+
+- this session started the unit, and the unit is up now;
+- exactly one launch leads its own process group (two stay an unresolved conflict);
+- the candidate's PID differs from the recorded one, so PID reuse is never adopted;
+- the candidate is the PID the unit recorded.
+
+If that PID cannot be read, nothing is adopted: an unproven launch is reported as a conflict and never
+signalled. `robot-down` then stops only what this session started and leaves the foreign launch running,
+which `robot-status` reports as `CONFLICT`.
 
 An `hsmibot-robot.service` that is already active when `robot-up` runs is a **duplicate owner**
 (`SYSTEMD_FULL_SERVICE_ACTIVE`) and preflight refuses; nothing is started on top of it.
