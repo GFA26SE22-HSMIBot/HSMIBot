@@ -157,7 +157,8 @@ def main(args=None):
 
     node.create_subscription(LaserScan, '/scan_raw',
                              lambda msg: scan.observe(msg, time.monotonic()), qos_profile_sensor_data)
-    node.create_subscription(String, '/full/execution_lease', lease, 1)
+    # Deeper than one so a release ('{}') is not overwritten by the next lease before this callback runs.
+    node.create_subscription(String, '/full/execution_lease', lease, 10)
     node.create_subscription(Twist, '/full/cmd_vel_safe', velocity, 1)
     node.create_timer(0.05, tick)
     try:
