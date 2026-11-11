@@ -57,4 +57,4 @@ systemctl disable hsmibot-robot.service hsmibot-mode-manager.service >/dev/null 
 echo "installed: hsmibot-robot.service and hsmibot-mode-manager.service (DISABLED; no boot start)"
 echo "           robot-up / robot-down / robot-status in /usr/local/bin own both units"
 echo "mode dir: $MODE_DIR (no mode file = NAVIGATION, exactly as before)"
-echo "next: ops/bringup/hsmibot-containers.sh create   # Gateway + telemetry, restart unless-stopped"
+echo "next: ops/bringup/hsmibot-containers.sh create   # Gateway + telemetry, restart no (manual bringup)"

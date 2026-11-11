@@ -208,9 +208,27 @@ exits 2; rerun after inspection. Without a record nothing is stopped; unmanaged 
 listed (or the state is UNVERIFIED when Docker/process evidence fails) and the exit code is 2. Journal, map,
 START, logs and secrets are never deleted.
 
-After a Pi reboot the record is gone (it lives in `/tmp`) and Docker restarts the Gateway/telemetry
-(`restart unless-stopped`) without the ROS stack; `robot-up` then reports them as unmanaged. Stop them with
-`docker stop hsmibot-full-gateway hsmibot-robot-telemetry` first. Docker Auto-Boot must settle this policy.
+After a Pi reboot the record is gone (it lives in `/tmp`) and nothing comes back on its own: the Gateway and
+telemetry containers are created `--restart no`, so Docker does not restart them, and neither systemd unit is
+enabled. An unexpected reboot therefore leaves the Robot disconnected from the Broker rather than connected
+with no ROS stack behind it. `robot-up` is the only way back up. A container left running by something else is
+still reported as unmanaged (`UNMANAGED_CONTAINER_RUNNING`); stop it with
+`docker stop hsmibot-full-gateway hsmibot-robot-telemetry` first.
+
+The Broker (`ops/mqtt/broker/compose.yaml`) and the Face AI container keep their own restart policies; this
+applies only to the Gateway/telemetry pair that `robot-up` and `robot-down` own.
+
+### Cleanup is fail-closed about the units
+
+`robot-down` stops the Mode Manager, then the launch owner, then verifies the final state of **both** by
+reading `systemctl is-active` back — the stop command's exit status is not taken as proof. A unit still
+`active`, `activating`, `reloading` or `deactivating`, or a query that times out, means `CLEANUP_INCOMPLETE`:
+the session record is kept so `robot-down` can be retried, and nothing reports STOPPED. `inactive` and
+`failed` are both proof that it is not running.
+
+A failed Mode Manager stop never short-circuits the rest: the Gateway, telemetry, the launch owner and the
+launch group are still stopped and verified. Stopping the owned ROS container is never accepted as proof that
+a host systemd unit went down.
 
 ## First live run on the Pi (operator; not executed offline)
 

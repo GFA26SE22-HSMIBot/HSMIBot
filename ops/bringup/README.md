@@ -4,8 +4,8 @@ Power on → the robot starts everything and waits, stationary, for Backend Miss
 
 | Piece | How it starts | On failure |
 | --- | --- | --- |
-| ROS container, device aliases, `hsmibot_full.launch.py` (sensors, camera + Vision Worker, Nav2 with AMCL seeded at START, RRC, motor bridge, effects agent) | `hsmibot-robot.service` (systemd, enabled) | RRC/bridge exit → whole launch stops → systemd restarts it (10 s, max 5 per 10 min) |
-| FULL Gateway `hsmibot-full-gateway`, telemetry `hsmibot-robot-telemetry` | Docker `--restart unless-stopped` | Docker restarts them; they wait for the ROS graph |
+| ROS container, device aliases, `hsmibot_full.launch.py` (sensors, camera + Vision Worker, Nav2 with AMCL seeded at START, RRC, motor bridge, effects agent) | `hsmibot-robot.service` (systemd, **disabled**; started by `robot-up`) | RRC/bridge exit → whole launch stops → systemd restarts it (10 s, max 5 per 10 min), which is also how a mode switch relaunches |
+| FULL Gateway `hsmibot-full-gateway`, telemetry `hsmibot-robot-telemetry` | Docker `--restart no`; `robot-up` starts them, `robot-down` stops them | Nothing restarts them: a reboot leaves them down, like the units |
 
 The official (default) map is **`map_apartment_20261104`**, pinned by `active-map.json` and its YAML/image hashes;
 FULL follows whatever map that registry pins, which changes only through the Mapping Studio Apply Map / Rollback
@@ -55,7 +55,7 @@ cd /home/hsmibot/GFA26SE22-HSMIBot
 sudo ops/bringup/install.sh --user hsmibot
 # v2 configs (no secrets in git): /etc/hsmibot-full/{gateway.full.json,fastdds-udp-only.xml,robot-password}
 #                                 /etc/hsmibot-telemetry/{telemetry.json,password}
-ops/bringup/hsmibot-containers.sh create            # Gateway + telemetry, restart unless-stopped, v2 journal
+ops/bringup/hsmibot-containers.sh create            # Gateway + telemetry, restart no, v2 journal
 robot-up && sleep 45 && robot-status
 ```
 
@@ -96,7 +96,7 @@ update once `robot-status` is `STOPPED`. Never delete `/var/lib/hsmibot-v2/journ
 ## Updating the Gateway / telemetry to a new image
 
 Both containers are recreated from the image named by `HSMIBOT_GATEWAY_IMAGE` in
-`/etc/hsmibot-full/bringup.env`. They are `restart unless-stopped`, and `create` refuses while they run, so
+`/etc/hsmibot-full/bringup.env`. They are `restart no`, and `create` refuses while they run, so
 the session must be down first.
 
 ```bash
@@ -130,7 +130,9 @@ Every line is NO-GO unless it reads exactly as stated. Nothing here authorizes m
 | 11 | Mode switch from FE, then `robot-status` | `mode` `MAPPING`, `conflicts` `none`, one launch only |
 | 12 | After a MAPPING session: `robot-down`, `robot-up`, `robot-status` | `mode` `NAVIGATION` (robot-up resets it), `conflicts` `none` |
 | 13 | `ls /var/lib/hsmibot-mode/{requests,pending-maps}` before and after that `robot-up` | unchanged; the reset touches only the `mode` file |
-| 14 | Clear path around the robot, operator at the STOP control | confirmed |
+| 14 | `docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' hsmibot-full-gateway hsmibot-robot-telemetry` | `no` for both |
+| 15 | After `robot-down`: `systemctl is-active hsmibot-robot.service hsmibot-mode-manager.service` | `inactive` (or `failed`) for both; `robot-down` exited 0 |
+| 16 | Clear path around the robot, operator at the STOP control | confirmed |
 
 `robot-up` now consumes one of `hsmibot-robot.service`'s `StartLimitBurst=5` starts per 600 s window, which
 it shares with the Mode Manager's switches (the Mode Manager already reserves one start for `robot-up` and

@@ -322,12 +322,29 @@ class HostScriptTests(unittest.TestCase):
         self.assertNotIn('authority_review_file', example)
         self.assertEqual(example['profile'], 'full_navigation')
 
-    def test_containers_restart_unless_stopped_with_a_new_v2_journal(self):
+    def test_containers_never_restart_themselves_and_use_a_new_v2_journal(self):
         text = (BRINGUP / 'hsmibot-containers.sh').read_text()
-        self.assertIn('--restart unless-stopped', text)
+        # Manual bring-up: robot-up starts these and robot-down stops them, so an unexpected reboot
+        # must not reconnect the Robot to the Broker with no ROS stack behind it. Both systemd units
+        # are disabled for the same reason.
+        self.assertIn('--restart no', text)
+        for policy in ('unless-stopped', 'always', 'on-failure'):
+            self.assertNotIn('--restart ' + policy, text)
+        # One policy for both containers: they are created from the same hardened argument list, so
+        # the flag is set exactly once in code (comments aside) and both creates reuse it.
+        code = [line for line in text.splitlines() if not line.lstrip().startswith('#')]
+        self.assertEqual(sum(line.count('--restart') for line in code), 1)
+        self.assertTrue(any(line.startswith('HARDENED=(--restart no ') for line in code))
+        self.assertIn('"${HARDENED[@]}"', text)
+        self.assertEqual(text.count('"${HARDENED[@]}"'), 2, 'gateway and telemetry')
         self.assertIn('--cap-drop ALL', text)
         self.assertIn('/var/lib/hsmibot-v2/journal', (BRINGUP / 'common.sh').read_text())
         self.assertNotIn('hsmibot-c8', (BRINGUP / 'common.sh').read_text() + (BRINGUP / 'bringup.env.example').read_text())
+
+    def test_the_broker_and_face_ai_keep_their_own_restart_policies(self):
+        """Only the Gateway/telemetry pair changed; nothing else was swept along with it."""
+        self.assertIn('restart: unless-stopped', (ROOT / 'ops/mqtt/broker/compose.yaml').read_text())
+        self.assertIn('unless-stopped', (BRINGUP / 'FACE-AI.md').read_text())
 
     def run_status(self, rows, register=True):
         """The real hsmibot-status.sh with fake docker/systemctl and a temporary checkout; nothing runs."""

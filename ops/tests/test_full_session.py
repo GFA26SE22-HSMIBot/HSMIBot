@@ -117,6 +117,10 @@ class FakeHost:
         # hsmibot-robot.service owns the ROS launch; robot-up starts it, robot-down stops it.
         self.mode_unit, self.mode = 'inactive', None
         self.service_start_rc, self.mode_unit_rc = 0, 0
+        # Stop outcomes: a non-zero rc is a failed/timed-out `systemctl stop`; the *_after_stop states
+        # are what `is-active` then reports, so a unit can refuse to go down.
+        self.service_stop_rc, self.mode_unit_stop_rc = 0, 0
+        self.systemd_after_stop, self.mode_unit_after_stop = 'inactive', 'inactive'
         self.unit_stop_clears_launch = False
         self.launch_pgid = None
         # /tmp/hsmibot-full-launch.pid inside the container, written by the unit's ExecStart wrapper.
@@ -195,8 +199,11 @@ class FakeHost:
                     if self.mode_unit_rc:
                         return self.mode_unit_rc, '', 'mode manager start failed'
                     self.mode_unit = 'active'
-                else:
-                    self.mode_unit = 'inactive'
+                    return 0, '', ''
+                if self.mode_unit_stop_rc:
+                    # A failed or timed-out stop leaves the unit where it was.
+                    return self.mode_unit_stop_rc, '', 'mode manager stop failed'
+                self.mode_unit = self.mode_unit_after_stop
                 return 0, '', ''
             if verb == 'start':
                 if self.service_start_rc:
@@ -206,7 +213,9 @@ class FakeHost:
                 return 0, '', ''
             # `systemctl stop` is the real stop; the session still verifies absence afterwards, so by
             # default the processes survive here and that backstop is what the Down tests exercise.
-            self.systemd = 'inactive'
+            if self.service_stop_rc:
+                return self.service_stop_rc, '', 'service stop failed'
+            self.systemd = self.systemd_after_stop
             self.launch_pid_file = None  # ExecStop removes the pid file
             if self.unit_stop_clears_launch:
                 self.procs = [row for row in self.procs if row['pgid'] != self.launch_pgid]
@@ -1959,6 +1968,9 @@ class RegisteredMapAndReadinessTests(FullSessionTestCase):
 
 class DownTests(FullSessionTestCase):
     def started(self, **kwargs):
+        path = self.tmp / 'state' / 'session.json'
+        if path.exists():
+            path.unlink()  # a scenario that deliberately keeps its record must not block the next one
         host = FakeHost(**kwargs)
         self.assertEqual(self.up(host), 0)
         host.calls.clear()
@@ -1989,6 +2001,83 @@ class DownTests(FullSessionTestCase):
         self.assertEqual(host.containers[fs.CONTAINER]['state'], 'running')
         self.assertEqual([r['pid'] for r in host.procs], [1, 7])
         self.assertIsNone(self.record())
+
+    def test_a_mode_manager_that_will_not_stop_keeps_the_session_for_retry(self):
+        host = self.started()
+        host.mode_unit_stop_rc = 1          # `systemctl stop` fails and the unit stays active
+        self.assertEqual(self.down(host), 2)
+        self.assertIn('MODE_MANAGER_STOP_FAILED', self.out.getvalue())
+        self.assertIn('is still active', self.out.getvalue())
+        self.assertIn('CLEANUP_INCOMPLETE', self.out.getvalue())
+        self.assertNotIn('ROBOT_DOWN', self.out.getvalue())
+        self.assertIsNotNone(self.record(), 'the record is kept so robot-down can be retried')
+        # The rest of the cleanup still happened: Gateway, telemetry, the launch owner and the launch.
+        mutations = host.mutations()
+        self.assertEqual(mutations[0], ('docker', 'stop', '-t', '15', GW_ID))
+        self.assertEqual(mutations[1], ('docker', 'stop', '-t', '15', TM_ID))
+        self.assertIn(('systemctl', 'stop', fs.SYSTEMD_UNIT), mutations)
+        self.assertEqual(host.systemd, 'inactive')
+        self.assertFalse(host.launch_leader(), 'the launch is still stopped')
+
+    def test_a_retry_after_a_failed_mode_manager_stop_completes(self):
+        host = self.started()
+        host.mode_unit_stop_rc = 1
+        self.assertEqual(self.down(host), 2)
+        self.assertIsNotNone(self.record())
+        host.mode_unit_stop_rc = 0          # the operator cleared whatever blocked it
+        self.out = io.StringIO()
+        self.assertEqual(self.down(host), 0)
+        self.assertIn('ROBOT_DOWN', self.out.getvalue())
+        self.assertEqual(host.mode_unit, 'inactive')
+        self.assertIsNone(self.record())
+
+    def test_a_stop_that_returns_zero_but_leaves_the_unit_active_is_not_success(self):
+        """Exit status is not proof: the final state of both units is read back."""
+        for name, change in (
+            ('mode manager', lambda h: setattr(h, 'mode_unit_after_stop', 'active')),
+            ('launch owner', lambda h: setattr(h, 'systemd_after_stop', 'active')),
+        ):
+            with self.subTest(name):
+                host = self.started()
+                change(host)
+                self.out = io.StringIO()
+                self.assertEqual(self.down(host), 2)
+                self.assertIn('is still active', self.out.getvalue())
+                self.assertIn('CLEANUP_INCOMPLETE', self.out.getvalue())
+                self.assertIsNotNone(self.record())
+
+    def test_a_unit_still_deactivating_or_unverifiable_is_not_proof_of_a_stop(self):
+        for state in ('deactivating', 'activating', 'reloading', 'something-else'):
+            with self.subTest(state):
+                host = self.started()
+                host.mode_unit_after_stop = state
+                self.out = io.StringIO()
+                self.assertEqual(self.down(host), 2)
+                self.assertIsNotNone(self.record())
+        # A timed-out `systemctl is-active` is likewise never proof.
+        host = self.started()
+        host.mode_unit_stop_rc = 1
+        host.systemd = 'TIMEOUT'
+        self.out = io.StringIO()
+        self.assertEqual(self.down(host), 2)
+        self.assertIsNotNone(self.record())
+
+    def test_a_stopped_unit_that_reports_failed_is_still_stopped(self):
+        # `failed` means it is not running, which is all cleanup needs to prove.
+        host = self.started()
+        host.mode_unit_after_stop = 'failed'
+        host.systemd_after_stop = 'failed'
+        self.assertEqual(self.down(host), 0)
+        self.assertIsNone(self.record())
+
+    def test_the_owned_ros_container_never_stands_in_as_proof_a_unit_stopped(self):
+        """Stopping a container says nothing about a host systemd unit."""
+        host = self.started(ros_state='exited')     # this session owns the ROS container
+        host.mode_unit_after_stop = 'active'
+        self.assertEqual(self.down(host), 2)
+        self.assertEqual(host.containers[fs.CONTAINER]['state'], 'exited', 'the container was stopped')
+        self.assertIn('CLEANUP_INCOMPLETE', self.out.getvalue())
+        self.assertIsNotNone(self.record())
 
     def test_owned_container_is_stopped_last(self):
         host = self.started(ros_state='exited')

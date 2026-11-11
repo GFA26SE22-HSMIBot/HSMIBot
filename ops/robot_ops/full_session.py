@@ -46,6 +46,9 @@ SESSION_ENV_NAME = 'launch.env'
 # Mode Manager state, written only by it (docs/contracts/mapping-studio-v1.md section 1). Read-only here.
 MODE_DIR = Path(os.environ.get('HSMIBOT_MODE_DIR') or '/var/lib/hsmibot-mode')
 MODES = ('NAVIGATION', 'MAPPING')
+# `systemctl is-active` states that prove a unit is not running. Anything else, including a timed-out
+# query or a transitional state, is not proof and keeps cleanup incomplete.
+STOPPED_UNIT_STATES = ('inactive', 'failed', 'unknown', 'dead')
 # Repository default registry entry only. robot-up uses whatever map active-map.json registers once its
 # YAML/image hashes verify (active_map.inspect, multi-map-v1 section 4); it never takes a map path argument.
 EXPECTED_MAP = 'map_apartment_20261104.yaml'
@@ -1330,8 +1333,22 @@ class FullSession:
             self.say('  waiting: ' + ', '.join(result['failing']['core'] + result['failing']['extra']))
             self.sleep(POLL_SECONDS)
 
+    def unit_stopped(self, unit):
+        """True only when this unit is *proven* not to be running.
+
+        A timed-out or unreadable query, a transitional state, or anything unexpected is not proof, so
+        cleanup reports CLEANUP_INCOMPLETE and keeps the session record instead of claiming STOPPED."""
+        state = self.systemd(unit)
+        if state is None:
+            return True  # no systemd on this host: the unit cannot be running
+        return state in STOPPED_UNIT_STATES
+
     def _stop_units(self, session):
-        """Stop the units this session started, Mode Manager first so no switch races the shutdown.
+        """Stop the units this session started and prove both are down; True only when proven.
+
+        Mode Manager first, so no mode switch races the shutdown. A failed stop never short-circuits
+        the rest of the cleanup: the launch owner is still stopped and the launch still verified, and
+        the final state of both units is read back whatever the stop commands returned.
 
         Also removes launch.env, so nothing can relaunch the service without a new robot-up."""
         if session.get('mode_manager_requested'):
@@ -1348,6 +1365,14 @@ class FullSession:
             self.launch_env.unlink()
         except OSError:
             pass
+        # Verified after both stops, so one failure still leaves the other attempted and reported.
+        clean = True
+        for requested, unit in ((session.get('mode_manager_requested'), MODE_UNIT),
+                                (session.get('launch_owner') == 'systemd', SYSTEMD_UNIT)):
+            if requested and not self.unit_stopped(unit):
+                self.say('  %s is still %s; cleanup is not complete' % (unit, self.systemd(unit)))
+                clean = False
+        return clean
 
     def _start_mode_manager(self, session):
         """Start the Mode Manager so Backend/FE can switch NAVIGATION <-> MAPPING in this session.
@@ -1508,6 +1533,10 @@ class FullSession:
         for name in (GATEWAY, TELEMETRY):
             if name in session['containers']:
                 clean = self._stop_container(name, session['containers'][name], 15) and clean
+        # `systemctl stop` is an explicit stop, so Restart=always does not relaunch after it, which is
+        # what separates robot-down from a mode switch. Its result is kept separate from the container
+        # and process results below: stopping a container cannot prove a host unit is down.
+        units_clean = self._stop_units(session)
         launch_clean = self._stop_launch(session)
         ros = session['ros_container']
         if ros['started_by_session']:
@@ -1515,11 +1544,11 @@ class FullSession:
             # A verified-stopped container holds no processes, even when the scan had failed.
             launch_clean = launch_clean or container_clean
             clean = container_clean and clean
-        if launch_clean and clean:
+        if launch_clean and clean and units_clean:
             ai = session.get('face_ai')
             if ai and ai['started_by_session']:
                 clean = self._stop_container(ai['config']['container'], ai['id'], 15) and clean
-        return launch_clean and clean
+        return launch_clean and clean and units_clean
 
     def ai_status(self, session, inventory):
         try:
@@ -1577,14 +1606,10 @@ class FullSession:
         return True
 
     def _stop_launch(self, session):
+        """Verify the launch group is gone. The unit stop itself is stop_session's, so that its result
+        is never masked by the owned ROS container being stopped."""
         if not session['launch_requested']:
-            self._stop_units(session)
             return True
-        # The unit owns the launch, so stopping it is the stop. `systemctl stop` is an explicit stop:
-        # Restart=always does not relaunch after it, which is what separates robot-down from a mode
-        # switch (where the launch exits on its own and systemd is meant to bring it back).
-        # Everything below still runs as the backstop that proves absence, exactly as before.
-        self._stop_units(session)
         try:
             ros = self.inventory().get(CONTAINER)
         except Refused:
