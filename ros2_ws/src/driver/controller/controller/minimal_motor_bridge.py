@@ -132,7 +132,7 @@ def main(args=None):
         try:
             graph_ready, reason = readiness()
             if not graph_ready:
-                gate.disarm(fault=gate.execution is not None, reason=reason)
+                gate.not_ready(reason)
                 return
             gate.lease(json.loads(msg.data))
         except (ValueError, TypeError, KeyError, OverflowError):
@@ -141,7 +141,7 @@ def main(args=None):
     def velocity(msg):
         graph_ready, reason = readiness()
         if not graph_ready:
-            gate.disarm(fault=gate.execution is not None, reason=reason)
+            gate.not_ready(reason)
             return
         gate.velocity(msg.linear.x, msg.linear.y, msg.angular.z,
                       (msg.linear.z, msg.angular.x, msg.angular.y))
@@ -149,7 +149,7 @@ def main(args=None):
     def tick():
         graph_ready, reason = readiness()
         if not graph_ready:
-            gate.disarm(fault=gate.execution is not None, reason=reason)
+            gate.not_ready(reason)
         gate.tick()
         status.publish(String(data=json.dumps(dict(deadline=time.monotonic() + 0.3,
             execution=gate.execution, faulted=gate.faulted, graph_ready=graph_ready,

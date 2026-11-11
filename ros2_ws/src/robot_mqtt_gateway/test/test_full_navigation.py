@@ -277,12 +277,26 @@ class GateTests(unittest.TestCase):
         self.assertEqual(faults, ['SCAN_STAMP_STALE age=0.410s limit=0.350s'])
 
     def test_readiness_loss_faults_only_an_active_execution(self):
-        self.gate.disarm(fault=self.gate.execution is not None, reason='SCAN_RECEIVE_STALE')
+        self.gate.not_ready('SCAN_RECEIVE_STALE')
         self.assertFalse(self.gate.faulted)
         self.arm()
-        self.gate.disarm(fault=self.gate.execution is not None, reason='SCAN_RECEIVE_STALE')
+        self.gate.not_ready('SCAN_RECEIVE_STALE')
         self.assertTrue(self.gate.faulted)
         self.assertEqual(self.gate.fault_reason, 'SCAN_RECEIVE_STALE')
+
+    def test_readiness_loss_during_a_teleop_press_retires_it_without_latching(self):
+        """LIVE: a 0.377 s stale odom TF right after the MAPPING relaunch latched the bridge mid-press."""
+        self.arm(execution='teleop:web-one:1')
+        self.gate.velocity(0.1, 0, 0)
+        self.gate.not_ready('ODOM_TF_STALE age=0.377s limit=0.350s')
+        self.assertEqual(self.out[-1], (0, 0, 0))
+        self.assertIsNone(self.gate.execution)
+        self.assertFalse(self.gate.faulted)
+        self.arm(sequence=2, execution='teleop:web-one:1')
+        self.assertIsNone(self.gate.execution)
+        self.arm(sequence=1, execution='teleop:web-one:2')
+        self.gate.velocity(0.1, 0, 0)
+        self.assertEqual(self.out[-1], (0.1, 0.0, 0.0))
 
 
 class BridgeDiagnosticTests(unittest.TestCase):
