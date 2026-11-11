@@ -33,6 +33,11 @@ class StationaryLaunchTests(unittest.TestCase):
         self.assertIn("('imu/data', 'imu')", imu)
         ekf = (ROOT / 'ros2_ws/src/driver/controller/config/ekf.yaml').read_text()
         self.assertIn('imu0: imu', ekf)
+        # The EKF must be able to transform imu_link samples, with the URDF imu_joint extrinsics.
+        self.assertIn("'--yaw', '-1.57',\n                        '--frame-id', 'base_link', '--child-frame-id', 'imu_link'",
+                      text)
+        urdf = (ROOT / 'ros2_ws/src/simulations/mentorpi_description/urdf/mecanum.xacro').read_text()
+        self.assertIn('<child link="imu_link"/>\n    <origin xyz="0 0 0" rpy="0 0 -1.57"/>', urdf)
 
 if __name__ == '__main__':
     unittest.main()
