@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ROS_ID, GW_ID, TM_ID = 'a' * 64, 'b' * 64, 'c' * 64
 LAUNCH_ARGV = ['/usr/bin/python3', '/opt/ros/humble/bin/ros2', 'launch', fs.LAUNCH, 'camera:=true', 'vision:=true']
 MAPPING_LAUNCH_ARGV = ['/usr/bin/python3', '/opt/ros/humble/bin/ros2', 'launch',
-                       fs.WS + '/src/bringup/launch/' + fs.MAPPING_LAUNCH_FILE, 'camera:=true', 'vision:=true']
+                       fs.WS + '/src/bringup/launch/' + fs.MAPPING_LAUNCH_FILE, 'camera:=true', 'vision:=false']
 CHILDREN = (
     ['/home/ubuntu/ros2_ws/install/sllidar_ros2/lib/sllidar_ros2/sllidar_node', '--ros-args', '-r', '__node:=hsmibot_sllidar'],
     ['/opt/ros/humble/lib/rclcpp_components/component_container_isolated', '--ros-args', '-r', '__node:=nav2_container'],
@@ -799,7 +799,8 @@ class LaunchUnitContractTests(FullSessionTestCase):
         self.common_sh = (Path(fs.__file__).resolve().parents[2] / 'ops/bringup/common.sh').read_text()
 
     def test_the_unit_launches_the_same_capabilities_the_session_froze(self):
-        self.assertIn('camera:=true vision:=true', self.launch_sh)
+        self.assertIn('camera:=true vision:=$VISION', self.launch_sh)
+        self.assertIn('VISION=true\n[ "$LAUNCH" = "$MAPPING_LAUNCH" ] && VISION=false', self.launch_sh)
         self.assertIn('echo \\$\\$ > $LAUNCH_PID', self.launch_sh)
         for flag in ('ROS_DOMAIN_ID=0', 'ROS_LOCALHOST_ONLY=0', 'RMW_IMPLEMENTATION=rmw_fastrtps_cpp',
                      'need_compile=False', '-u ubuntu'):
