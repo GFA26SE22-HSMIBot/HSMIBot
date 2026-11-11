@@ -60,7 +60,10 @@ def _full_launch():
 
 
 def generate_launch_description():
-    motor_chain = _full_launch().motor_chain()
+    full = _full_launch()
+    motor_chain = full.motor_chain()
+    # Camera Live is served by the effects agent; it never publishes velocity or touches the step channel.
+    effects = full.effects_agent()
     safety = [Node(output='screen', **spec) for spec in safety_chain_specs()]
     return LaunchDescription([
         # The camera and Vision Worker are not needed to build a map; opt in explicitly.
@@ -74,5 +77,5 @@ def generate_launch_description():
             IncludeLaunchDescription(PythonLaunchDescriptionSource(SLAM_LAUNCH),
                                      launch_arguments=slam_arguments().items()),
             *safety]),
-        TimerAction(period=ACTUATION_DELAY_SECONDS, actions=motor_chain),
+        TimerAction(period=ACTUATION_DELAY_SECONDS, actions=[*motor_chain, effects]),
     ])

@@ -45,8 +45,11 @@ if [ -n "${HSMIBOT_EFFECTS_ENV:-}" ] && [ -f "${HSMIBOT_EFFECTS_ENV}" ]; then
     EXEC+=(--env-file "$HSMIBOT_EFFECTS_ENV")
 fi
 
-# Same overlays and launch arguments as the session's own start, so a mode switch keeps camera, vision and
-# the Aurora overlay instead of quietly relaunching without them.
+# Same overlays and launch arguments as the session's own start, so a mode switch keeps the camera and the
+# Aurora overlay instead of quietly relaunching without them. MAPPING drops only the Vision Worker: its
+# inference load next to slam_toolbox delayed odometry past the motor bridge's 350 ms ODOM_TF_STALE limit.
+VISION=true
+[ "$LAUNCH" = "$MAPPING_LAUNCH" ] && VISION=false
 #
 # `setsid --wait`: the launch leads its own process group inside the container, which is what lets
 # robot-down and hsmibot-stop-launch.sh find every child it spawned; --wait keeps this in the
@@ -55,4 +58,4 @@ exec docker exec "${EXEC[@]}" "$ROS_CONTAINER" setsid --wait bash -c \
     "set +u; (umask 077; mkdir -p /tmp/hsmibot-full; : > $LAUNCH_LOG) && \
      source /opt/ros/humble/setup.bash && source /home/ubuntu/ros2_ws/install/setup.bash && \
      { [ ! -f /home/ubuntu/deptrum_ws/install/setup.bash ] || source /home/ubuntu/deptrum_ws/install/setup.bash; } && \
-     echo \$\$ > $LAUNCH_PID && exec ros2 launch $LAUNCH camera:=true vision:=true >> $LAUNCH_LOG 2>&1"
+     echo \$\$ > $LAUNCH_PID && exec ros2 launch $LAUNCH camera:=true vision:=$VISION >> $LAUNCH_LOG 2>&1"

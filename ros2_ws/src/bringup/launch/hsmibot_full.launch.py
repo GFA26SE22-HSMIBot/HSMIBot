@@ -56,11 +56,16 @@ def motor_chain():
     return [rrc, bridge, shutdown_when_exits(rrc, 'hsmibot_rrc'), shutdown_when_exits(bridge, 'hsmibot_motor_bridge')]
 
 
+def effects_agent():
+    """Non-motion effects and the Camera Live MJPEG listener; shared with hsmibot_mapping.launch.py."""
+    return process('hsmibot_effects', ['python3', '-B', '-m', 'robot_agent.effects_agent'], respawn=True)
+
+
 def generate_launch_description():
     rrc, bridge, rrc_exit, bridge_exit = motor_chain()
     environment = process('hsmibot_environment', [
         'python3', '-B', '-m', 'robot_agent.environment_monitor'], respawn=True)
-    effects = process('hsmibot_effects', ['python3', '-B', '-m', 'robot_agent.effects_agent'], respawn=True)
+    effects = effects_agent()
     capture_flag = os.environ.get('HSMIBOT_CAPTURE_ENABLED', 'false')
     if capture_flag not in ('true', 'false'):
         raise ValueError('HSMIBOT_CAPTURE_ENABLED must be true or false')

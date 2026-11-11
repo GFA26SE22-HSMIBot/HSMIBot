@@ -103,7 +103,8 @@ class ModeSelectionTests(unittest.TestCase):
         (self.root / 'calls').unlink()
         (self.root / 'mode/mode').write_text('MAPPING\n')
         calls = self.run_launch()
-        self.assertIn('exec ros2 launch ' + MAPPING_PATH + ' camera:=true vision:=true', calls[-1])
+        # MAPPING keeps the camera (Camera Live) but not the Vision Worker, whose load starved odometry.
+        self.assertIn('exec ros2 launch ' + MAPPING_PATH + ' camera:=true vision:=false', calls[-1])
         self.assertIn('-e need_compile=False', calls[-1])
 
     def test_the_unit_refuses_to_launch_without_a_robot_up_session(self):
@@ -235,7 +236,7 @@ class MappingLaunchTests(unittest.TestCase):
 
     def test_motor_chain_is_exactly_the_full_one_and_fatal_on_exit(self):
         actions = self.timers[20.0]
-        processes = [a for a in actions if isinstance(a, Process)]
+        processes = [a for a in actions if isinstance(a, Process) and a.name != 'hsmibot_effects']
         expected = [a for a in self.full_chain if isinstance(a, Process)]
         self.assertEqual([p.name for p in processes], ['hsmibot_rrc', 'hsmibot_motor_bridge'])
         for actual, reference in zip(processes, expected):
@@ -246,6 +247,13 @@ class MappingLaunchTests(unittest.TestCase):
         self.assertIn('/ros_robot_controller/set_motor:=/full/set_motor', rrc)
         watched = [a.args[0].kwargs['target_action'].name for a in actions if not isinstance(a, Process)]
         self.assertEqual(sorted(watched), ['hsmibot_motor_bridge', 'hsmibot_rrc'])
+
+    def test_camera_live_comes_from_the_same_effects_agent_as_full(self):
+        [effects] = [a for a in self.timers[20.0] if isinstance(a, Process) and a.name == 'hsmibot_effects']
+        with fake_mapping_launch():
+            reference = runpy.run_path(str(FULL_LAUNCH))['effects_agent']()
+        self.assertEqual(effects.kwargs, reference.kwargs)
+        self.assertEqual(effects.kwargs['cmd'], ['python3', '-B', '-m', 'robot_agent.effects_agent'])
 
     def test_no_navigation_servers_and_no_legacy_motion_path(self):
         everything = list(self.actions) + [a for actions in self.timers.values() for a in actions]
