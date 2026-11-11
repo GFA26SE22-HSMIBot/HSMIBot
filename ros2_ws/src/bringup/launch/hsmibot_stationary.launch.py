@@ -75,6 +75,11 @@ def generate_launch_description():
                               'odom_frame_id': 'odom', 'init_pose_from_topic': '',
                               'freq': 10.0}], output='screen'),
         ]),
+        # ekf.yaml fuses the IMU yaw rate from /imu; without this the EKF only advances with RF2O at the
+        # A1 LiDAR's ~6.8 Hz, and the odom TF ages past the motor bridge's 350 ms ODOM_TF_STALE limit.
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(ROS_ROOT + '/src/peripherals/launch/imu_filter.launch.py'),
+            condition=IfCondition(lidar)),
         TimerAction(period=10.0, actions=[
             Node(package='robot_localization', executable='ekf_node',
                  name='ekf_filter_node', condition=IfCondition(lidar),
