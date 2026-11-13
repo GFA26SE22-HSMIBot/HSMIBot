@@ -26,7 +26,7 @@ UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 MAX_BYTES = 2 * 1024 * 1024
 FRACTION = re.compile(r'\.(\d{1,9})(?=[+-]\d\d:\d\d\Z)')
 # map_saver prints 9 decimals while the Backend keeps the registration doubles (e.g. 0.050000001 vs
-# 0.05000000074505806); the YAML/PGM sha256 already pin the map. Same value as full_ros.MAP_TOLERANCE.
+# 0.05000000074505806); the PGM sha256 already pins the map. Same value as full_ros.MAP_TOLERANCE.
 MAP_TOLERANCE = 1e-6
 
 
@@ -111,7 +111,11 @@ class LocalMap:
     def compatible(self, meta):
         self.refresh()  # A disk/registry change must fence navigation, never silently switch maps.
         keys(meta, 'mapId mapName mapKey status frameId resolution origin width height yamlSha256 imageSha256')
-        if (meta['yamlSha256'] != self.record['yaml_sha256'] or meta['imageSha256'] != self.record['image_sha256'] or
+        # yamlSha256 hashes the Backend's own YAML: a Mapping Studio registration re-renders it from the upload
+        # doubles, so it never equals the map_saver file. The local file stays pinned by active-map.json; here the
+        # same PGM plus resolution/origin/size (as full_ros._same_map) identify the map.
+        if (not isinstance(meta['yamlSha256'], str) or not HASH.match(meta['yamlSha256']) or
+                meta['imageSha256'] != self.record['image_sha256'] or
                 meta['status'] != 'READY' or meta['frameId'] != 'map' or
                 type(meta['width']) is not int or type(meta['height']) is not int or
                 (meta['width'], meta['height']) != self.raster[:2] or
