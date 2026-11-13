@@ -1,0 +1,24 @@
+[Unit]
+Description=HSMIBot household face gallery and local embeddings
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=hsmibot
+Group=hsmibot
+EnvironmentFile=/etc/hsmibot/face-gallery.env
+ExecStart=/usr/bin/python3 -u -m robot_agent.media.face_gallery_node --config ${GALLERY_CONFIG} --root ${GALLERY_ROOT} --ssd-uuid ${GALLERY_SSD_UUID} --embeddings --poll-seconds 30
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=75
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/hsmibot/face-gallery
+
+[Install]
+WantedBy=multi-user.target

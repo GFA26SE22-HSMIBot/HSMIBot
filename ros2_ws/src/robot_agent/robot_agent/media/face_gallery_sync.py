@@ -75,8 +75,11 @@ class FaceGalleryApi:
         self.open = opener or validated._open
         self.base = self.origin + f'/api/gateway/robots/{robot_id}/face-gallery'
 
-    def _request(self, suffix, manifest=False):
-        req = urllib.request.Request(self.base + suffix, headers={'X-Robot-Gateway-Key': self.key})
+    def _request(self, suffix, manifest=False, data=None):
+        headers = {'X-Robot-Gateway-Key': self.key}
+        if data is not None:
+            headers['Content-Type'] = 'application/json'
+        req = urllib.request.Request(self.base + suffix, headers=headers, data=data)
         try:
             return self.open(req, timeout=20)
         except urllib.error.HTTPError as exc:
@@ -94,6 +97,22 @@ class FaceGalleryApi:
         if len(raw) > MAX_MANIFEST_BYTES:
             raise ValueError('FACE_GALLERY_MANIFEST_TOO_LARGE')
         return validate_manifest(json.loads(raw)['data'], self.robot_id)
+
+    def report(self, manifest, state, fingerprint=None, error=None):
+        """ACK only the complete snapshot this process actually published/read."""
+        validate_manifest(manifest, self.robot_id)
+        if (state not in ('IMAGES_READY', 'READY', 'ERROR')
+                or (fingerprint is not None and (not isinstance(fingerprint, str) or not HASH.fullmatch(fingerprint)))
+                or (state == 'READY' and fingerprint is None)
+                or (state == 'ERROR' and error not in ('AI_PROCESSING_FAILED', 'LOCAL_STORAGE_FAILED'))
+                or (state != 'ERROR' and error is not None)):
+            raise ValueError('FACE_GALLERY_REPORT_INVALID')
+        body = {'houseId': manifest['houseId'], 'version': manifest['version'],
+                'state': state, 'imageCount': len(manifest['images']),
+                'modelFingerprint': fingerprint, 'errorCode': error}
+        with self._request('/sync-status', data=json.dumps(body, allow_nan=False).encode()) as response:
+            if response.status != 204:
+                raise RuntimeError('FACE_GALLERY_ACK_INVALID')
 
     def download(self, manifest, item, target):
         suffix = f"/images/{item['imageId']}/content?version={manifest['version']}"
