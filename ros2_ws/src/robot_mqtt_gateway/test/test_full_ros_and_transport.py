@@ -440,7 +440,11 @@ class FullRosTests(unittest.TestCase):
         while time.monotonic() < deadline:
             if predicate():
                 return
-            self.ros.poll()  # the Gateway tick drains the Nav2 worker exactly like this
+            # The Gateway tick drains the Nav2 worker exactly like this; a result drained here is kept
+            # for finish_navigation_result, which would otherwise wait for one that was already consumed.
+            drained = self.ros.poll()
+            if drained is not None:
+                self.drained = drained
             self.status()    # the motor bridge republishes /full/motor_status every 50 ms
             time.sleep(0.005)
         self.fail('timed out waiting for ' + what)
@@ -454,8 +458,9 @@ class FullRosTests(unittest.TestCase):
         """Drain one already-configured Nav2 outcome through the Gateway tick."""
         self.ros.dispatch(dict(workflow_id='mission', step_id='step', type='NAVIGATE', params={}))
         outcome = {}
+        self.drained = None
         def done():
-            result = self.ros.poll()
+            result = self.ros.poll() if self.drained is None else self.drained
             if result is not None:
                 outcome['result'] = result
             return 'result' in outcome
@@ -507,8 +512,9 @@ class FullRosTests(unittest.TestCase):
             data={'cancel_requested': True, 'cancel_confirmed': True})
         self.ros.dispatch(dict(workflow_id='mission', step_id='step', type='NAVIGATE', params={}))
         outcome = {}
+        self.drained = None
         def done():
-            result = self.ros.poll()
+            result = self.ros.poll() if self.drained is None else self.drained
             if result is not None:
                 outcome['result'] = result
             return 'result' in outcome

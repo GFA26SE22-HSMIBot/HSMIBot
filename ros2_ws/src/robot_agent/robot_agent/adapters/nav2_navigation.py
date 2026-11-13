@@ -508,6 +508,17 @@ class Nav2NavigationAdapter(NavigationAdapter):
 
         self._speed_limit_publisher.publish(message)
 
+    def set_speed_limit(self, speed_limit: float) -> None:
+        """Change the absolute limit of the running goal; the goal end still resets it."""
+        if (
+            isinstance(speed_limit, bool)
+            or not isinstance(speed_limit, (int, float))
+            or not math.isfinite(float(speed_limit))
+            or speed_limit <= 0
+        ):
+            raise ValueError("speed_limit must be a positive finite number")
+        self._publish_speed_limit(float(speed_limit))
+
     def _reset_speed_limit(self) -> None:
         """Remove the speed limit previously applied by this adapter."""
         self._publish_speed_limit(0.0)

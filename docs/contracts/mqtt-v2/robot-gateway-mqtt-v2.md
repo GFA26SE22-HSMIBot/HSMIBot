@@ -3,7 +3,7 @@
 Canonical machine schema: [mqtt-v2.schema.json](mqtt-v2.schema.json), byte-identical to Backend
 `docs/mqtt-v2.schema.json` (`snapshot.sha256`). v2 replaces v1 entirely: the Backend Mission-only runtime
 no longer has WorkflowRun/StepRun, so v1 messages are invalid on both sides. Scope: one robot, one
-canonical Backend database, sequential multi-step Missions using CONDITION/WAIT (1 s),
+canonical Backend database, sequential multi-step Missions using CONDITION/WAIT (1..3600 s),
 NAVIGATE/MOVE_TO_POINT, NAVIGATE/PATROL_ZONE, READ_ENVIRONMENT, ANALYZE_VISION, PLAY_AUDIO and CAPTURE_MEDIA.
 
 ## Connection and authority
@@ -54,9 +54,9 @@ wrong version/robot/type/topic are invalid. JSON null and a missing field are di
 
 | Type | Additional required fields |
 | --- | --- |
-| COMMAND (WAIT) | `stepType:"CONDITION"`, `action:"WAIT"`, `input:{"duration_seconds":1}`, `expiresAt` RFC3339 UTC |
-| COMMAND (navigation) | `stepType:"NAVIGATE"`, `action:"MOVE_TO_POINT"`, `input:{x,y,yaw,timeout_seconds,frame_id:"map",max_speed}`, `expiresAt` |
-| COMMAND (PATROL_ZONE) | `stepType:"NAVIGATE"`, `input:{waypoints[1..16 of {x,y,yaw,media_id}], leg_timeout_seconds 1..120, max_speed ≤0.2, frame_id:"map", sensors[1..4], person:{timeout_seconds 1..30, min_confidence 0..1, max_age_seconds 1..10, capture_seconds 1..10}}`; media IDs distinct, reserved by the Backend, one per waypoint |
+| COMMAND (WAIT) | `stepType:"CONDITION"`, `action:"WAIT"`, `input:{"duration_seconds":1..3600}`, `expiresAt` RFC3339 UTC (the C8 WAIT-only profile still accepts only `1`) |
+| COMMAND (navigation) | `stepType:"NAVIGATE"`, `action:"MOVE_TO_POINT"`, `input:{x,y,yaw,timeout_seconds,frame_id:"map",max_speed,speed_zones?}`, `expiresAt` |
+| COMMAND (PATROL_ZONE) | `stepType:"NAVIGATE"`, `input:{waypoints[1..16 of {x,y,yaw,media_id}], leg_timeout_seconds 1..120, max_speed ≤0.2, frame_id:"map", sensors[1..4], person:{timeout_seconds 1..30, min_confidence 0..1, max_age_seconds 1..10, capture_seconds 1..10}, return_to_start?, speed_zones?}`; media IDs distinct, reserved by the Backend, one per waypoint |
 | COMMAND (READ_ENVIRONMENT) | `stepType:"SENSE_AND_DETECT"`, `input:{sensors[1..4 unique of SMOKE,TEMPERATURE,HUMIDITY,AIR_QUALITY], duration_seconds?1..60, sample_interval_ms 100..10000}` |
 | COMMAND (ANALYZE_VISION) | `stepType:"SENSE_AND_DETECT"`, `input:{mode PERSON_DETECTION\|FACE_DETECTION\|FACE_RECOGNITION\|MOTION, timeout_seconds 1..30, min_confidence? (detection modes), max_age_seconds? 1..10}` |
 | COMMAND (PLAY_AUDIO) | `stepType:"EXECUTE_ACTION"`, `input:{mode:"TTS", content 1..200}` (no verified SIREN sound) |
@@ -102,11 +102,23 @@ Navigation input: `timeout_seconds` 1..600 (default 600), the Nav2 execution dea
 goal acceptance (never including the COMMAND_ACK wait); `max_speed` ≤0.2 m/s (Backend default 0.1), absolute pose
 resolved by Backend from the House's READY map endpoint. PATROL_ZONE keeps `leg_timeout_seconds` 1..120.
 
+`speed_zones` (optional, MOVE_TO_POINT and PATROL_ZONE): 1..8 `{max_speed (0,0.2], max_angular (0,0.8],
+polygon [3..8 of [x,y]] in map}` SPEED zones the Backend resolved for this Mission; the Robot never receives
+the Zone itself. Every lease tick the Gateway compares the localized `map → base_footprint` pose with each
+polygon inflated by 0.30 m (footprint radius 0.20 + localization tolerance 0.10, 0.10 m exit hysteresis) and
+publishes `min(max_speed, applicable zone limits)` on `/full/speed_limit` (absolute `nav2_msgs/SpeedLimit`); with no
+fresh pose every zone applies. `max_angular` below the static FULL ceiling 0.5 rad/s (DWB `max_vel_theta`,
+behavior_server `max_rotational_vel`) is refused with `SPEED_ZONE_ANGULAR_UNENFORCEABLE`. A limit that cannot be
+published stops the step (`SPEED_LIMIT_NOT_APPLIED` for PATROL_ZONE).
+
+`return_to_start` (optional boolean, PATROL_ZONE, default `true`): `false` ends the patrol at the last waypoint so
+consecutive patrols form one route (A1..A4 → B1..B3) without revisiting the first waypoint.
+
 Success outputs (fixed keys, `null` when not measured):
 
 | Action | `output` |
 | --- | --- |
-| WAIT | `{"duration_seconds":1}` |
+| WAIT | `{"duration_seconds":N}`, N equal to the command's `duration_seconds` |
 | MOVE_TO_POINT | `{"action":"MOVE_TO_POINT"}` |
 | PATROL_ZONE | `{action, person_detected, stops}`; `stops` has one `{smoke, temperature, humidity, air_quality_raw, person_count, media_id}` per waypoint in order (`null` where that read failed); `media_id` only where `person_count > 0`, and `person_detected` is true exactly when some stop has a person |
 | READ_ENVIRONMENT | `{action, sensors, sample_count, smoke, temperature, humidity, air_quality_raw}`: raw MQ2/MQ135 ADC and DHT22 maxima, not calibrated units |
@@ -130,7 +142,7 @@ Success outputs (fixed keys, `null` when not measured):
   Another Mission is rejected while one is queued or running. MOVE_TO_POINT needs no Backend renewal: it ends at
   its own `timeout_seconds` (`NAVIGATION_EXECUTION_TIMEOUT`) while the Gateway renews the local motor lease, and
   its goal only has to be a FREE cell of the official map (Sync Now not required). PATROL_ZONE is one step: the
-  Gateway drives to every waypoint in order and then back to the first (one waypoint is visited once), each leg a
+  Gateway drives to every waypoint in order and then back to the first unless `return_to_start` is false (one waypoint is visited once), each leg a
   Nav2 goal with `leg_timeout_seconds` admitted again before it starts (`PATROL_NAVIGATION_NOT_READY`). At every
   waypoint the motor lease is zeroed and two effects run in turn: one READ_ENVIRONMENT sample (5 s) and a
   PERSON_DETECTION watch that captures one BEST_SHOT JPEG to that waypoint's `media_id` (timeout + 2 + capture + 40 s).

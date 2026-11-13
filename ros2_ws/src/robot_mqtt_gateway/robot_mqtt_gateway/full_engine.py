@@ -70,7 +70,8 @@ class FullEngine(Engine):
     def request(self, row):
         command = json.loads(row['command'])
         spec = full_protocol.action(command)
-        params = {'duration_seconds': 1} if spec.kind == 'wait' else spec.parameters(command['input'])
+        params = ({'duration_seconds': command['input']['duration_seconds']} if spec.kind == 'wait'
+                  else spec.parameters(command['input']))
         return dict(workflow_id=row['ros_workflow'], step_id=row['ros_step'],
                     type=command['stepType'], action=command['action'], params=params)
 

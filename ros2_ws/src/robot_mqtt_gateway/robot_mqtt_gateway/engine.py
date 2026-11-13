@@ -19,7 +19,7 @@ class Engine:
     result_deadline_code = 'WAIT_RESULT_DEADLINE_EXCEEDED'
 
     def required_seconds(self, command):
-        return 1
+        return command['input']['duration_seconds']
 
     def execution_bounded(self, command):
         """False only for a step whose travel must not be cut by expiresAt or timeout_seconds."""
@@ -67,8 +67,9 @@ class Engine:
         return False
 
     def request(self, row):
+        seconds = json.loads(row['command'])['input']['duration_seconds']
         return dict(workflow_id=row['ros_workflow'], step_id=row['ros_step'],
-                    type='CONDITION', action='WAIT', params={'duration_seconds': 1})
+                    type='CONDITION', action='WAIT', params={'duration_seconds': seconds})
 
     def dispatchable(self, row=None):
         return self.ros.ready()
@@ -78,14 +79,15 @@ class Engine:
 
     def success_output(self, row, value):
         out = value['output']
+        seconds = json.loads(row['command'])['input']['duration_seconds']
         if (not isinstance(out, dict) or set(out) != {'action', 'duration_seconds', 'reason'} or
                 out['action'] != 'WAIT' or type(out['duration_seconds']) is not int or
-                out['duration_seconds'] != 1 or out['reason'] != 'DELAY' or value['error'] is not None):
+                out['duration_seconds'] != seconds or out['reason'] != 'DELAY' or value['error'] is not None):
             raise Rejected('INVALID_ROS_SUCCESS')
         began = self.started.get(row['id'])
-        if began is None or self.monotonic() - began < 1.0:
+        if began is None or self.monotonic() - began < seconds:
             raise Rejected('PREMATURE_WAIT_SUCCESS')
-        return {'duration_seconds': 1}
+        return {'duration_seconds': seconds}
 
     def __init__(self, config, journal, transport, ros, authority,
                  clock=time.time, monotonic=time.monotonic):
