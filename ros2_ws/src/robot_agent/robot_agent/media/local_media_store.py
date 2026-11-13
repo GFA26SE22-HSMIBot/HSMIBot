@@ -5,6 +5,8 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import re
+import subprocess
 import threading
 
 from robot_agent.adapters.media_upload import MAX_BYTES
@@ -34,6 +36,26 @@ def validate_ssd(root, mount):
         raise ValueError('SSD mount is missing; refusing root-filesystem fallback')
     if os.stat(mount).st_dev == os.stat(mount.parent).st_dev:
         raise ValueError('SSD must be a distinct mounted filesystem')
+
+
+def validate_ssd_uuid(root, expected_uuid):
+    """Host workers may use an NVMe boot SSD, but never an unverified fallback.
+
+    The operator pins the actual filesystem identity, rather than assuming the
+    host root filesystem is necessarily the SD card. No directory is created.
+    """
+    root = Path(root)
+    if (not root.is_absolute() or not isinstance(expected_uuid, str)
+            or not re.fullmatch(r'[A-Fa-f0-9-]{8,64}', expected_uuid)
+            or any(p.is_symlink() for p in (root, *root.parents))):
+        raise ValueError('SSD filesystem UUID and absolute non-symlink root required')
+    existing = root
+    while not existing.exists():
+        existing = existing.parent
+    actual = subprocess.run(['findmnt', '-n', '-o', 'UUID', '-T', str(existing)],
+                            capture_output=True, text=True, timeout=5, check=True).stdout.strip()
+    if actual.lower() != expected_uuid.lower():
+        raise ValueError('SSD filesystem UUID differs; refusing fallback writes')
 
 
 class LocalMediaStore:

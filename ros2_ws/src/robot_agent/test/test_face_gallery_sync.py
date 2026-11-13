@@ -10,6 +10,7 @@ from pathlib import Path
 import socket
 import threading
 from types import SimpleNamespace
+from contextlib import contextmanager
 import urllib.error
 
 import pytest
@@ -18,6 +19,7 @@ from robot_agent.media.face_gallery_sync import (
     FaceGalleryApi, FaceGalleryStore, GalleryAccessDenied, GalleryChanged, validate_manifest,
 )
 from robot_agent.media.local_media_store import StorageRootLock
+from robot_agent.media.face_gallery_node import sync_cycle
 
 
 def manifest(blobs, house=10):
@@ -37,9 +39,36 @@ def manifest(blobs, house=10):
 @pytest.fixture
 def setup(tmp_path):
     state = {'blobs': {7: b'\xff\xd8enrolled-JPEG\xff\xd9'}, 'house': 10, 'deny': False,
-             'fault': None, 'downloads': 0, 'change_after_image': False}
+             'fault': None, 'downloads': 0, 'change_after_image': False,
+             'reports': [], 'ack_fault': None}
 
     class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            assert self.path == '/api/gateway/robots/9/face-gallery/sync-status'
+            if self.headers.get('X-Robot-Gateway-Key') != 'fixture-key' or state['deny']:
+                self.send_error(403)
+                return
+            report = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            if state['ack_fault'] == 'transfer':
+                state['house'], state['blobs'] = 11, {}
+                state['ack_fault'] = None
+            current = manifest(state['blobs'], state['house'])
+            if (report['houseId'], report['version'], report['imageCount']) != (
+                    current['houseId'], current['version'], len(current['images'])):
+                self.send_error(409)
+                return
+            if state['ack_fault'] == 'server' and report['state'] == 'READY':
+                self.send_error(503)
+                return
+            state['reports'].append(report)
+            if state['ack_fault'] == 'disconnect' and report['state'] == 'READY':
+                state['ack_fault'] = None
+                self.connection.shutdown(socket.SHUT_RDWR)
+                self.connection.close()
+                return
+            self.send_response(204)
+            self.end_headers()
+
         def do_GET(self):  # noqa: N802
             if self.headers.get('X-Robot-Gateway-Key') != 'fixture-key' or state['deny']:
                 self.send_error(403)
@@ -96,6 +125,90 @@ def setup(tmp_path):
     server.shutdown()
     server.server_close()
     thread.join(timeout=3)
+
+
+class Embeddings:
+    def __init__(self, store, fail=False):
+        self.store, self.fail = store, fail
+
+    @contextmanager
+    def read(self, house):
+        with self.store.read(house) as (_, paths):
+            assert all(p.is_file() for p in paths)
+            if self.fail:
+                raise ValueError('private AI error must not be reported')
+            yield {'model': {'fingerprint': 'a' * 64}}
+
+
+def test_cycle_reports_images_then_embeddings_and_refreshes_without_downloading(setup):
+    state, store, _ = setup
+    for _ in range(2):
+        sync_cycle(store, Embeddings(store))
+    assert [r['state'] for r in state['reports']] == ['IMAGES_READY', 'READY'] * 2
+    assert state['downloads'] == 1
+    assert state['reports'][-1]['modelFingerprint'] == 'a' * 64
+
+
+def test_ack_response_lost_retries_same_snapshot_without_duplicate_photos(setup):
+    state, store, _ = setup
+    state['ack_fault'] = 'disconnect'
+    with pytest.raises(Exception):
+        sync_cycle(store, Embeddings(store))
+    with store.read(10) as (before, _):
+        version = before['version']
+    assert sync_cycle(store, Embeddings(store))['version'] == version
+    assert state['downloads'] == 1
+    assert [r['state'] for r in state['reports']] == ['IMAGES_READY', 'READY'] * 2
+
+
+def test_transfer_during_ack_revokes_originals_and_embeddings_before_retry(setup):
+    state, store, _ = setup
+    sync_cycle(store, Embeddings(store))
+    state['ack_fault'] = 'transfer'
+    with pytest.raises(GalleryChanged):
+        sync_cycle(store, Embeddings(store))
+    assert not (store.root / 'current.json').exists()
+    assert list(store.generations.iterdir()) == []
+    result = sync_cycle(store, Embeddings(store))
+    assert result['houseId'] == 11 and result['images'] == []
+    assert state['reports'][-1]['imageCount'] == 0
+
+
+def test_ai_failure_reports_sanitized_error_without_ready(setup):
+    state, store, _ = setup
+    with pytest.raises(ValueError):
+        sync_cycle(store, Embeddings(store, fail=True))
+    assert [r['state'] for r in state['reports']] == ['IMAGES_READY', 'ERROR']
+    assert state['reports'][-1]['errorCode'] == 'AI_PROCESSING_FAILED'
+    assert 'private' not in json.dumps(state['reports'])
+
+
+def test_ack_outage_is_not_reported_as_ai_failure_and_preserves_offline_gallery(setup):
+    state, store, _ = setup
+    state['ack_fault'] = 'server'
+    with pytest.raises(RuntimeError, match='HTTP_503'):
+        sync_cycle(store, Embeddings(store))
+    assert [r['state'] for r in state['reports']] == ['IMAGES_READY']
+    with store.read(10) as (_, paths):
+        assert len(paths) == 1
+
+
+def test_images_only_cycle_does_not_claim_ai_readiness(setup):
+    state, store, _ = setup
+    sync_cycle(store)
+    assert [r['state'] for r in state['reports']] == ['IMAGES_READY']
+
+
+@pytest.mark.parametrize('status,fingerprint,error', [
+    ('SYNCED', None, None), ('READY', None, None), ('READY', 'wrong', None),
+    ('IMAGES_READY', None, 'AI_PROCESSING_FAILED'), ('ERROR', None, 'raw private exception'),
+])
+def test_invalid_ack_never_reaches_backend(setup, status, fingerprint, error):
+    state, store, api = setup
+    current = store.sync()
+    with pytest.raises(ValueError, match='REPORT_INVALID'):
+        api.report(current, status, fingerprint, error)
+    assert state['reports'] == []
 
 
 def test_complete_authenticated_snapshot_is_reused_without_redownload(setup):
