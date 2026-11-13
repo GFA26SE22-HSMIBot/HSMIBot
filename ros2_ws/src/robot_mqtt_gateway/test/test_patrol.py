@@ -7,12 +7,14 @@ import sys
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from helpers import Clock, GatewayCase, ROOT, command
 
 sys.path.insert(0, str(ROOT / 'ros2_ws/src/robot_agent'))
+sys.path.insert(0, str(ROOT / 'ros2_ws/src/driver/controller'))
 
+from controller.navigation_gate import NavigationGate
 from robot_mqtt_gateway import full_protocol
 from robot_mqtt_gateway.full_engine import FullEngine
 from robot_mqtt_gateway.full_ros import EFFECT_CANCEL, EFFECT_REQUEST, EFFECT_RESULT, FullRos
@@ -259,13 +261,42 @@ class FullRosPatrolTests(unittest.TestCase):
         release = self.blocking_leg()
         self.ros.dispatch(self.request)
         self.ros.renew('step-3', 5)
-        self.assertEqual(self.leases()[-1]['execution'], self.ros.session + ':step-3')
+        self.assertEqual(self.leases()[-1]['execution'], self.ros.session + ':step-3:leg0')
         release.set()
         self.arrive()
         count = len(self.leases())
         self.ros.renew('step-3', 5)
         self.assertEqual(len(self.leases()), count, 'standing at an Endpoint')
         self.assertIsNotNone(self.ros.patrol)
+
+    def test_every_leg_rearms_the_real_motor_gate_after_the_stop_released_it(self):
+        now = [100.0]
+        output = []
+        gate = NavigationGate(lambda *v: output.append(v), clock=lambda: now[0])
+        self.publishers['/full/execution_lease'].publish.side_effect = lambda message: gate.lease(
+            json.loads(message.data))
+
+        def drive():
+            with patch('robot_mqtt_gateway.full_ros.time.monotonic', return_value=now[0]):
+                self.ros.renew('step-3', 5)
+            output.clear()
+            gate.velocity(0.1, 0.0, 0.3)
+            return output
+
+        self.adapter.has_active_goal.return_value = True
+        release = self.blocking_leg()
+        self.ros.dispatch(self.request)
+        self.assertEqual(drive(), [(0.1, 0.0, 0.3)], 'first leg drives')
+        release.set()
+        self.arrive()
+        self.assertIsNone(gate.execution, 'no motor authority at the stop')
+        self.deliver(environment_raw())
+        release = self.blocking_leg()
+        self.assertIsNone(self.deliver(vision_raw()))
+        now[0] += 1.0
+        self.assertEqual(drive(), [(0.1, 0.0, 0.3)], 'second leg drives again')
+        self.assertFalse(gate.faulted)
+        release.set()
 
     def test_losing_readiness_while_driving_fails_the_patrol_at_once(self):
         self.blocking_leg()

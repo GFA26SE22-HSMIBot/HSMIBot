@@ -52,7 +52,7 @@ class DefaultConfigurationTests(unittest.TestCase):
         for name, costmap in costmaps(self.params).items():
             inflation = costmap['inflation_layer']
             with self.subTest(costmap=name):
-                self.assertEqual((inflation['inflation_radius'], inflation['cost_scaling_factor']), (0.28, 4.0))
+                self.assertEqual((inflation['inflation_radius'], inflation['cost_scaling_factor']), (0.22, 6.0))
                 self.assertGreaterEqual(inflation['inflation_radius'], CIRCUMSCRIBED)
 
     def test_default_dwb_speed_stays_at_the_mqtt_contract_and_under_the_smoother(self):
@@ -188,15 +188,15 @@ class ProfileTests(unittest.TestCase):
         result = self.launch['costmap_params'](self.params, 'narrow_passage')
         for name, costmap in costmaps(result).items():
             with self.subTest(costmap=name):
-                self.assertEqual(costmap['inflation_layer']['inflation_radius'], 0.25)
-                self.assertEqual(costmap['inflation_layer']['cost_scaling_factor'], 6.0)
+                self.assertEqual(costmap['inflation_layer']['inflation_radius'], 0.20)
+                self.assertEqual(costmap['inflation_layer']['cost_scaling_factor'], 8.0)
                 self.assertGreaterEqual(costmap['inflation_layer']['inflation_radius'], CIRCUMSCRIBED)
                 self.assertEqual(costmap['footprint'], costmaps(self.params)[name]['footprint'])
         for name in ('local_costmap', 'global_costmap'):
             result[name][name]['ros__parameters']['inflation_layer'] = \
                 self.params[name][name]['ros__parameters']['inflation_layer']
         self.assertEqual(result, self.params, 'nothing else changes')
-        self.assertEqual(costmaps(self.params)['local_costmap']['inflation_layer']['inflation_radius'], 0.28)
+        self.assertEqual(costmaps(self.params)['local_costmap']['inflation_layer']['inflation_radius'], 0.22)
 
     def test_speed_profile_requires_the_bridge_limit(self):
         for env in ({}, dict(HSMIBOT_MAX_LINEAR_SPEED='0.20'), dict(HSMIBOT_MAX_LINEAR_SPEED='0.299'),
@@ -258,7 +258,7 @@ class LaunchWiringTests(unittest.TestCase):
             dict(HSMIBOT_MAX_LINEAR_SPEED='0.30'), costmap_profile='narrow_passage', speed_profile='speed_0_30')
         self.assertNotEqual(arguments['params_file'], str(PARAMS))
         for costmap in costmaps(params).values():
-            self.assertEqual(costmap['inflation_layer']['inflation_radius'], 0.25)
+            self.assertEqual(costmap['inflation_layer']['inflation_radius'], 0.20)
         self.assertEqual(controller['controller_server']['ros__parameters']['FollowPath']['max_vel_x'], 0.30)
 
     def test_unbacked_speed_profile_aborts_the_launch(self):

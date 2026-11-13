@@ -25,8 +25,8 @@ The FULL chain is `controller_server`/`behavior_server`/Gateway Teleop → `/ful
 | --- | --- | --- | --- | --- |
 | MQTT MOVE_TO_POINT contract | `input.max_speed` | (0, 0.20], Gateway default 0.20, Backend default 0.10 | — | Published per goal as an **absolute** Nav2 `SpeedLimit` on `/full/speed_limit` (`percentage=false`) |
 | MQTT PATROL_ZONE contract | `input.max_speed` | ≤ 0.20 | — | Same per-leg SpeedLimit |
-| DWB `FollowPath` | `max_vel_x` / `max_speed_xy` | 0.20 / 0.20 (`max_vel_y` 0) | `max_vel_theta` 0.5 | `nav2_controller_dwb.yaml` |
-| behavior_server | `max_rotational_vel` | — | 0.5 | spin/backup recoveries |
+| DWB `FollowPath` | `max_vel_x` / `max_speed_xy` | 0.20 / 0.20 (`max_vel_y` 0) | `max_vel_theta` 0.65 | `nav2_controller_dwb.yaml` |
+| behavior_server | `max_rotational_vel` | — | 0.65 | spin/backup recoveries |
 | velocity_smoother | `max_velocity` / `min_velocity` | ±0.50 | ±0.50 | Mechanical ceiling, `max_accel` 2.5 / 3.2 |
 | collision_monitor stop zone | `stop_zone` polygon | 0 inside | 0 inside | 0.20 m beyond each footprint edge (±0.35 × ±0.325 m), `max_points: 0` |
 | collision_monitor slowdown zone | `slowdown_ratio` 0.4 | ×0.4 inside (0.08 at 0.20) | ×0.4 | 0.33 m beyond each edge (±0.48 × ±0.455 m) |
@@ -37,7 +37,8 @@ The FULL chain is `controller_server`/`behavior_server`/Gateway Teleop → `/ful
 
 **Effective limit today:** Missions 0.20 m/s linear (the minimum of the MQTT `max_speed`, DWB 0.20 and the bridge
 0.20), usually 0.10 m/s because the Backend default is 0.10; 0.08 m/s inside the slowdown zone; 0 inside the stop
-zone. Angular 0.5 rad/s everywhere. Teleop 0.20 m/s / 0.5 rad/s.
+zone. Mission angular 0.65 rad/s everywhere (raised 30% from 0.5 for in-place turns; `full_protocol.NAV_MAX_ANGULAR_SPEED`
+and the Backend's restricted angular limit follow it). Teleop 0.20 m/s / 0.5 rad/s.
 
 Consequence for the 0.30 m/s profile: because each goal's `max_speed` (≤ 0.20 by contract) is applied as an
 absolute Nav2 SpeedLimit, selecting the DWB 0.30 profile **does not make Missions faster** while the MQTT contract
@@ -62,14 +63,14 @@ limit is taken against.
 ## 3. Inflation analysis
 
 - Inscribed radius of the footprint: 0.125 m. Circumscribed radius: √(0.15² + 0.125²) ≈ 0.195 m.
-- Current (both costmaps): `inflation_radius` 0.28 m, `cost_scaling_factor` 4.0. Cost decays as
-  `252 · exp(−4.0 · (d − 0.125))` (Nav2 InflationLayer) from the inscribed radius to 0.28 m, so free space keeps elevated cost
-  0.155 m beyond the inscribed circle. In a doorway of width *w* the centre line is *w*/2 from each wall; with
-  0.28 m the whole width of a ~0.56 m opening is inflated and the planner/DWB prefers to avoid or creep
-  through it.
-- Trial `narrow_passage`: `inflation_radius` 0.25 m, `cost_scaling_factor` 6.0. Still ≥ the circumscribed radius
+- Current (both costmaps): `inflation_radius` 0.22 m, `cost_scaling_factor` 6.0. Cost decays as
+  `252 · exp(−6.0 · (d − 0.125))` (Nav2 InflationLayer) from the inscribed radius to 0.22 m, so free space keeps elevated cost
+  0.095 m beyond the inscribed circle. Chosen for narrow home corridors: driving closer to walls is accepted. The
+  previous 0.28 m / 4.0 inflated the whole width of a ~0.56 m opening, so the planner/DWB avoided or crept through it.
+  The collision monitor stop zone (0.05 m beyond the footprint) is unchanged and still stops the robot before contact.
+- Trial `narrow_passage`: `inflation_radius` 0.20 m, `cost_scaling_factor` 8.0. Still ≥ the circumscribed radius
   (so a rotating robot never enters lethal-adjacent space unnoticed) but decays faster, lowering the cost in
-  0.5–0.6 m passages. It does not change the footprint, the lethal/inscribed cells, the collision monitor or any
+  0.45–0.5 m passages. It does not change the footprint, the lethal/inscribed cells, the collision monitor or any
   speed. Its benefit and its effect on wall clearance are unmeasured until tested on the robot.
 
 ## 4. Opt-in profiles (OFF by default)
@@ -80,7 +81,7 @@ private copy in `/tmp` (the same pattern as the START-pose seed) and the shipped
 
 | Profile | Selection | Effect | Fail-closed rule |
 | --- | --- | --- | --- |
-| `narrow_passage` | `costmap_profile:=narrow_passage` or `HSMIBOT_COSTMAP_PROFILE=narrow_passage` | both costmaps: `inflation_radius` 0.25, `cost_scaling_factor` 6.0 | unknown name aborts the launch |
+| `narrow_passage` | `costmap_profile:=narrow_passage` or `HSMIBOT_COSTMAP_PROFILE=narrow_passage` | both costmaps: `inflation_radius` 0.20, `cost_scaling_factor` 8.0 | unknown name aborts the launch |
 | `speed_0_30` | `speed_profile:=speed_0_30` or `HSMIBOT_SPEED_PROFILE=speed_0_30` | DWB `max_vel_x` = `max_speed_xy` = 0.30 via `controller_params_file` | aborts with `HSMIBOT_SPEED_PROFILE_REJECTED` unless `HSMIBOT_MAX_LINEAR_SPEED` is set in the launch environment to a value in [0.30, 0.5]; setting only the bridge limit never selects it |
 
 `hsmibot_full.launch.py` starts Nav2 and the motor bridge from the same environment, so the speed check sees

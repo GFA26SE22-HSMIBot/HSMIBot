@@ -107,7 +107,7 @@ polygon [3..8 of [x,y]] in map}` SPEED zones the Backend resolved for this Missi
 the Zone itself. Every lease tick the Gateway compares the localized `map → base_footprint` pose with each
 polygon inflated by 0.30 m (footprint radius 0.20 + localization tolerance 0.10, 0.10 m exit hysteresis) and
 publishes `min(max_speed, applicable zone limits)` on `/full/speed_limit` (absolute `nav2_msgs/SpeedLimit`); with no
-fresh pose every zone applies. `max_angular` below the static FULL ceiling 0.5 rad/s (DWB `max_vel_theta`,
+fresh pose every zone applies. `max_angular` below the static FULL ceiling 0.65 rad/s (DWB `max_vel_theta`,
 behavior_server `max_rotational_vel`) is refused with `SPEED_ZONE_ANGULAR_UNENFORCEABLE`. A limit that cannot be
 published stops the step (`SPEED_LIMIT_NOT_APPLIED` for PATROL_ZONE).
 

@@ -547,8 +547,12 @@ class FullRos:
                 self.patrol_result = self._end_patrol('FAILED', error='SPEED_LIMIT_NOT_APPLIED')
             self.stop(step, fault=True)
             return
+        execution = self.session + ':' + step
+        if self.patrol is not None and self.patrol.step == step:
+            # The '{}' at every stop retires the token in NavigationGate; a reused token never re-arms.
+            execution += ':leg%d' % self.patrol.leg
         self.sequence += 1
-        value = dict(execution=self.session + ':' + step, sequence=self.sequence,
+        value = dict(execution=execution, sequence=self.sequence,
                      deadline=time.monotonic() + min(0.25, backend_left))
         self.lease.publish(self.string_type(data=json.dumps(value, allow_nan=False)))
 

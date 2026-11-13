@@ -265,7 +265,7 @@ SPEED_ZONES_MAX = 8
 SPEED_ZONE_VERTICES_MAX = 8
 # Static FULL angular ceiling: DWB max_vel_theta and behavior_server max_rotational_vel in the Nav2 params.
 # A zone asking for less than this cannot be honoured by a speed limit, so it is refused.
-NAV_MAX_ANGULAR_SPEED = 0.5
+NAV_MAX_ANGULAR_SPEED = 0.65
 
 
 def speed_zones(value):
