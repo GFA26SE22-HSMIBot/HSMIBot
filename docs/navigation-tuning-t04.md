@@ -63,15 +63,22 @@ limit is taken against.
 ## 3. Inflation analysis
 
 - Inscribed radius of the footprint: 0.125 m. Circumscribed radius: √(0.15² + 0.125²) ≈ 0.195 m.
-- Current (both costmaps): `inflation_radius` 0.22 m, `cost_scaling_factor` 6.0. Cost decays as
-  `252 · exp(−6.0 · (d − 0.125))` (Nav2 InflationLayer) from the inscribed radius to 0.22 m, so free space keeps elevated cost
-  0.095 m beyond the inscribed circle. Chosen for narrow home corridors: driving closer to walls is accepted. The
-  previous 0.28 m / 4.0 inflated the whole width of a ~0.56 m opening, so the planner/DWB avoided or crept through it.
-  The collision monitor stop zone (0.05 m beyond the footprint) is unchanged and still stops the robot before contact.
+- Current (both costmaps): `inflation_radius` 0.27 m, `cost_scaling_factor` 5.0. Cost decays as
+  `252 · exp(−5.0 · (d − 0.125))` (Nav2 InflationLayer) from the inscribed radius to 0.27 m.
+- Lower bound: the collision monitor stop zone (±0.20 × ±0.175 m, 0.05 m beyond the footprint) has a circumscribed
+  radius of ≈ 0.266 m. Turning in place sweeps that circle. With 0.22 m / 6.0, Mission 34 parked EP_PN2_02 ≈ 0.23 m
+  from a wall; the final turn to the goal yaw put the wall inside the stop zone, the collision monitor published one
+  zero and then nothing, and NavigationGate latched `COMMAND_TIMEOUT` (restart required). The inflation radius must
+  stay ≥ the stop-zone circumradius (asserted by `test_default_inflation_covers_the_collision_stop_zone`).
+- Upper side: the previous 0.28 m / 4.0 inflated the whole width of a ~0.56 m opening, so the planner/DWB avoided or
+  crept through it. 0.27 m still inflates almost all of such an opening; the steeper 5.0 decay only lowers the cost
+  at its middle (d = 0.28 m) from ≈ 135 to ≈ 116. Narrow passages are therefore traded for wall clearance on turns.
+  The stop zone itself is unchanged and still stops the robot before contact.
 - Trial `narrow_passage`: `inflation_radius` 0.20 m, `cost_scaling_factor` 8.0. Still ≥ the circumscribed radius
   (so a rotating robot never enters lethal-adjacent space unnoticed) but decays faster, lowering the cost in
   0.45–0.5 m passages. It does not change the footprint, the lethal/inscribed cells, the collision monitor or any
-  speed. Its benefit and its effect on wall clearance are unmeasured until tested on the robot.
+  speed. Its benefit and its effect on wall clearance are unmeasured until tested on the robot. It is below the
+  stop-zone circumradius (0.266 m), so a goal near a wall can trip the stop zone during the final turn.
 
 ## 4. Opt-in profiles (OFF by default)
 
