@@ -140,8 +140,8 @@ local_costmap:
       plugins: ["voxel_layer", "inflation_layer"]
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 4.0
-        inflation_radius: 0.28
+        cost_scaling_factor: 6.0
+        inflation_radius: 0.22
       voxel_layer:
         plugin: "nav2_costmap_2d::VoxelLayer"
         enabled: True
@@ -209,8 +209,8 @@ global_costmap:
         map_subscribe_transient_local: True
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 4.0
-        inflation_radius: 0.28
+        cost_scaling_factor: 6.0
+        inflation_radius: 0.22
       always_send_full_costmap: True
   global_costmap_client:
     ros__parameters:
@@ -280,7 +280,7 @@ behavior_server:
     transform_tolerance: 0.1
     use_sim_time: false
     simulate_ahead_time: 2.0
-    max_rotational_vel: 0.5
+    max_rotational_vel: 0.65
     min_rotational_vel: 0.15
     rotational_acc_lim: 3.2
 

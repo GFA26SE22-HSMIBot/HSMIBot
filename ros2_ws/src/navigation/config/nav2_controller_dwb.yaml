@@ -30,7 +30,7 @@ controller_server:
       min_vel_y: 0.0
       max_vel_x: 0.2
       max_vel_y: 0.0
-      max_vel_theta: 0.5
+      max_vel_theta: 0.65
       min_speed_xy: 0.0
       max_speed_xy: 0.2
       min_speed_theta: 0.0

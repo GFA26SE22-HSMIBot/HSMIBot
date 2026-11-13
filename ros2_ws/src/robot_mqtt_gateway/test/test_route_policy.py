@@ -22,7 +22,7 @@ PERSON = dict(timeout_seconds=3, min_confidence=0.6, max_age_seconds=2, capture_
 SQUARE = [[2.0, -1.0], [4.0, -1.0], [4.0, 1.0], [2.0, 1.0]]
 
 
-def zone(max_speed=0.15, polygon=SQUARE, max_angular=0.6):
+def zone(max_speed=0.15, polygon=SQUARE, max_angular=0.65):
     return dict(max_speed=max_speed, max_angular=max_angular, polygon=[list(p) for p in polygon])
 
 
@@ -88,9 +88,10 @@ class ProtocolTests(unittest.TestCase):
                 full_protocol.validate(self.move(speed_zones=value), 'COMMAND')
 
     def test_a_zone_slower_in_rotation_than_the_static_ceiling_is_refused_not_pretended(self):
-        with self.assertRaises(Rejected) as raised:
-            full_protocol.speed_zones([zone(max_angular=0.4)])
-        self.assertEqual(str(raised.exception), 'SPEED_ZONE_ANGULAR_UNENFORCEABLE')
+        for angular in (0.4, 0.6):
+            with self.subTest(angular=angular), self.assertRaises(Rejected) as raised:
+                full_protocol.speed_zones([zone(max_angular=angular)])
+            self.assertEqual(str(raised.exception), 'SPEED_ZONE_ANGULAR_UNENFORCEABLE')
 
     def test_return_to_start_controls_only_the_way_back(self):
         points = patrol_input(3)['waypoints']
@@ -134,7 +135,7 @@ class ProtocolTests(unittest.TestCase):
         theta = dwb['controller_server']['ros__parameters']['FollowPath']['max_vel_theta']
         spin = params['behavior_server']['ros__parameters']['max_rotational_vel']
         self.assertLessEqual(max(theta, spin), full_protocol.NAV_MAX_ANGULAR_SPEED)
-        self.assertLessEqual(full_protocol.NAV_MAX_ANGULAR_SPEED, 0.60, 'restricted angular maximum')
+        self.assertLessEqual(full_protocol.NAV_MAX_ANGULAR_SPEED, 0.65, 'Backend restricted angular maximum')
 
 
 class FullRosPolicyTests(unittest.TestCase):

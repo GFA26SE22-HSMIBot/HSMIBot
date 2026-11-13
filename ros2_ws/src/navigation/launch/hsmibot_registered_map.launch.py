@@ -58,7 +58,7 @@ def seeded_params(params_path, pose, output_dir='/tmp'):
 COSTMAP_PROFILES = {
     'default': None,
     # Inscribed radius of the 0.30 x 0.25 m footprint is 0.125 m, circumscribed ~0.195 m.
-    'narrow_passage': dict(inflation_radius=0.25, cost_scaling_factor=6.0),
+    'narrow_passage': dict(inflation_radius=0.20, cost_scaling_factor=8.0),
 }
 SPEED_PROFILES = {
     'default': None,

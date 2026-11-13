@@ -24,6 +24,7 @@ from robot_agent.world_model.store import WorldModelStore
 HASH = re.compile(r'[a-f0-9]{64}\Z')
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z')
 MAX_BYTES = 2 * 1024 * 1024
+FRACTION = re.compile(r'\.(\d{1,9})(?=[+-]\d\d:\d\d\Z)')
 
 
 class ConfigurationError(ValueError):
@@ -47,6 +48,12 @@ def text(value, limit=255):
     if not isinstance(value, str) or not value.strip() or len(value) > limit or any(ord(c) < 32 for c in value):
         raise ConfigurationError('CONFIG_INVALID')
     return value
+
+
+def timestamp(value):
+    """ISO-8601 with any 1..9 fractional digits (Java Instant prints nanoseconds); Python 3.10 reads only 3 or 6."""
+    value = FRACTION.sub(lambda m: '.' + m[1][:6].ljust(6, '0'), value.replace('Z', '+00:00'))
+    return datetime.fromisoformat(value)
 
 
 def decode(raw):
@@ -185,7 +192,7 @@ class AppliedConfiguration:
             raise ConfigurationError('CONFIG_INVALID')
         text(document['mapName']); text(document['generatedAt'], 64)
         try:
-            if datetime.fromisoformat(document['generatedAt'].replace('Z', '+00:00')).tzinfo is None:
+            if timestamp(document['generatedAt']).tzinfo is None:
                 raise ValueError()
         except ValueError:
             raise ConfigurationError('CONFIG_INVALID') from None

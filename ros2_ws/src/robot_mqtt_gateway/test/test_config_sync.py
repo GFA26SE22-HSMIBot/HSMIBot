@@ -125,6 +125,17 @@ def test_invalid_snapshot_rejected(local,mutate,code):
     raw,req=document(change=mutate)
     with pytest.raises(ConfigurationError,match=code):AppliedConfiguration(raw,req,local)
 
+@pytest.mark.parametrize('stamp',['2026-11-13T06:34:13Z','2026-11-13T06:34:13.1Z','2026-11-13T06:34:13.123Z',
+                                  '2026-11-13T06:34:13.123456789Z','2026-11-13T13:34:13.12345+07:00'])
+def test_java_instant_precisions_are_accepted(local,stamp):
+    raw,req=document(change=lambda d:d.update(generatedAt=stamp))
+    assert AppliedConfiguration(raw,req,local).document['generatedAt']==stamp
+
+@pytest.mark.parametrize('stamp',['2026-11-13T06:34:13.123','2026-11-13T06:34:13'])
+def test_generated_at_needs_an_offset(local,stamp):
+    raw,req=document(change=lambda d:d.update(generatedAt=stamp))
+    with pytest.raises(ConfigurationError,match='CONFIG_INVALID'):AppliedConfiguration(raw,req,local)
+
 def test_invalid_duplicate_json_and_notification():
     for raw in (b'{"a":1,"a":2}',b'{',b'{"a":NaN}'):
         with pytest.raises(ConfigurationError):decode(raw)
