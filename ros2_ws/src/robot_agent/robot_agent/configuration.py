@@ -25,6 +25,9 @@ HASH = re.compile(r'[a-f0-9]{64}\Z')
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z')
 MAX_BYTES = 2 * 1024 * 1024
 FRACTION = re.compile(r'\.(\d{1,9})(?=[+-]\d\d:\d\d\Z)')
+# map_saver prints 9 decimals while the Backend keeps the registration doubles (e.g. 0.050000001 vs
+# 0.05000000074505806); the YAML/PGM sha256 already pin the map. Same value as full_ros.MAP_TOLERANCE.
+MAP_TOLERANCE = 1e-6
 
 
 class ConfigurationError(ValueError):
@@ -112,9 +115,9 @@ class LocalMap:
                 meta['status'] != 'READY' or meta['frameId'] != 'map' or
                 type(meta['width']) is not int or type(meta['height']) is not int or
                 (meta['width'], meta['height']) != self.raster[:2] or
-                not finite(meta['resolution']) or not math.isclose(meta['resolution'], self.params['resolution'], rel_tol=0, abs_tol=1e-12) or
+                not finite(meta['resolution']) or not math.isclose(meta['resolution'], self.params['resolution'], rel_tol=0, abs_tol=MAP_TOLERANCE) or
                 not isinstance(meta['origin'], list) or len(meta['origin']) != 3 or
-                any(not finite(a) or not math.isclose(a, b, rel_tol=0, abs_tol=1e-12) for a, b in zip(meta['origin'], self.params['origin']))):
+                any(not finite(a) or not math.isclose(a, b, rel_tol=0, abs_tol=MAP_TOLERANCE) for a, b in zip(meta['origin'], self.params['origin']))):
             raise ConfigurationError('MAP_MISMATCH')
 
     def point(self, x, y, free=True):
