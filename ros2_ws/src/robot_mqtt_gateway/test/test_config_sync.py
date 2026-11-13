@@ -137,6 +137,16 @@ def test_backend_registration_doubles_match_the_9_decimal_yaml(local):
         with pytest.raises(ConfigurationError, match='MAP_MISMATCH'):
             AppliedConfiguration(raw, req, local)
 
+def test_backend_rendered_yaml_hash_is_accepted_but_the_pgm_still_pins_the_map(local):
+    # Live map 16: robot YAML 66153ee5..., Mapping Studio registration YAML abf52576... (same PGM 1aa20eac...).
+    rendered = hashlib.sha256(b'resolution: 0.05000000074505806\n').hexdigest()
+    raw, req = document(change=lambda d: d['configuration']['map'].update(yamlSha256=rendered))
+    assert AppliedConfiguration(raw, req, local).request['configVersion'] == 8
+    for change in (dict(imageSha256=rendered), dict(yamlSha256='0'*63), dict(yamlSha256=None)):
+        raw, req = document(change=lambda d: d['configuration']['map'].update(change))
+        with pytest.raises(ConfigurationError, match='MAP_MISMATCH'):
+            AppliedConfiguration(raw, req, local)
+
 def test_config_sync_and_gateway_pose_share_one_map_tolerance():
     from robot_agent.configuration import MAP_TOLERANCE
     from robot_mqtt_gateway import full_ros
