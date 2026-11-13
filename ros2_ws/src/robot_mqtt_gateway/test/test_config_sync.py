@@ -125,6 +125,23 @@ def test_invalid_snapshot_rejected(local,mutate,code):
     raw,req=document(change=mutate)
     with pytest.raises(ConfigurationError,match=code):AppliedConfiguration(raw,req,local)
 
+def test_backend_registration_doubles_match_the_9_decimal_yaml(local):
+    # Live map 16: YAML 0.050000001 / -2.578746304, Backend 0.05000000074505806 / -2.5787463041540706.
+    res, (x, y, yaw) = local.params['resolution'], local.params['origin']
+    def shift(d, dr, dx):
+        d['configuration']['map'].update(resolution=res + dr, origin=[x + dx, y - dx, yaw])
+    raw, req = document(change=lambda d: shift(d, -2.5e-10, -1.5e-10))
+    assert AppliedConfiguration(raw, req, local).request['configVersion'] == 8
+    for dr, dx in ((2e-6, 0), (0, 2e-6)):
+        raw, req = document(change=lambda d: shift(d, dr, dx))
+        with pytest.raises(ConfigurationError, match='MAP_MISMATCH'):
+            AppliedConfiguration(raw, req, local)
+
+def test_config_sync_and_gateway_pose_share_one_map_tolerance():
+    from robot_agent.configuration import MAP_TOLERANCE
+    from robot_mqtt_gateway import full_ros
+    assert MAP_TOLERANCE == full_ros.MAP_TOLERANCE
+
 @pytest.mark.parametrize('stamp',['2026-11-13T06:34:13Z','2026-11-13T06:34:13.1Z','2026-11-13T06:34:13.123Z',
                                   '2026-11-13T06:34:13.123456789Z','2026-11-13T13:34:13.12345+07:00'])
 def test_java_instant_precisions_are_accepted(local,stamp):
