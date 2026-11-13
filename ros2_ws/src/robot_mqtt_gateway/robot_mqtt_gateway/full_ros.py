@@ -15,6 +15,7 @@ import uuid
 from robot_agent.full_navigation import NavigationExecution
 from robot_mqtt_gateway import full_protocol
 from robot_mqtt_gateway.protocol import Rejected
+from robot_mqtt_gateway.speed_policy import SpeedPolicy
 
 EFFECT_REQUEST = '/full/effect_request'
 EFFECT_RESULT = '/full/effect_result'
@@ -22,7 +23,6 @@ EFFECT_RESULT = '/full/effect_result'
 EFFECT_CANCEL = '/full/effect_cancel'
 EFFECTS_NODE = 'robot_agent_effects'
 EFFECTS_PUBLISHES = {EFFECT_RESULT, '/rosout', '/parameter_events'}
-WAIT_SECONDS = 1.0
 # One admitted Teleop sample authorizes motion for this long; the Backend stamps the same window
 # into expiresAt. The motor lease is renewed from the local tick, well inside NavigationGate.LEASE_SECONDS,
 # so Backend/MQTT jitter stops the robot instead of latching the motor gate into a permanent fault.
@@ -83,6 +83,8 @@ class FullRos:
         self.admitted_model = None
         # PATROL_ZONE owns the navigation execution and the effects agent until it reports; one stop result waits here.
         self.patrol = self.patrol_result = None
+        # Spatial speed zones of the navigation step in progress; the published limit follows the localized pose.
+        self.policy = self.policy_step = self.policy_base = self.applied_limit = None
         self.sequence = 0
         self.session = uuid.uuid4().hex
         self.status = {}
@@ -371,25 +373,76 @@ class FullRos:
             params = value['params']
             # Every leg is admitted before the robot moves at all; each is checked again when it starts.
             if (not self.ready() or not self.idle() or self.active is not None or not self.effects_ready() or
+                    not self._policy_enforceable(params) or
                     not all(self.configuration.navigation_permitted(full_protocol.patrol_leg(params, point))
                             for point in params['waypoints'])):
                 raise RuntimeError('FULL_ADMISSION_FAILED')
+            self._set_policy(value['step_id'], params)
             self.patrol = Patrol(value)
             self._start_leg()
             return
         if (not self.ready() or self.active is not None or self.local is not None or self.patrol is not None or
-                self.teleop_session is not None or not self.configuration.navigation_permitted(value['params'])):
+                self.teleop_session is not None or not self._policy_enforceable(value['params']) or
+                not self.configuration.navigation_permitted(value['params'])):
             raise RuntimeError('FULL_ADMISSION_FAILED')
         self.active = value
         self.admitted_model = self.configuration.world_model
-        self.execution.start(value['params'])
+        self._set_policy(value['step_id'], value['params'])
+        self.execution.start(self._goal(value['params']))
 
     def _start_leg(self):
         patrol = self.patrol
         leg = full_protocol.patrol_leg(patrol.params, patrol.route[patrol.leg])
         self.active = dict(patrol.value, params=leg)
         self.admitted_model = self.configuration.world_model
-        self.execution.start(leg)
+        self.execution.start(self._goal(leg))
+
+    def _goal(self, params):
+        """The adapter's goal: never the zones themselves, and a max_speed already lowered for the current pose."""
+        goal = {key: item for key, item in params.items() if key != 'speed_zones'}
+        limit = self._policy_limit()
+        if limit is not None:
+            goal['max_speed'] = limit
+        return goal
+
+    def _policy_enforceable(self, params):
+        """speed_zones need an adapter that can change the limit of a running goal."""
+        return 'speed_zones' not in params or callable(getattr(self.execution.adapter, 'set_speed_limit', None))
+
+    def _set_policy(self, step, params):
+        zones = params.get('speed_zones')
+        self.policy = SpeedPolicy(full_protocol.speed_zones(zones)) if zones else None
+        # full_protocol.parameters defaults max_speed to 0.2; a zone limit needs a number to compare with.
+        self.policy_step = step
+        self.policy_base = params.get('max_speed', 0.2 if zones else None)
+        self.applied_limit = None
+
+    def _clear_policy(self, step=None):
+        if step is None or self.policy_step == step:
+            self.policy = self.policy_step = self.policy_base = self.applied_limit = None
+
+    def _pose(self):
+        pose = getattr(self.localization, 'pose', None)
+        try:
+            return pose() if callable(pose) else None
+        except Exception:
+            return None
+
+    def _policy_limit(self):
+        """The max_speed to start a goal with: the step's own, or a lower zone limit at the current pose."""
+        if self.policy is None:
+            return self.policy_base
+        self.applied_limit = self.policy.limit(self.policy_base, self._pose())
+        return self.applied_limit
+
+    def _apply_policy(self, step):
+        """Each lease tick: publish a new limit as soon as the footprint enters or clearly leaves a zone."""
+        if self.policy is None or self.policy_step != step:
+            return
+        limit = self.policy.limit(self.policy_base, self._pose())
+        if limit != self.applied_limit:
+            self.execution.adapter.set_speed_limit(limit)
+            self.applied_limit = limit
 
     def _start_effect(self, action):
         """A stop effect under its own step_id, so the effects agent and EFFECT_CANCEL address only this read."""
@@ -414,6 +467,7 @@ class FullRos:
 
     def _end_patrol(self, status, output=None, error=None):
         value, self.patrol = self.patrol.value, None
+        self._clear_policy(value['step_id'])
         return dict(workflow_id=value['workflow_id'], step_id=value['step_id'], status=status,
                     output={} if output is None else output, error=error)
 
@@ -485,6 +539,14 @@ class FullRos:
         if not self.execution.adapter.has_active_goal():
             # Server discovery / pending acceptance grants no motor authority.
             return
+        try:
+            self._apply_policy(step)
+        except Exception:
+            # A speed limit that cannot be applied must not keep motor authority.
+            if self.patrol is not None and self.patrol.step == step:
+                self.patrol_result = self._end_patrol('FAILED', error='SPEED_LIMIT_NOT_APPLIED')
+            self.stop(step, fault=True)
+            return
         self.sequence += 1
         value = dict(execution=self.session + ':' + step, sequence=self.sequence,
                      deadline=time.monotonic() + min(0.25, backend_left))
@@ -498,6 +560,7 @@ class FullRos:
                 dict(workflow_id=local['workflow_id'], step_id=local['step_id']), separators=(',', ':'))))
 
     def stop(self, step=None, fault=False):
+        self._clear_policy(step)
         if step is None:
             self.stop_teleop()
         if self.patrol is not None and (step is None or self.patrol.step == step):
@@ -518,6 +581,7 @@ class FullRos:
 
     def cancel(self, step):
         """Backend CANCEL: zero the motor lease now, then request Nav2 cancellation."""
+        self._clear_policy(step)
         if self.patrol is not None and self.patrol.step == step:
             self.patrol = None
             if self.local is not None:
@@ -714,11 +778,12 @@ class FullRos:
         local = self.local
         if local is not None:
             if local['type'] == 'CONDITION':
-                if time.monotonic() - self.local_started < WAIT_SECONDS:
+                seconds = local['params']['duration_seconds']
+                if time.monotonic() - self.local_started < seconds:
                     return None
                 self.local = None
                 return dict(workflow_id=local['workflow_id'], step_id=local['step_id'], status='SUCCEEDED',
-                            output=dict(action='WAIT', duration_seconds=1, reason='DELAY'), error=None)
+                            output=dict(action='WAIT', duration_seconds=seconds, reason='DELAY'), error=None)
             result = self.effect_result
             if result is None:
                 return None

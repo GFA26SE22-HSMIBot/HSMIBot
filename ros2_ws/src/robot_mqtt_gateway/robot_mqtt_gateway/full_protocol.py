@@ -258,14 +258,49 @@ def _sensors(value):
 # bound because its step budget multiplies the leg timeout by every leg and stop.
 NAVIGATION_MAX_TIMEOUT_SECONDS = 600
 PATROL_LEG_MAX_TIMEOUT_SECONDS = 120
+# WAIT runs in the Gateway without motor authority.
+WAIT_MAX_SECONDS = 3600
+# SPEED zones the Backend resolved for one navigation command; the Robot never sees the Zone itself.
+SPEED_ZONES_MAX = 8
+SPEED_ZONE_VERTICES_MAX = 8
+# Static FULL angular ceiling: DWB max_vel_theta and behavior_server max_rotational_vel in the Nav2 params.
+# A zone asking for less than this cannot be honoured by a speed limit, so it is refused.
+NAV_MAX_ANGULAR_SPEED = 0.5
+
+
+def speed_zones(value):
+    """Optional speed_zones: [{max_speed, max_angular, polygon: [[x, y], ...]}] in the map frame."""
+    if not isinstance(value, list) or not 1 <= len(value) <= SPEED_ZONES_MAX:
+        raise Rejected('INVALID_SPEED_ZONES')
+    zones = []
+    for zone in value:
+        _fields(zone, ('max_speed', 'max_angular', 'polygon'), (), 'INVALID_SPEED_ZONES')
+        polygon = zone['polygon']
+        if (not _number(zone['max_speed'], 0, 0.2) or zone['max_speed'] <= 0
+                or not _number(zone['max_angular'], 0, TELEOP_MAX_ANGULAR_SPEED) or zone['max_angular'] <= 0
+                or not isinstance(polygon, list) or not 3 <= len(polygon) <= SPEED_ZONE_VERTICES_MAX
+                or not all(isinstance(p, list) and len(p) == 2 and all(_number(v, -1000, 1000) for v in p)
+                           for p in polygon)):
+            raise Rejected('INVALID_SPEED_ZONES')
+        points = [(float(x), float(y)) for x, y in polygon]
+        area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))
+        if abs(area) <= 1e-9:
+            raise Rejected('INVALID_SPEED_ZONES')
+        if zone['max_angular'] < NAV_MAX_ANGULAR_SPEED:
+            raise Rejected('SPEED_ZONE_ANGULAR_UNENFORCEABLE')
+        zones.append(dict(max_speed=float(zone['max_speed']), max_angular=float(zone['max_angular']),
+                          polygon=points))
+    return zones
 
 
 def parameters(value):
     """MOVE_TO_POINT input."""
     required = {'x', 'y', 'yaw', 'timeout_seconds'}
     if (not isinstance(value, dict) or not required <= set(value) or
-            set(value) - required - {'frame_id', 'max_speed'}):
+            set(value) - required - {'frame_id', 'max_speed', 'speed_zones'}):
         raise Rejected('INVALID_NAVIGATION_PARAMETERS')
+    if 'speed_zones' in value:
+        speed_zones(value['speed_zones'])
     for key, bound in (('x', 1000), ('y', 1000), ('yaw', math.pi)):
         number = value[key]
         if type(number) not in (int, float) or not -bound <= number <= bound:
@@ -453,9 +488,9 @@ def patrol_vision(params, point):
 
 
 def patrol_route(params):
-    """Every waypoint in order, then back to the first one; a single waypoint is visited once."""
+    """Every waypoint in order, then back to the first unless return_to_start is false; one waypoint is visited once."""
     points = params['waypoints']
-    return points + points[:1] if len(points) > 1 else list(points)
+    return points + points[:1] if len(points) > 1 and params.get('return_to_start', True) else list(points)
 
 
 def patrol_effect_seconds(params):
@@ -471,13 +506,16 @@ def patrol_seconds(params):
 
 def patrol_parameters(value):
     """PATROL_ZONE input: Endpoint poses in patrol order, each with the image the Backend reserved for that stop."""
-    _fields(value, ('waypoints', 'leg_timeout_seconds', 'max_speed', 'frame_id', 'sensors', 'person'), (),
-            'INVALID_PATROL_PARAMETERS')
+    _fields(value, ('waypoints', 'leg_timeout_seconds', 'max_speed', 'frame_id', 'sensors', 'person'),
+            ('return_to_start', 'speed_zones'), 'INVALID_PATROL_PARAMETERS')
     points = value['waypoints']
     if (not isinstance(points, list) or not 1 <= len(points) <= PATROL_MAX_STOPS or value['frame_id'] != 'map'
             or not _sensors(value['sensors'])
-            or not _integer(value['leg_timeout_seconds'], 1, PATROL_LEG_MAX_TIMEOUT_SECONDS)):
+            or not _integer(value['leg_timeout_seconds'], 1, PATROL_LEG_MAX_TIMEOUT_SECONDS)
+            or type(value.get('return_to_start', True)) is not bool):
         raise Rejected('INVALID_PATROL_PARAMETERS')
+    if 'speed_zones' in value:
+        speed_zones(value['speed_zones'])
     _fields(value['person'], ('timeout_seconds', 'min_confidence', 'max_age_seconds', 'capture_seconds'), (),
             'INVALID_PATROL_PARAMETERS')
     for point in points:
@@ -531,8 +569,8 @@ Action = namedtuple('Action', 'kind parameters seconds output')
 ACTIONS = {
     ('NAVIGATE', 'MOVE_TO_POINT'): Action('navigation', parameters, lambda p: p['timeout_seconds'], navigation_output),
     ('NAVIGATE', 'PATROL_ZONE'): Action('patrol', patrol_parameters, patrol_seconds, patrol_output),
-    # The 1 s WAIT gets 2 s grace so its execution timeout never races its own completion.
-    ('CONDITION', 'WAIT'): Action('wait', None, lambda p: 3, None),
+    # WAIT gets 2 s grace so its execution timeout never races its own completion.
+    ('CONDITION', 'WAIT'): Action('wait', None, lambda p: p['duration_seconds'] + 2, None),
     ('SENSE_AND_DETECT', 'READ_ENVIRONMENT'): Action('effect', environment_parameters, environment_seconds,
                                                      environment_output),
     ('SENSE_AND_DETECT', 'ANALYZE_VISION'): Action('effect', vision_parameters, vision_seconds, vision_output),
@@ -626,13 +664,13 @@ def validate(value, expected_type=None):
             proxy.update(stepType='CONDITION', action='WAIT', input={'duration_seconds': 1})
     elif kind == 'STEP_RESULT' and value.get('status') == 'SUCCEEDED':
         out = value.get('output')
-        if out != {'duration_seconds': 1}:
+        if not (isinstance(out, dict) and set(out) == {'duration_seconds'}):
             check = OUTPUTS.get(out.get('action')) if isinstance(out, dict) else None
             if check is None:
                 raise Rejected('INVALID_FULL_SUCCESS')
             check(out)
             proxy['output'] = {'duration_seconds': 1}
-    wait_validate(proxy, expected_type)
+    wait_validate(proxy, expected_type, max_wait_seconds=WAIT_MAX_SECONDS)
     canonical(value)
     return value
 

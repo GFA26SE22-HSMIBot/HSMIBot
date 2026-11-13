@@ -59,7 +59,8 @@
           "properties": {
             "duration_seconds": {
               "type": "integer",
-              "const": 1
+              "minimum": 1,
+              "maximum": 3600
             }
           }
         },
@@ -153,6 +154,47 @@
               "type": "number",
               "exclusiveMinimum": 0,
               "maximum": 0.2
+            },
+            "speed_zones": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "max_speed",
+                  "max_angular",
+                  "polygon"
+                ],
+                "properties": {
+                  "max_speed": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 0.2
+                  },
+                  "max_angular": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 0.8
+                  },
+                  "polygon": {
+                    "type": "array",
+                    "minItems": 3,
+                    "maxItems": 8,
+                    "items": {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "items": {
+                        "type": "number",
+                        "minimum": -1000,
+                        "maximum": 1000
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         },
@@ -694,7 +736,8 @@
           "properties": {
             "duration_seconds": {
               "type": "integer",
-              "const": 1
+              "minimum": 1,
+              "maximum": 3600
             }
           }
         },
@@ -1975,6 +2018,50 @@
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 10
+                }
+              }
+            },
+            "return_to_start": {
+              "type": "boolean"
+            },
+            "speed_zones": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "max_speed",
+                  "max_angular",
+                  "polygon"
+                ],
+                "properties": {
+                  "max_speed": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 0.2
+                  },
+                  "max_angular": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 0.8
+                  },
+                  "polygon": {
+                    "type": "array",
+                    "minItems": 3,
+                    "maxItems": 8,
+                    "items": {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "items": {
+                        "type": "number",
+                        "minimum": -1000,
+                        "maximum": 1000
+                      }
+                    }
+                  }
                 }
               }
             }

@@ -71,7 +71,8 @@ def instant(value):
         raise Rejected('INVALID_EXPIRY') from None
 
 
-def validate(value, expected_type=None):
+def validate(value, expected_type=None, max_wait_seconds=1):
+    """The schema allows longer WAITs; this frozen WAIT-only profile keeps max_wait_seconds=1."""
     try:
         if next(VALIDATOR.iter_errors(value), None) is not None:
             raise Rejected('SCHEMA_REJECTED')
@@ -86,10 +87,14 @@ def validate(value, expected_type=None):
         if value['type'] == 'COMMAND':
             if type(value['input']['duration_seconds']) is not int:
                 raise Rejected('JSON_INTEGER_REQUIRED')
+            if value['input']['duration_seconds'] > max_wait_seconds:
+                raise Rejected('WAIT_DURATION_UNSUPPORTED')
             instant(value['expiresAt'])
         if value['type'] == 'STEP_RESULT' and value['status'] == 'SUCCEEDED':
             if type(value['output']['duration_seconds']) is not int:
                 raise Rejected('JSON_INTEGER_REQUIRED')
+            if value['output']['duration_seconds'] > max_wait_seconds:
+                raise Rejected('WAIT_DURATION_UNSUPPORTED')
         canonical(value)
         return value
     except (KeyError, TypeError, RecursionError):

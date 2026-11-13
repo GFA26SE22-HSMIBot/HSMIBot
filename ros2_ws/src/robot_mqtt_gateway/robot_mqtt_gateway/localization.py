@@ -208,6 +208,17 @@ class LocalizationGuard:
             later = self.node.get_clock().now() + Duration(seconds=1.0)
             return self.buffer.lookup_transform('map', 'base_footprint', later)
 
+    def pose(self):
+        """(x, y) of base_footprint in map from a fresh transform, or None; read-only, never grants authority."""
+        try:
+            tf = self._map_base()
+            t = tf.transform.translation
+            if not self._stamp_fresh(tf.header.stamp, 1.1) or not all(finite(v) for v in (t.x, t.y)):
+                return None
+            return (float(t.x), float(t.y))
+        except Exception:
+            return None
+
     def _verify(self, request, response):
         self.ready()  # Refresh evidence at the confirmation instant.
         accepted = self.state.verify(request.data)
