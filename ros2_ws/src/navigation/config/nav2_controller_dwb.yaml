@@ -31,9 +31,12 @@ controller_server:
       max_vel_x: 0.2
       max_vel_y: 0.0
       max_vel_theta: 0.65
-      min_speed_xy: 0.0
+      # Motor deadband measured on the robot (Missions 29-32 odometry): below ~0.05 m/s or ~0.15 rad/s the
+      # wheels barely turn. DWB rejects a sample only when it is under BOTH minimums, so it can no longer pick
+      # a 0.02-0.1 rad/s turn in place that never moves the robot ("Failed to make progress", Mission 36).
+      min_speed_xy: 0.05
       max_speed_xy: 0.2
-      min_speed_theta: 0.0
+      min_speed_theta: 0.2
       acc_lim_x: 2.5
       acc_lim_y: 0.0
       acc_lim_theta: 3.2

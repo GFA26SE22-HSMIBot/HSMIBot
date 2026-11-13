@@ -26,6 +26,7 @@ The FULL chain is `controller_server`/`behavior_server`/Gateway Teleop → `/ful
 | MQTT MOVE_TO_POINT contract | `input.max_speed` | (0, 0.20], Gateway default 0.20, Backend default 0.10 | — | Published per goal as an **absolute** Nav2 `SpeedLimit` on `/full/speed_limit` (`percentage=false`) |
 | MQTT PATROL_ZONE contract | `input.max_speed` | ≤ 0.20 | — | Same per-leg SpeedLimit |
 | DWB `FollowPath` | `max_vel_x` / `max_speed_xy` | 0.20 / 0.20 (`max_vel_y` 0) | `max_vel_theta` 0.65 | `nav2_controller_dwb.yaml` |
+| DWB `FollowPath` floor | `min_speed_xy` / `min_speed_theta` | 0.05 | 0.2 | A sample is rejected only when under both (motor deadband, section 7) |
 | behavior_server | `max_rotational_vel` | — | 0.65 | spin/backup recoveries |
 | velocity_smoother | `max_velocity` / `min_velocity` | ±0.50 | ±0.50 | Mechanical ceiling, `max_accel` 2.5 / 3.2 |
 | collision_monitor stop zone | `stop_zone` polygon | 0 inside | 0 inside | 0.02 m beyond each footprint edge (±0.17 × ±0.145 m), `max_points: 0` |
@@ -148,3 +149,31 @@ Known limitation (Nav2 behaviour, not changed): the global `obstacle_layer` rayt
 So an unexplored area the LiDAR can see into (an open doorway) may become plannable while it is in view; goal
 admission still refuses targets there. A keep-out costmap filter would be the next step if that matters.
 Not verified on hardware: no costmap was visualised and no plan was computed on a real saved map.
+
+## 7. Motor deadband and the FULL recovery tree (2026-11-13)
+
+Mission 36 (EP_PN2_04 → EP_0012 on map 16) stood still and ended in a latched motor fault. Two causes:
+
+1. **Deadband.** Odometry recorded during Missions 29–32 (`/evaluation` best sample vs `/odom`):
+
+   | Commanded | Robot actually moved |
+   | --- | --- |
+   | turn in place 0.05–0.10 rad/s | 0–17 % of samples |
+   | turn in place 0.10–0.15 rad/s | 0–67 % |
+   | turn in place ≥ 0.20 rad/s | 82–100 % |
+   | forward < 0.05 m/s | 6–14 % |
+   | forward 0.05–0.075 m/s | 88 % |
+
+   With `min_speed_xy`/`min_speed_theta` at 0, DWB mostly chose 0.02–0.1 rad/s turns while aligning, the wheels did
+   not turn, and the progress checker (5 cm in 10 s) aborted FollowPath three times. Humble's
+   `KinematicParameters::isValidSpeed` drops a sample only when |v_xy| < `min_speed_xy` **and** |ω| <
+   `min_speed_theta`, so both are now set (0.05 m/s, 0.2 rad/s). A speed zone below 0.05 m/s cannot move the robot
+   either way; with the floor DWB can then only turn in place there.
+
+2. **Wait recovery.** Humble's default `navigate_to_pose_w_replanning_and_recovery.xml` cycles Clear → Spin →
+   Wait 5 s → BackUp. Wait publishes nothing; the Velocity Smoother stops publishing `velocity_timeout` (1 s)
+   after the last command and NavigationGate latched `COMMAND_TIMEOUT` 0.25 s later (observed 1.24 s after Wait
+   began), which the Gateway reported as `ROS_GRAPH_ISOLATION_LOST`. In FULL mode `bt_navigator` now loads
+   `config/navigate_to_pose_no_wait.xml` (the same tree without Wait). NavigationGate, the watchdog and the
+   collision monitor are unchanged; a Collision Monitor stop still latches the same way (comment in
+   `navigation_gate.py`).

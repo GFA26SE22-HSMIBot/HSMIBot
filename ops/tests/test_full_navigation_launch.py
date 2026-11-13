@@ -5,6 +5,7 @@ from pathlib import Path
 import runpy
 import unittest
 from unittest.mock import patch
+import xml.etree.ElementTree as ET
 
 import yaml
 
@@ -45,6 +46,30 @@ class FullNavigationLaunchTests(unittest.TestCase):
         self.assertNotIn(('cmd_vel', '/full/cmd_vel_nav'), nodes['behavior_server']['remappings'])
         self.assertFalse(any('_action' in key or key == 'goal_pose'
                              for key, _ in nodes['bt_navigator']['remappings']))
+        self.assertEqual(len(nodes['bt_navigator']['parameters']), 1)
+
+    def test_full_tree_has_no_recovery_that_silences_the_velocity_stream(self):
+        pi = [p for p in self.components('true')['bt_navigator']['parameters'] if isinstance(p, dict)]
+        self.assertEqual(pi, [{'default_nav_to_pose_bt_xml':
+                               '/home/ubuntu/ros2_ws/src/navigation/config/navigate_to_pose_no_wait.xml'}])
+        with patch.dict(os.environ, {'HSMIBOT_ROS_ROOT': str(NAV.parents[1])}):
+            overrides = [p for p in self.components('true')['bt_navigator']['parameters'] if isinstance(p, dict)]
+        self.assertEqual(len(overrides), 1)
+        path = Path(overrides[0]['default_nav_to_pose_bt_xml'])
+        self.assertEqual(path, NAV / 'config/navigate_to_pose_no_wait.xml')
+        tree = ET.parse(path).getroot()
+        tags = [element.tag for element in tree.iter()]
+        self.assertNotIn('Wait', tags)
+        recoveries = tree.find('.//RoundRobin[@name="RecoveryActions"]')
+        self.assertEqual([child.tag for child in recoveries], ['Sequence', 'Spin', 'BackUp'])
+        self.assertEqual(tree.find('.//FollowPath').get('controller_id'), 'FollowPath')
+        self.assertEqual(tree.find('.//ComputePathToPose').get('planner_id'), 'GridBased')
+        self.assertEqual(tree.find('.//RecoveryNode[@name="NavigateRecovery"]').get('number_of_retries'), '6')
+        # Every BT node used must already be loaded by bt_navigator.
+        loaded = yaml.safe_load((NAV / 'config/nav2_params.yaml').read_bytes())['bt_navigator']['ros__parameters']['plugin_lib_names']
+        for plugin in ('nav2_spin_action_bt_node', 'nav2_back_up_action_bt_node', 'nav2_clear_costmap_service_bt_node',
+                       'nav2_recovery_node_bt_node', 'nav2_round_robin_node_bt_node', 'nav2_goal_updated_condition_bt_node'):
+            self.assertIn(plugin, loaded)
 
     def test_no_new_odometry_ekf_or_tf_components(self):
         nodes = self.components('true')
