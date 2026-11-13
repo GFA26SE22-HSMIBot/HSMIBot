@@ -63,7 +63,7 @@ class FullNavigationLaunchTests(unittest.TestCase):
         self.assertNotIn('min_points', str(params))
         self.assertTrue(params['stop_zone']['enabled'])
         self.assertFalse(params['slowdown_zone']['enabled'])
-        for name, clearance in (('stop_zone', 0.05), ('slowdown_zone', 0.33)):
+        for name, clearance in (('stop_zone', 0.02), ('slowdown_zone', 0.33)):
             zone = params[name]
             self.assertEqual(zone['max_points'], 0)  # Humble triggers at points_inside > max_points.
             points = list(zip(zone['points'][::2], zone['points'][1::2]))
@@ -89,11 +89,11 @@ class FullNavigationLaunchTests(unittest.TestCase):
                 return tuple(round(value * ratio, 3) for value in velocity)
             return velocity
 
-        self.assertTrue(inside('stop_zone', (0.19, 0.0)))
-        self.assertEqual(configured_action((0.19, 0.0)), (0.0, 0.0, 0.0))
-        self.assertFalse(inside('stop_zone', (0.25, 0.0)))
-        self.assertEqual(configured_action((0.25, 0.0)), velocity)
-        for point in ((-0.19, 0.0), (0.0, 0.17), (0.0, -0.17)):
+        self.assertTrue(inside('stop_zone', (0.16, 0.0)))
+        self.assertEqual(configured_action((0.16, 0.0)), (0.0, 0.0, 0.0))
+        self.assertFalse(inside('stop_zone', (0.19, 0.0)))
+        self.assertEqual(configured_action((0.19, 0.0)), velocity)
+        for point in ((-0.16, 0.0), (0.0, 0.14), (0.0, -0.14)):
             self.assertTrue(inside('stop_zone', point))
 
     def test_real_and_full_sim_bridges_have_no_smoothed_velocity_subscription(self):
