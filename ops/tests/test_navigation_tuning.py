@@ -52,8 +52,18 @@ class DefaultConfigurationTests(unittest.TestCase):
         for name, costmap in costmaps(self.params).items():
             inflation = costmap['inflation_layer']
             with self.subTest(costmap=name):
-                self.assertEqual((inflation['inflation_radius'], inflation['cost_scaling_factor']), (0.22, 6.0))
+                self.assertEqual((inflation['inflation_radius'], inflation['cost_scaling_factor']), (0.27, 5.0))
                 self.assertGreaterEqual(inflation['inflation_radius'], CIRCUMSCRIBED)
+
+    def test_default_inflation_covers_the_collision_stop_zone(self):
+        # Turning in place sweeps the stop zone's circumscribed circle; thinner inflation lets the planner park the
+        # robot where its final turn trips the stop zone (Mission 34 at EP_PN2_02).
+        points = self.params['collision_monitor']['ros__parameters']['stop_zone']['points']
+        stop_radius = max(math.hypot(x, y) for x, y in zip(points[::2], points[1::2]))
+        self.assertAlmostEqual(stop_radius, 0.2658, places=4)
+        for name, costmap in costmaps(self.params).items():
+            with self.subTest(costmap=name):
+                self.assertGreaterEqual(costmap['inflation_layer']['inflation_radius'], stop_radius)
 
     def test_default_dwb_speed_stays_at_the_mqtt_contract_and_under_the_smoother(self):
         smoother = self.params['velocity_smoother']['ros__parameters']
@@ -196,7 +206,7 @@ class ProfileTests(unittest.TestCase):
             result[name][name]['ros__parameters']['inflation_layer'] = \
                 self.params[name][name]['ros__parameters']['inflation_layer']
         self.assertEqual(result, self.params, 'nothing else changes')
-        self.assertEqual(costmaps(self.params)['local_costmap']['inflation_layer']['inflation_radius'], 0.22)
+        self.assertEqual(costmaps(self.params)['local_costmap']['inflation_layer']['inflation_radius'], 0.27)
 
     def test_speed_profile_requires_the_bridge_limit(self):
         for env in ({}, dict(HSMIBOT_MAX_LINEAR_SPEED='0.20'), dict(HSMIBOT_MAX_LINEAR_SPEED='0.299'),
