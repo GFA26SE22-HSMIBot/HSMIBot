@@ -38,6 +38,10 @@ def composable_nodes(context):
                     [('goal_pose', '/full/disabled_goal_pose')]
                     if full_navigation else [])
     full_speed = [('speed_limit', '/full/speed_limit')] if full_navigation else []
+    # NavigationGate latches a Mission whose velocity stream stops; Humble's default tree has a 5 s Wait recovery.
+    full_tree = ([{'default_nav_to_pose_bt_xml':
+                   os.path.join(navigation_package_path, 'config/navigate_to_pose_no_wait.xml')}]
+                 if full_navigation else [])
     use_sim_time = LaunchConfiguration('use_sim_time')
     autostart = LaunchConfiguration('autostart')
     params_file = LaunchConfiguration('params_file')
@@ -103,7 +107,7 @@ def composable_nodes(context):
             package='nav2_bt_navigator',
             plugin='nav2_bt_navigator::BtNavigator',
             name='bt_navigator',
-            parameters=[params_file],
+            parameters=[params_file] + full_tree,
             remappings=remappings + full_actions),
         ComposableNode(
             package='nav2_waypoint_follower',

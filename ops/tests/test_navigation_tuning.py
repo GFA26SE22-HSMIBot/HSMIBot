@@ -75,6 +75,22 @@ class DefaultConfigurationTests(unittest.TestCase):
         self.assertEqual(self.follow['max_vel_y'], 0.0)
         self.assertEqual(smoother['max_velocity'], [0.50, 0.0, 0.80])
 
+    def test_dwb_never_samples_a_command_inside_the_motor_deadband(self):
+        # Humble KinematicParameters::isValidSpeed rejects a sample only when |v_xy| < min_speed_xy AND
+        # |theta| < min_speed_theta; both must be set or slow turns in place stay valid.
+        follow = self.follow
+
+        def valid(x, theta):
+            return not (abs(x) < follow['min_speed_xy'] and abs(theta) < follow['min_speed_theta'])
+
+        self.assertEqual((follow['min_speed_xy'], follow['min_speed_theta']), (0.05, 0.2))
+        for theta in (0.02, 0.06, 0.1, 0.15):
+            self.assertFalse(valid(0.0, theta))
+        self.assertTrue(valid(0.0, 0.2))
+        self.assertTrue(valid(0.05, 0.0))
+        self.assertLess(follow['min_speed_xy'], follow['max_speed_xy'])
+        self.assertLess(follow['min_speed_theta'], follow['max_vel_theta'])
+
     def test_bridge_gateway_and_contract_defaults_are_unchanged(self):
         bridge = (SRC / 'driver/controller/controller/minimal_motor_bridge.py').read_text()
         self.assertIn("os.environ.get('HSMIBOT_MAX_LINEAR_SPEED', '0.20')", bridge)
