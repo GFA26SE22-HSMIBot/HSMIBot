@@ -1920,9 +1920,7 @@
             "waypoints",
             "leg_timeout_seconds",
             "max_speed",
-            "frame_id",
-            "sensors",
-            "person"
+            "frame_id"
           ],
           "properties": {
             "waypoints": {
@@ -1935,8 +1933,7 @@
                 "required": [
                   "x",
                   "y",
-                  "yaw",
-                  "media_id"
+                  "yaw"
                 ],
                 "properties": {
                   "x": {
@@ -2023,6 +2020,11 @@
             },
             "return_to_start": {
               "type": "boolean"
+            },
+            "dwell_seconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30
             },
             "speed_zones": {
               "type": "array",

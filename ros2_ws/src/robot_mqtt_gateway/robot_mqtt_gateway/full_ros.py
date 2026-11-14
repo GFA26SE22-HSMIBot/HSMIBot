@@ -63,13 +63,16 @@ def execution_mode():
 
 
 class Patrol:
-    """A PATROL_ZONE step: Nav2 legs and, at each stop, READ_ENVIRONMENT then the person check; one at a time."""
+    """A PATROL_ZONE step: Nav2 legs and, at each stop, either a plain dwell (dwell-only form) or READ_ENVIRONMENT
+    then the person check; one at a time."""
 
     def __init__(self, value):
         self.value, self.params = value, value['params']
         self.route = full_protocol.patrol_route(self.params)
-        self.effect_seconds = full_protocol.patrol_effect_seconds(self.params)
+        self.dwell = self.params['dwell_seconds'] if full_protocol.patrol_dwell_only(self.params) else None
+        self.effect_seconds = None if self.dwell is not None else full_protocol.patrol_effect_seconds(self.params)
         self.leg = 0  # the leg in progress, or the stop it reached
+        self.dwell_until = None  # monotonic end of the dwell at the current stop
         self.stops, self.environment = [], None
 
     @property
@@ -379,7 +382,9 @@ class FullRos:
         if value.get('action') == 'PATROL_ZONE':
             params = value['params']
             # Every leg is admitted before the robot moves at all; each is checked again when it starts.
-            if (not self.ready() or not self.idle() or self.active is not None or not self.effects_ready() or
+            needs_effects = not full_protocol.patrol_dwell_only(params)
+            if (not self.ready() or not self.idle() or self.active is not None or
+                    (needs_effects and not self.effects_ready()) or
                     not self._policy_enforceable(params) or
                     not all(self.configuration.navigation_permitted(full_protocol.patrol_leg(params, point))
                             for point in params['waypoints'])):
@@ -498,6 +503,13 @@ class FullRos:
 
     def _poll_patrol(self):
         patrol, local = self.patrol, self.local
+        if patrol.dwell_until is not None:
+            # Standing still at an Endpoint: no goal, no motor authority, nothing read.
+            if time.monotonic() < patrol.dwell_until:
+                return None
+            patrol.dwell_until = None
+            patrol.stops.append(full_protocol.patrol_stop(None, None))
+            return self._next_leg()
         if local is not None:
             reading = local['action'] == 'READ_ENVIRONMENT'
             result = self.effect_result
@@ -527,6 +539,9 @@ class FullRos:
         self.lease.publish(self.string_type(data='{}'))
         self.active = None
         if patrol.leg < len(patrol.params['waypoints']):
+            if patrol.dwell is not None:
+                patrol.dwell_until = time.monotonic() + patrol.dwell
+                return None
             self._start_effect('READ_ENVIRONMENT')
             return None
         return self._next_leg()  # back at the first Endpoint

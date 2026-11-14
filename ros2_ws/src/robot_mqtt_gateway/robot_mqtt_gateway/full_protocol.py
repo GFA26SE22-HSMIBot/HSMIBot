@@ -462,6 +462,8 @@ def navigation_output(out):
 
 
 PATROL_MAX_STOPS = 16
+# Dwell-only patrol: the robot just stands this long at every Endpoint (no sensor read, no person check).
+PATROL_DWELL_MAX_SECONDS = 30
 PATROL_STOP = ('smoke', 'temperature', 'humidity', 'air_quality_raw', 'person_count', 'media_id')
 # One environment sample per stop: the interval never applies, the effect budget is 5 s.
 PATROL_SAMPLE_INTERVAL_MS = 500
@@ -493,39 +495,50 @@ def patrol_route(params):
     return points + points[:1] if len(points) > 1 and params.get('return_to_start', True) else list(points)
 
 
+def patrol_dwell_only(params):
+    """True for the dwell-only form: stand dwell_seconds at every stop, no effects."""
+    return 'dwell_seconds' in params
+
+
 def patrol_effect_seconds(params):
     return (environment_seconds(patrol_environment(params)),
             vision_seconds(patrol_vision(params, params['waypoints'][0])))
 
 
 def patrol_seconds(params):
-    # The Backend uses the same budget: every leg, then the two effects at every stop.
-    return (len(patrol_route(params)) * params['leg_timeout_seconds']
-            + len(params['waypoints']) * sum(patrol_effect_seconds(params)))
+    # The Backend uses the same budget: every leg, then the stop (dwell, or the two effects) at every stop.
+    stop = params['dwell_seconds'] if patrol_dwell_only(params) else sum(patrol_effect_seconds(params))
+    return len(patrol_route(params)) * params['leg_timeout_seconds'] + len(params['waypoints']) * stop
 
 
 def patrol_parameters(value):
-    """PATROL_ZONE input: Endpoint poses in patrol order, each with the image the Backend reserved for that stop."""
-    _fields(value, ('waypoints', 'leg_timeout_seconds', 'max_speed', 'frame_id', 'sensors', 'person'),
+    """PATROL_ZONE input: Endpoint poses in patrol order. Either the dwell-only form (dwell_seconds, nothing at a stop
+    but standing still) or the original form (sensors + person, each stop with the image the Backend reserved)."""
+    dwell_only = isinstance(value, dict) and patrol_dwell_only(value)
+    _fields(value, ('waypoints', 'leg_timeout_seconds', 'max_speed', 'frame_id')
+            + (('dwell_seconds',) if dwell_only else ('sensors', 'person')),
             ('return_to_start', 'speed_zones'), 'INVALID_PATROL_PARAMETERS')
     points = value['waypoints']
     if (not isinstance(points, list) or not 1 <= len(points) <= PATROL_MAX_STOPS or value['frame_id'] != 'map'
-            or not _sensors(value['sensors'])
+            or not (_integer(value['dwell_seconds'], 0, PATROL_DWELL_MAX_SECONDS) if dwell_only
+                    else _sensors(value['sensors']))
             or not _integer(value['leg_timeout_seconds'], 1, PATROL_LEG_MAX_TIMEOUT_SECONDS)
             or type(value.get('return_to_start', True)) is not bool):
         raise Rejected('INVALID_PATROL_PARAMETERS')
     if 'speed_zones' in value:
         speed_zones(value['speed_zones'])
-    _fields(value['person'], ('timeout_seconds', 'min_confidence', 'max_age_seconds', 'capture_seconds'), (),
-            'INVALID_PATROL_PARAMETERS')
+    if not dwell_only:
+        _fields(value['person'], ('timeout_seconds', 'min_confidence', 'max_age_seconds', 'capture_seconds'), (),
+                'INVALID_PATROL_PARAMETERS')
     for point in points:
-        _fields(point, ('x', 'y', 'yaw', 'media_id'), (), 'INVALID_PATROL_PARAMETERS')
+        _fields(point, ('x', 'y', 'yaw') + (() if dwell_only else ('media_id',)), (), 'INVALID_PATROL_PARAMETERS')
         try:
             patrol_leg(value, point)
-            patrol_vision(value, point)
+            if not dwell_only:
+                patrol_vision(value, point)
         except Rejected:
             raise Rejected('INVALID_PATROL_PARAMETERS') from None
-    if len({point['media_id'] for point in points}) != len(points):
+    if not dwell_only and len({point['media_id'] for point in points}) != len(points):
         raise Rejected('INVALID_PATROL_PARAMETERS')
     return dict(value)
 
