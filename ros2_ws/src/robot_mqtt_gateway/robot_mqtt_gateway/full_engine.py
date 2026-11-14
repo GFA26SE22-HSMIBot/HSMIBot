@@ -136,6 +136,8 @@ class FullEngine(Engine):
                 status = self.ros.set_initial_pose(params, params['saveAsStart'], request_id=identity[0])
             elif identity[1] == 'CONFIRM_LOCALIZATION':
                 status = self.ros.confirm_localization()
+            elif identity[1] == 'AUTO_LOCALIZE':
+                status = self.ros.auto_localize()
             else:
                 # Asynchronous host request; the outcome arrives in telemetry `mode`.
                 status = self.ros.mapping_operation(identity[1], value['params'], identity[0])

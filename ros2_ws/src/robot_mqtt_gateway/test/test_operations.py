@@ -183,6 +183,16 @@ class OperationEngineTests(GatewayCase):
         self.ros.confirm_localization.assert_called_once_with()
         self.assertEqual(self.acks()[0]['status'], 'LOCALIZATION_CONFIRMED')
 
+    def test_auto_localize_routes_to_the_matcher_and_acks(self):
+        self.ros.auto_localize = Mock(return_value='AUTO_LOCALIZE_PUBLISHED')
+        self.send(operation(self.clock.wall, 'AUTO_LOCALIZE'))
+        self.ros.auto_localize.assert_called_once_with()
+        [ack] = self.acks()
+        self.assertEqual((ack['operation'], ack['accepted'], ack['status']),
+                         ('AUTO_LOCALIZE', True, 'AUTO_LOCALIZE_PUBLISHED'))
+        self.assertIsNone(next(VALIDATOR.iter_errors(ack), None))
+        self.assertFalse(self.ros.requests, 'an operation never dispatches a step')
+
     def test_duplicate_request_id_resends_the_original_ack_without_executing(self):
         value = operation(self.clock.wall)
         self.send(value)
@@ -458,6 +468,52 @@ class FullRosOperationTests(unittest.TestCase):
         self.ros.localization = LocalizationState()  # no guard: nothing to confirm with
         with self.assertRaisesRegex(Rejected, 'NOT_READY'):
             self.ros.confirm_localization()
+
+    def test_nomotion_burst_repeats_then_stops(self):
+        self.ros.set_initial_pose(self.params(), False)
+        for _ in range(20):
+            self.ros._nomotion_tick()
+        self.assertEqual(self.ros.nomotion.call_async.call_count, 10)
+
+    def test_auto_localize_seeds_amcl_where_the_scan_fits(self):
+        self.localization.scan_in_base.return_value = 'points'
+        with patch('robot_mqtt_gateway.scan_match.localize',
+                   return_value=(self.free[0], self.free[1], 0.5, 0.9, 0.3)) as localize, \
+                patch('robot_mqtt_gateway.scan_match.MapField', return_value='field') as field:
+            self.assertEqual(self.ros.auto_localize(), 'AUTO_LOCALIZE_PUBLISHED')
+            self.assertEqual(self.ros.auto_localize(), 'AUTO_LOCALIZE_PUBLISHED')
+        field.assert_called_once()  # built once per registered map
+        localize.assert_called_with('field', 'points')
+        message = self.ros.initial_pose.publish.call_args.args[0]
+        self.assertEqual((message.pose.pose.position.x, message.pose.pose.position.y), self.free)
+        self.assertAlmostEqual(message.pose.pose.orientation.z, math.sin(0.25))
+        self.assertEqual(message.pose.covariance[0], 0.25)
+        self.localization.reset.assert_called_with()
+        self.ros.nomotion.call_async.assert_called_with('nomotion')
+        self.ros.lease.publish.assert_not_called()
+        self.adapter.move_to_point.assert_not_called()
+
+    def test_auto_localize_refusals_never_publish(self):
+        from robot_mqtt_gateway import scan_match
+        self.localization.scan_in_base.return_value = None
+        with self.assertRaisesRegex(Rejected, 'SCAN_UNAVAILABLE'):
+            self.ros.auto_localize()
+        self.localization.scan_in_base.return_value = 'points'
+        cases = ((scan_match.NoMatch('x'), 'AUTO_LOCALIZE_NO_MATCH'), (scan_match.Ambiguous('x'), 'AUTO_LOCALIZE_AMBIGUOUS'),
+                 (TimeoutError('x'), 'AUTO_LOCALIZE_TIMEOUT'), (ValueError('x'), 'NOT_READY'))
+        with patch('robot_mqtt_gateway.scan_match.MapField', return_value='field'):
+            for error, code in cases:
+                with self.subTest(code=code), patch('robot_mqtt_gateway.scan_match.localize', side_effect=error), \
+                        self.assertRaisesRegex(Rejected, code):
+                    self.ros.auto_localize()
+            with patch('robot_mqtt_gateway.scan_match.localize', return_value=(*self.blocked, 0.0, 0.9, 0.1)), \
+                    self.assertRaisesRegex(Rejected, 'AUTO_LOCALIZE_NO_MATCH'):
+                self.ros.auto_localize()
+        self.ros.active = {'step_id': 's'}
+        with self.assertRaisesRegex(Rejected, 'ROBOT_BUSY'):
+            self.ros.auto_localize()
+        self.ros.initial_pose.publish.assert_not_called()
+        self.localization.reset.assert_not_called()
 
 
 class GuardConfirmTests(unittest.TestCase):
