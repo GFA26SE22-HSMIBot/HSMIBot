@@ -31,6 +31,14 @@ def patrol_input(count=2, **changes):
     return value
 
 
+def dwell_input(count=2, dwell=5, **changes):
+    """The dwell-only form: no sensors, no person check, no reserved images."""
+    value = dict(waypoints=[dict(x=1.0 + i, y=2.0, yaw=0.5) for i in range(count)],
+                 leg_timeout_seconds=30, max_speed=0.15, frame_id='map', dwell_seconds=dwell)
+    value.update(changes)
+    return value
+
+
 def stop(smoke=412, temperature=31.46, persons=0, media_id=None):
     return dict(smoke=smoke, temperature=temperature, humidity=None, air_quality_raw=None, person_count=persons,
                 media_id=media_id)
@@ -103,6 +111,30 @@ class ProtocolTests(unittest.TestCase):
         for value in bad:
             with self.subTest(value=value), self.assertRaises(Rejected):
                 full_protocol.patrol_output(value)
+
+
+class DwellProtocolTests(unittest.TestCase):
+    def setUp(self):
+        self.wait = command(Clock())
+
+    def cmd(self, value):
+        return dict(self.wait, stepType='NAVIGATE', action='PATROL_ZONE', input=value)
+
+    def test_dwell_only_patrol_matches_the_schema_and_budgets_legs_plus_dwell(self):
+        value = self.cmd(dwell_input(16, return_to_start=False))
+        self.assertEqual(full_protocol.validate(value, 'COMMAND'), value)
+        self.assertIsNone(next(VALIDATOR.iter_errors(value), None))
+        self.assertEqual(full_protocol.patrol_seconds(dwell_input(3)), 4 * 30 + 3 * 5)
+        self.assertEqual(full_protocol.patrol_seconds(dwell_input(2, dwell=0)), 3 * 30)
+
+    def test_dwell_only_rejects_mixed_or_out_of_range_inputs(self):
+        point = dwell_input(1)['waypoints'][0]
+        bad = (dict(dwell_seconds=31), dict(dwell_seconds=-1), dict(dwell_seconds=2.5), dict(dwell_seconds=True),
+               dict(sensors=['SMOKE']), dict(person=dict(PERSON)), dict(waypoints=[dict(point, media_id=40)]),
+               dict(extra=1))
+        for changes in bad:
+            with self.subTest(changes=changes), self.assertRaises(Rejected):
+                full_protocol.validate(self.cmd(dwell_input(1, **changes)), 'COMMAND')
 
 
 class FullRosPatrolTests(unittest.TestCase):
@@ -404,6 +436,49 @@ class EngineTests(GatewayCase):
         self.ros.effects_ok = False
         self.engine.tick()
         self.assertEqual(self.stored()['error'], 'ROS_GRAPH_ISOLATION_LOST')
+
+
+
+class FullRosDwellPatrolTests(unittest.TestCase):
+    arrive, leases = FullRosPatrolTests.arrive, FullRosPatrolTests.leases
+
+    def setUp(self):
+        FullRosPatrolTests.setUp(self)
+        self.now = [1000.0]
+        clock = patch('robot_mqtt_gateway.full_ros.time.monotonic', side_effect=lambda: self.now[0])
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.request = dict(self.request, params=full_protocol.patrol_parameters(dwell_input(2)))
+
+    def test_each_stop_is_a_plain_dwell_without_effects(self):
+        self.effects_ok = False  # the effects agent is not needed at all
+        self.ros.dispatch(self.request)
+        self.assertIsNone(self.arrive())
+        self.assertEqual(self.leases()[-1], {}, 'no motor authority while standing at an Endpoint')
+        self.assertIsNone(self.ros.poll(), 'still dwelling')
+        self.assertEqual(self.adapter.move_to_point.call_count, 1)
+        self.now[0] += 5
+        self.assertIsNone(self.ros.poll())  # dwell over: the next leg starts
+        self.assertIsNone(self.arrive())
+        self.now[0] += 5
+        self.assertIsNone(self.ros.poll())
+        result = self.arrive()  # back at the first Endpoint, no dwell there
+        self.assertEqual([call.kwargs['x'] for call in self.adapter.move_to_point.call_args_list], [1.0, 2.0, 1.0])
+        empty = stop(None, None, None, None)
+        self.assertEqual(result, dict(workflow_id='mission-2', step_id='step-3', status='SUCCEEDED', error=None,
+                                      output=dict(action='PATROL_ZONE', person_detected=False, stops=[empty, empty])))
+        full_protocol.patrol_output(result['output'])
+        self.assertNotIn(EFFECT_REQUEST, {k for k, v in self.publishers.items() if v.publish.called})
+        self.assertTrue(self.ros.idle())
+
+    def test_backend_cancel_while_dwelling_ends_the_patrol_without_moving_on(self):
+        self.ros.dispatch(self.request)
+        self.assertIsNone(self.arrive())
+        self.ros.stop('step-3')
+        self.assertIsNone(self.ros.patrol)
+        self.now[0] += 60
+        self.assertIsNone(self.ros.poll())
+        self.assertEqual(self.adapter.move_to_point.call_count, 1)
 
 
 if __name__ == '__main__':
