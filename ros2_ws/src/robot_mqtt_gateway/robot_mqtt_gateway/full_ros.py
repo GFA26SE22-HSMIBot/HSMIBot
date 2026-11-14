@@ -29,6 +29,9 @@ EFFECTS_PUBLISHES = {EFFECT_RESULT, '/rosout', '/parameter_events'}
 TELEOP_AUTHORITY_SECONDS = 0.35
 TELEOP_LEASE_SECONDS = 0.25
 NOMOTION_SERVICE = '/request_nomotion_update'
+# One no-motion update re-weighs AMCL against one scan; a stationary robot needs several to converge.
+NOMOTION_BURST = 10
+NOMOTION_INTERVAL = 0.3
 # /initialpose spread: 0.5 m standard deviation in x/y, 15 degrees in yaw.
 INITIAL_POSE_VARIANCE_XY = 0.25
 INITIAL_POSE_VARIANCE_YAW = (math.pi / 12) ** 2
@@ -121,6 +124,10 @@ class FullRos:
                              if pose_type is not None else None)
         self.nomotion = (node.create_client(empty_type, NOMOTION_SERVICE)
                          if empty_type is not None else None)
+        self.nomotion_remaining = 0
+        if self.nomotion is not None:
+            node.create_timer(NOMOTION_INTERVAL, self._nomotion_tick)
+        self.match_field = None  # (registered map hashes, scan_match.MapField), built on first AUTO_LOCALIZE
         if mapping is None:
             # No Mode Manager status (or no mode directory) is NAVIGATION exactly as before.
             from robot_mqtt_gateway.mapping import MappingSupport
@@ -685,12 +692,81 @@ class FullRos:
         self._atomic_write(target, raw, lambda temp: start_pose(temp, local.map_path, local.params))
 
     def _request_nomotion(self):
-        """Best effort: ask AMCL to re-weigh its particles against the current scan without motion."""
+        """Best effort: ask AMCL to re-weigh its particles against the current scan without motion,
+        now and NOMOTION_BURST - 1 more times from the timer, so a stationary robot can converge."""
+        self.nomotion_remaining = NOMOTION_BURST - 1
+        self._nomotion_call()
+
+    def _nomotion_tick(self):
+        if self.nomotion_remaining > 0:
+            self.nomotion_remaining -= 1
+            self._nomotion_call()
+
+    def _nomotion_call(self):
         try:
             if self.nomotion is not None and self.nomotion.service_is_ready():
                 self.nomotion.call_async(self.empty_type.Request())
         except Exception:
             pass
+
+    def _publish_initial_pose(self, x, y, yaw):
+        message = self.pose_type()
+        message.header.frame_id = 'map'
+        message.header.stamp = self.node.get_clock().now().to_msg()
+        position, orientation = message.pose.pose.position, message.pose.pose.orientation
+        position.x, position.y, position.z = float(x), float(y), 0.0
+        orientation.x, orientation.y = 0.0, 0.0
+        orientation.z, orientation.w = math.sin(yaw / 2.0), math.cos(yaw / 2.0)
+        covariance = [0.0] * 36
+        covariance[0] = covariance[7] = INITIAL_POSE_VARIANCE_XY
+        covariance[35] = INITIAL_POSE_VARIANCE_YAW
+        message.pose.covariance = covariance
+        self.initial_pose.publish(message)
+        # The guard also resets on its own /initialpose subscription; drop READY now, not one callback later.
+        self.localization.reset()
+        self._request_nomotion()
+
+    def _match_field(self, local):
+        from robot_mqtt_gateway.scan_match import MapField
+        key = (local.record['yaml_sha256'], local.record['image_sha256'])
+        if self.match_field is None or self.match_field[0] != key:
+            self.match_field = (key, MapField(local.raster, local.params))
+        return self.match_field[1]
+
+    def auto_localize(self):
+        """Seed AMCL where the current scan fits the registered map. Like SET_INITIAL_POSE it never moves the
+        robot, never writes START and leaves localization UNVERIFIED until the operator confirms."""
+        with self.configuration.gate:
+            if self.configuration.syncing or self.active is not None or not self.idle():
+                raise Rejected('ROBOT_BUSY')
+            if not self.mapping.navigation_allowed():
+                raise Rejected('MODE_MISMATCH')
+            if self.initial_pose is None:
+                raise Rejected('NOT_READY')
+            local = self._map()
+            scan = getattr(self.localization, 'scan_in_base', lambda: None)()
+            if scan is None:
+                raise Rejected('SCAN_UNAVAILABLE')
+            from robot_mqtt_gateway import scan_match
+            try:
+                x, y, yaw, score, second = scan_match.localize(self._match_field(local), scan)
+            except scan_match.NoMatch:
+                raise Rejected('AUTO_LOCALIZE_NO_MATCH') from None
+            except scan_match.Ambiguous:
+                raise Rejected('AUTO_LOCALIZE_AMBIGUOUS') from None
+            except TimeoutError:
+                raise Rejected('AUTO_LOCALIZE_TIMEOUT') from None
+            except ValueError:
+                raise Rejected('NOT_READY') from None  # a map the matcher cannot read
+            from robot_agent.configuration import ConfigurationError
+            try:
+                local.point(x, y, free=True)
+            except ConfigurationError:
+                raise Rejected('AUTO_LOCALIZE_NO_MATCH') from None
+            self._publish_initial_pose(x, y, yaw)
+            print('AUTO_LOCALIZE x=%.3f y=%.3f yaw=%.3f score=%.3f second=%.3f' % (x, y, yaw, score, second),
+                  flush=True)
+            return 'AUTO_LOCALIZE_PUBLISHED'
 
     def set_initial_pose(self, params, save_as_start, request_id=None):
         """Publish one /initialpose on the registered map; localization stays UNVERIFIED until confirmed."""
@@ -717,21 +793,7 @@ class FullRos:
                 host_save = target is None and self.mapping.start_save_available()
                 if target is None and not host_save:
                     raise Rejected('START_POSE_SAVE_UNAVAILABLE')
-            message = self.pose_type()
-            message.header.frame_id = 'map'
-            message.header.stamp = self.node.get_clock().now().to_msg()
-            position, orientation = message.pose.pose.position, message.pose.pose.orientation
-            position.x, position.y, position.z = float(x), float(y), 0.0
-            orientation.x, orientation.y = 0.0, 0.0
-            orientation.z, orientation.w = math.sin(yaw / 2.0), math.cos(yaw / 2.0)
-            covariance = [0.0] * 36
-            covariance[0] = covariance[7] = INITIAL_POSE_VARIANCE_XY
-            covariance[35] = INITIAL_POSE_VARIANCE_YAW
-            message.pose.covariance = covariance
-            self.initial_pose.publish(message)
-            # The guard also resets on its own /initialpose subscription; drop READY now, not one callback later.
-            self.localization.reset()
-            self._request_nomotion()
+            self._publish_initial_pose(x, y, yaw)
             if host_save:
                 try:
                     self.mapping.enqueue('SAVE_START', dict(x=float(x), y=float(y), yaw=float(yaw)),

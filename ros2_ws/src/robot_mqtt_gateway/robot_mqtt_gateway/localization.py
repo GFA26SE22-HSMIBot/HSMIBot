@@ -75,6 +75,7 @@ class LocalizationGuard:
         self.pose_owner = None
         self.last_pose = None
         self.scan_stamp = None
+        self.last_scan = None
         self.future = None
         self.Time, self.GetState = Time, GetState
         self.buffer = Buffer()
@@ -110,9 +111,9 @@ class LocalizationGuard:
         if (msg.header.frame_id and finite(msg.range_min) and finite(msg.range_max) and
                 msg.range_max > msg.range_min >= 0 and
                 any(finite(v) and msg.range_min <= v <= msg.range_max for v in msg.ranges)):
-            self.scan_received, self.scan_stamp = self.clock(), msg.header.stamp
+            self.scan_received, self.scan_stamp, self.last_scan = self.clock(), msg.header.stamp, msg
         else:
-            self.scan_received, self.scan_stamp = float('-inf'), None
+            self.scan_received, self.scan_stamp, self.last_scan = float('-inf'), None, None
 
     def _owner(self):
         endpoints = self.node.get_publishers_info_by_topic('/amcl_pose')
@@ -218,6 +219,23 @@ class LocalizationGuard:
             return (float(t.x), float(t.y))
         except Exception:
             return None
+
+    def scan_in_base(self):
+        """Endpoints (N x 2, base_footprint frame) of the latest fresh scan for AUTO_LOCALIZE, or None; read-only."""
+        msg = self.last_scan
+        if msg is None or not 0 <= self.clock() - self.scan_received <= MAX_AGE:
+            return None
+        try:
+            tf = self.buffer.lookup_transform('base_footprint', msg.header.frame_id, self.Time())
+        except Exception:
+            return None
+        q, t = tf.transform.rotation, tf.transform.translation
+        # x/y block of the base<-laser rotation; a laser mounted upside down mirrors its scan here.
+        rotation = [[1 - 2 * (q.y * q.y + q.z * q.z), 2 * (q.x * q.y - q.z * q.w)],
+                    [2 * (q.x * q.y + q.z * q.w), 1 - 2 * (q.x * q.x + q.z * q.z)]]
+        from robot_mqtt_gateway.scan_match import scan_points
+        return scan_points(msg.ranges, msg.angle_min, msg.angle_increment, msg.range_min, msg.range_max,
+                           rotation, (t.x, t.y))
 
     def _verify(self, request, response):
         self.ready()  # Refresh evidence at the confirmation instant.

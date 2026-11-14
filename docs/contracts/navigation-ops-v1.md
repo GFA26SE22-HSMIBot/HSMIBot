@@ -80,7 +80,8 @@ New topics under the existing prefix `hsmibot/v2/robots/hsmibot`:
 
 - `requestId`: lower-case UUID (36 chars). `expiresAt - sentAt` in (0, 10] s; the Robot rejects
   an expired request and never executes it late.
-- `operation` ∈ `SET_INITIAL_POSE`, `CONFIRM_LOCALIZATION`. `CONFIRM_LOCALIZATION` has `params: {}`.
+- `operation` ∈ `SET_INITIAL_POSE`, `CONFIRM_LOCALIZATION`, `AUTO_LOCALIZE`. `CONFIRM_LOCALIZATION` and
+  `AUTO_LOCALIZE` have `params: {}`.
 - `SET_INITIAL_POSE.params.map` identifies the map version: `name` is the Backend `robotMapKey`
   (YAML stem on the Robot); resolution/origin/width/height must match the Robot's active
   map (tolerance 1e-6 m). `x`,`y` |≤ 1000|, `yaw` in [-π, π], `saveAsStart` boolean.
@@ -101,6 +102,7 @@ New topics under the existing prefix `hsmibot/v2/robots/hsmibot`:
 | `INITIAL_POSE_PUBLISHED_START_SAVED` | true | as above and START written for the active map |
 | `INITIAL_POSE_PUBLISHED_START_SAVE_FAILED` | true | pose published, START unchanged |
 | `LOCALIZATION_CONFIRMED` | true | LocalizationGuard READY after live evidence + covariance checks |
+| `AUTO_LOCALIZE_PUBLISHED` | true | the current scan fits one place of the active map; `/initialpose` published there (UNVERIFIED) |
 | `REQUEST_EXPIRED` | false | received after `expiresAt` |
 | `INVALID_OPERATION` | false | envelope/params invalid |
 | `ROBOT_BUSY` | false | journal step, Nav2 goal, Teleop authority or effect active |
@@ -111,6 +113,10 @@ New topics under the existing prefix `hsmibot/v2/robots/hsmibot`:
 | `LOCALIZATION_EVIDENCE_MISSING` | false | AMCL/scan/TF/START evidence not live |
 | `LOCALIZATION_UNCERTAIN` | false | AMCL covariance above limits (σxy > 0.30 m or σyaw > 0.35 rad) |
 | `NOT_READY` | false | Gateway localization guard unavailable |
+| `SCAN_UNAVAILABLE` | false | AUTO_LOCALIZE: no fresh `/scan_raw` or no base<-laser TF |
+| `AUTO_LOCALIZE_NO_MATCH` | false | the scan fits nowhere well enough (or only in a non-FREE cell) |
+| `AUTO_LOCALIZE_AMBIGUOUS` | false | two distinct poses (> 0.5 m or > 30°) fit almost equally; nothing published |
+| `AUTO_LOCALIZE_TIMEOUT` | false | the search exceeded its time budget; nothing published |
 
 Duplicate `requestId` re-sends the original ACK and never re-executes.
 
@@ -119,6 +125,12 @@ its confirmation on every `/initialpose`. AMCL may refine the estimate from LiDA
 from the true pose is not expected to converge. Confirmation requires live AMCL ACTIVE, single
 `/amcl_pose` owner, fresh scan and TF, a configured START for the active map and the covariance
 limits above; it is revoked automatically on evidence loss as before.
+
+`AUTO_LOCALIZE` searches every FREE cell and heading of the active map for where the current scan fits
+(`robot_mqtt_gateway/scan_match.py`), then publishes `/initialpose` exactly like `SET_INITIAL_POSE`
+without `saveAsStart`. Every `/initialpose` and every `LOCALIZATION_UNCERTAIN` is followed by up to ten
+AMCL no-motion updates (0.3 s apart) so a stationary robot can converge. It never moves the robot, never
+writes START and never confirms; the operator saves START with `SET_INITIAL_POSE` (`saveAsStart`).
 
 Save as START is opt-in on the Robot: only when `HSMIBOT_START_POSE` points to a writable file
 outside the read-only config bind. It is written only when the user selects it, validated with the

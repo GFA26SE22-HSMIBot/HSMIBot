@@ -80,11 +80,12 @@ class DeploymentTests(unittest.TestCase):
         external = imported - sys.stdlib_module_names - {'robot_agent', 'robot_mqtt_gateway'}
         ros = {'rclpy', 'action_msgs', 'nav2_msgs', 'nav_msgs', 'std_msgs', 'geometry_msgs',
                'tf2_ros', 'sensor_msgs', 'lifecycle_msgs', 'std_srvs'}
-        self.assertEqual(external, ros | {'yaml', 'jsonschema', 'paho'}, 'Review new external runtime imports')
+        self.assertEqual(external, ros | {'yaml', 'jsonschema', 'paho', 'numpy'}, 'Review new external runtime imports')
         packages = self.image_packages()
         self.assertTrue({'ros-humble-' + name.replace('_', '-') for name in ros} <= packages,
                         'Declare every direct ROS import, including FULL adapter and telemetry messages')
         self.assertIn('python3-yaml', packages)
+        self.assertIn('python3-numpy', packages)  # AUTO_LOCALIZE scan matcher
         requirements = (ROOT / 'ros2_ws/src/robot_mqtt_gateway/requirements-mqtt.txt').read_text()
         self.assertIn('paho-mqtt==2.1.0', requirements)
         self.assertIn('jsonschema==4.19.2', requirements)

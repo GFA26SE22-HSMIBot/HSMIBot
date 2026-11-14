@@ -2349,7 +2349,10 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
         "operation": {
-          "const": "CONFIRM_LOCALIZATION"
+          "enum": [
+            "CONFIRM_LOCALIZATION",
+            "AUTO_LOCALIZE"
+          ]
         },
         "sentAt": {
           "type": "string",
@@ -2561,6 +2564,7 @@
           "enum": [
             "SET_INITIAL_POSE",
             "CONFIRM_LOCALIZATION",
+            "AUTO_LOCALIZE",
             "START_MAPPING",
             "STOP_MAPPING",
             "SAVE_MAP",
