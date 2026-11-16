@@ -9,8 +9,8 @@ Full API, filename rules, version algorithm and evidence:
 
 ## Opt-in operation
 
-Deploy the new Backend gallery endpoints before enabling this runner. No FULL
-subsystem or boot service was enabled by this change.
+Deploy the Backend manifest/content **and V64 sync-status** endpoints before
+enabling this runner. Installing source alone does not enable a boot service.
 
 Inside the ROS container after sourcing ROS:
 
@@ -29,6 +29,48 @@ The existing exclusive root lock prevents two cooperating sync processes.
 
 Default is one attempt: exit 0 on success, 2 on failure. `--poll-seconds 30`
 enables polling. The runner does not capture images or publish motion/StepResult.
+
+Each online cycle reports `IMAGES_READY` only after verified atomic publication.
+With `--embeddings`, it reports `READY` with the current model fingerprint after
+the complete local cache is ready. A failed AI build reports only
+`AI_PROCESSING_FAILED`. ACK/network failure is not misreported as an AI failure.
+An ACK rejected for scope/version invalidates the snapshot, including embeddings;
+a lost response retries the same version without another download or capture.
+`--local-embeddings-only` never sends an ACK or contacts Backend.
+
+## Unattended host worker
+
+The optional [systemd service](../systemd/hsmibot-face-gallery.service) polls and
+builds local embeddings without starting ROS, navigation, camera or FULL. The AI
+container must already be running on host loopback. Its Docker restart policy
+and the existing FULL AI integration remain unchanged.
+
+1. Deploy Backend V64 and verify the Gateway endpoints first. Keep FE unchanged.
+2. Provision the existing private JSON with `backend_url`, `robot_id`,
+   `gateway_key`, `ai_token`; mode 0600, owned by `hsmibot`. Never put tokens in
+   command arguments or the systemd environment file.
+3. Create `/var/lib/hsmibot/face-gallery` with owner `hsmibot:hsmibot`, mode 0700.
+4. Copy [the environment example](../systemd/face-gallery.env.example) to
+   `/etc/hsmibot/face-gallery.env`, mode 0600. Replace its UUID with the actual
+   intended NVMe filesystem UUID from `findmnt -n -o UUID -T /var/lib/hsmibot/face-gallery`.
+   Keep `GALLERY_ROOT` equal to the unit's `ReadWritePaths` directory.
+5. Run a one-shot `face_gallery_node --config <private-json> --root
+   /var/lib/hsmibot/face-gallery --ssd-uuid <verified-uuid> --embeddings` and verify
+   Backend status. Install the service under `/etc/systemd/system` with mode 0644, then
+   `systemctl daemon-reload` and `systemctl enable --now hsmibot-face-gallery`.
+
+The host option `--ssd-uuid` supports a Pi booting directly from NVMe. It verifies
+filesystem identity before creating the gallery, rather than accepting any host
+root filesystem. `--ssd-mount` retains its existing distinct-mount requirement for
+container use. A missing/wrong SSD refuses startup. The root lock prevents a
+manual runner and the service from managing the same gallery concurrently.
+
+Use `systemctl status hsmibot-face-gallery` and
+`journalctl -u hsmibot-face-gallery --since -5min` for worker status. Stop it with
+`systemctl stop hsmibot-face-gallery` before maintenance. Backend FE status must
+reach `SYNCED`, with matching desired/applied versions and a fresh report; an
+active systemd process alone is not success. Stop/failure leaves verified files
+available offline and readiness expires on Backend after 90 seconds.
 
 ## Recognition consumer
 
@@ -81,6 +123,20 @@ are never selected for the current model. AI service availability is still neede
 to verify which weights are loaded; Internet access is not.
 
 ## Verification
+
+2026-11-13 follow-up: **113 passed**, 0 failures/skips on Linux and Pi ARM64
+across gallery, local embeddings, independent capture/HTTP and face-trigger tests.
+New cases exercise authenticated ACK order, lost response/retry, AI versus ACK
+outage, transfer during ACK, authoritative empty galleries and wrong SSD UUID.
+The actual Java regression manifest/image also passed the Python HTTP/SSD client
+probe in Backend `scripts/verify_face_gallery_robot_contract.py`; AI is a fixture
+in that probe. Source/service templates do not imply live worker installation.
+Pi reconnected after a temporary Tailscale outage. The actual SSD UUID and
+authenticated VPS empty gallery (Robot 9, House 10) passed a private-root probe;
+local embedding metadata matched the loaded model. The isolated AI candidate
+passed 28 tests and rejected the real multi-face JPEG. Candidate stopped;
+production AI/worker configuration was preserved. Five real enrollment photos
+and production FE-to-Pi synchronization remain unverified.
 
 Pi Linux/ext4, 2026-11-10: gallery + face-trigger + independent capture/HTTP:
 **77 passed, 0 failures, 0 errors, 0 skipped**. The gallery-specific subset has
