@@ -7,6 +7,7 @@ import urllib.error
 import urllib.request
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 
 from robot_agent.adapters.mjpeg_stream import SECRET_HEADER, MjpegStreamServer
@@ -35,6 +36,8 @@ def push(camera):
     with camera._condition:
         camera._latest_message = np.zeros((24, 32, 3), dtype=np.uint8)
         camera._sequence += 1
+        camera._latest_jpeg = None
+        camera._jpeg_sequence = -1
         camera._condition.notify_all()
 
 
@@ -46,12 +49,36 @@ class Camera:
         self._sequence = 0
         self._closed = False
         self._latest_message = None
+        self._latest_jpeg = None
+        self._jpeg_sequence = -1
         self._bridge = SimpleNamespace(imgmsg_to_cv2=lambda msg, **kw: msg)
+
+    def shared_stream_jpeg(self, quality=75):
+        """Match RosCameraAdapter: encode once per sequence for concurrent viewers."""
+        with self._condition:
+            if self._closed or self._latest_message is None:
+                return None
+            if self._latest_jpeg is not None and self._jpeg_sequence == self._sequence:
+                return self._latest_jpeg
+            message = self._latest_message
+            sequence = self._sequence
+        frame = self._bridge.imgmsg_to_cv2(message, desired_encoding="bgr8")
+        if frame is None or getattr(frame, "size", 0) == 0:
+            return None
+        ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        if not ok:
+            return None
+        payload = encoded.tobytes()
+        with self._condition:
+            if self._sequence == sequence:
+                self._latest_jpeg = payload
+                self._jpeg_sequence = sequence
+                return self._latest_jpeg
+        return payload
 
     def start_stream(self):
         """Return a synthetic stream endpoint."""
         return {"stream_url": "http://100.101.138.78:8081/stream"}
-
 
 def result(params):
     """Execute a STREAM action with a fake camera."""
