@@ -18,7 +18,7 @@ import pytest
 from robot_agent.media.face_gallery_sync import (
     FaceGalleryApi, FaceGalleryStore, GalleryAccessDenied, GalleryChanged, validate_manifest,
 )
-from robot_agent.media.local_media_store import StorageRootLock
+from robot_agent.media.local_media_store import StorageRootLock, validate_ssd_uuid
 from robot_agent.media.face_gallery_node import sync_cycle
 
 
@@ -138,6 +138,26 @@ class Embeddings:
             if self.fail:
                 raise ValueError('private AI error must not be reported')
             yield {'model': {'fingerprint': 'a' * 64}}
+
+
+@pytest.mark.parametrize('mounted', [True, False])
+def test_host_preflight_pins_ssd_identity_before_creating_directories(tmp_path, monkeypatch, mounted):
+    import robot_agent.media.local_media_store as storage
+    root = tmp_path / 'not-created' / 'gallery'
+    calls = []
+
+    def findmnt(args, **kwargs):
+        calls.append((args, kwargs))
+        return SimpleNamespace(stdout=('12345678-abcd' if mounted else '99999999-abcd') + '\n')
+
+    monkeypatch.setattr(storage.subprocess, 'run', findmnt)
+    if mounted:
+        validate_ssd_uuid(root, '12345678-abcd')
+    else:
+        with pytest.raises(ValueError, match='refusing fallback'):
+            validate_ssd_uuid(root, '12345678-abcd')
+    assert calls[0][0] == ['findmnt', '-n', '-o', 'UUID', '-T', str(tmp_path)]
+    assert not root.parent.exists()
 
 
 def test_cycle_reports_images_then_embeddings_and_refreshes_without_downloading(setup):
