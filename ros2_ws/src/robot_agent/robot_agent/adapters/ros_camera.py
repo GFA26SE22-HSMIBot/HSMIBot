@@ -29,6 +29,9 @@ class RosCameraAdapter:
         self._sequence = 0
         self._closed = False
         self._stream_server = None
+        # Shared JPEG for all MJPEG viewers of the same sequence (encode once).
+        self._latest_jpeg = None
+        self._jpeg_sequence = -1
         self._topic = topic
         self._storage_dir = Path(
             storage_dir or os.environ.get(
@@ -46,7 +49,32 @@ class RosCameraAdapter:
                 return
             self._latest_message = message
             self._sequence += 1
+            self._latest_jpeg = None
+            self._jpeg_sequence = -1
             self._condition.notify_all()
+
+    def shared_stream_jpeg(self, quality=75):
+        """JPEG bytes for the current frame, encoded once and reused by every MJPEG client."""
+        with self._condition:
+            if self._closed or self._latest_message is None:
+                return None
+            if self._latest_jpeg is not None and self._jpeg_sequence == self._sequence:
+                return self._latest_jpeg
+            message = self._latest_message
+            sequence = self._sequence
+        frame = self._bridge.imgmsg_to_cv2(message, desired_encoding="bgr8")
+        if frame is None or frame.size == 0:
+            return None
+        ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        if not ok:
+            return None
+        payload = encoded.tobytes()
+        with self._condition:
+            if self._sequence == sequence:
+                self._latest_jpeg = payload
+                self._jpeg_sequence = sequence
+                return self._latest_jpeg
+        return payload
 
     def fresh_jpeg(self, after_sequence=None, timeout_seconds=2.0, quality=90):
         """A full-resolution JPEG of a frame newer than ``after_sequence`` (any new frame if None).

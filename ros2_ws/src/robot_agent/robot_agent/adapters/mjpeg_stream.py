@@ -7,8 +7,6 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import cv2
-
 SECRET_HEADER = "X-Robot-Camera-Key"
 ENDPOINTS = ("/health", "/stream")
 
@@ -84,18 +82,10 @@ class MjpegStreamServer:
                             if camera._closed:
                                 return
                             last_sequence = camera._sequence
-                            message = camera._latest_message
-                        frame = camera._bridge.imgmsg_to_cv2(
-                            message, desired_encoding="bgr8"
-                        )
-                        if frame is None or frame.size == 0:
+                        # Encode once per sequence and share across concurrent viewers.
+                        payload = camera.shared_stream_jpeg(quality=75)
+                        if not payload:
                             return
-                        ok, image = cv2.imencode(
-                            ".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75]
-                        )
-                        if not ok:
-                            return
-                        payload = image.tobytes()
                         self.wfile.write(
                             b"--frame\r\nContent-Type: image/jpeg\r\n"
                             + f"Content-Length: {len(payload)}\r\n\r\n".encode()
