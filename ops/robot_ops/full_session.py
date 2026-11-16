@@ -623,7 +623,7 @@ class FullSession:
     """All external effects pass through run(argv, timeout, stdin); tests substitute a fake host."""
 
     def __init__(self, run=_run, state_dir=STATE_DIR, effects_env=EFFECTS_ENV, repo=REPO,
-                 clock=time.monotonic, sleep=time.sleep, out=None, face_ai_config=face_ai.CONFIG,
+                 clock=time.monotonic, sleep=time.sleep, out=None,
                  registered_map=None, mode_dir=MODE_DIR):
         self.run = run
         # Host-side hash verification of active-map.json (read-only); tests substitute a fixed report.
@@ -639,8 +639,6 @@ class FullSession:
         self.effects_env_path = Path(effects_env)
         self.media_capture_enabled = False
         self.media_capture_storage = None
-        self.face_ai_config_path = Path(face_ai_config)
-        self.face_ai_config = None
         self.repo = Path(repo)
         self.clock = clock
         self.sleep = sleep
@@ -1022,13 +1020,6 @@ class FullSession:
         """Read-only checks; returns (blockers, notes, ros_running)."""
         blockers, notes = [], []
         try:
-            self.face_ai_config = face_ai.load(self.face_ai_config_path)
-            if self.face_ai_config:
-                face_ai.preflight(self.face_ai_config, inventory, self.run)
-                notes.append('local AI enabled: existing SCRFD 10G + ArcFace R100 container')
-        except Exception:
-            blockers.append('FACE_AI_PREFLIGHT_FAILED (inspect private config, SSD, model bind and container)')
-        try:
             report = self.registered_map()
         except Exception:
             report = dict(status='BLOCKED', code='MAP_CONFIG_MISSING_OR_INVALID')
@@ -1167,10 +1158,6 @@ class FullSession:
             session['media_capture_enabled'] = self.media_capture_enabled
             session['media_capture_storage'] = self.media_capture_storage
             session['active_map'] = self.active_map
-            if self.face_ai_config:
-                item = inventory[self.face_ai_config['container']]
-                session['face_ai'] = dict(config=self.face_ai_config, id=item['id'],
-                                          started_by_session=item['state'] != 'running')
             self.save(session)
             return self._start(session, inventory, running, timeout, approved)
         finally:
@@ -1181,7 +1168,6 @@ class FullSession:
             raise Failed('OPERATOR_INTERRUPTED')
         previous = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
         try:
-            self._start_ai(session)
             if not running:
                 self.say('STARTING ROS container via start_hsmibot.sh (device aliases)')
                 code, _, _ = self.run((str(self.repo / 'start_hsmibot.sh'),), 90, None)
@@ -1209,8 +1195,6 @@ class FullSession:
             else:
                 self.say('LOCALIZATION_NOT_ASSERTED: started without --approve-live; navigation remains blocked')
             final = self._wait_backend(session)
-            if session.get('face_ai') and any(r['name'] == 'face_ai' and r['status'] != 'OK' for r in final['rows']):
-                raise Failed('FACE_AI_LOST_DURING_STARTUP')
             if final['state'] == 'CONFLICT':
                 raise Failed('CONFLICT_DURING_STARTUP: ' + next(
                     r['detail'] for r in final['rows'] if r['name'] == 'conflicts'))
@@ -1553,7 +1537,7 @@ class FullSession:
     def ai_status(self, session, inventory):
         try:
             ai = (session or {}).get('face_ai')
-            config = ai['config'] if ai else face_ai.load(self.face_ai_config_path)
+            config = ai['config'] if ai else None
             if not config:
                 return None
             item = inventory.get(config['container'])
@@ -1564,30 +1548,6 @@ class FullSession:
             raise
         except Exception:
             return dict(status='FAIL', detail='AI_READINESS_MODEL_OR_AUTH_FAILED')
-
-    def _start_ai(self, session):
-        ai = session.get('face_ai')
-        if not ai:
-            return
-        current = self.inventory().get(ai['config']['container'])
-        if not current or current['id'] != ai['id']:
-            raise Failed('FACE_AI_CONTAINER_REPLACED')
-        if ai['started_by_session']:
-            self.say('STARTING local AI container (no build or model download)')
-            if self.docker('start', ai['id'], timeout=30)[0] != 0:
-                raise Failed('FACE_AI_START_FAILED')
-        elif current['state'] != 'running':
-            raise Failed('FACE_AI_PREEXISTING_CONTAINER_STOPPED')
-        deadline = self.clock() + 180
-        while True:
-            status = self.ai_status(session, self.inventory())
-            if status['status'] == 'OK':
-                self.say('FACE_AI_READY: ' + status['detail'])
-                return
-            if self.clock() >= deadline:
-                raise Failed('FACE_AI_READINESS_TIMEOUT')
-            self.say('  waiting for local AI readiness/model authentication')
-            self.sleep(5)
 
     def _container_state(self, container_id):
         code, out, err = self.docker('inspect', '-f', '{{.State.Status}}', container_id)

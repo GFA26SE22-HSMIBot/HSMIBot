@@ -17,106 +17,38 @@ CONFIG = dict(container=face_ai.DEFAULT_CONTAINER, token_file='/private/robot.js
               model_root='/ssd/models', storage_fs_uuid='12345678-abcd')
 
 
-class ManagedAiTests(FullSessionTestCase):
-    def setUp(self):
-        super().setUp()
-        for name, replacement in [('load', mock.Mock(return_value=CONFIG.copy())),
-                                  ('preflight', mock.Mock()), ('probe', mock.Mock(return_value='READY model'))]:
-            patch = mock.patch.object(face_ai, name, replacement)
-            patch.start()
-            self.addCleanup(patch.stop)
-
+class RetiredManagedAiTests(FullSessionTestCase):
     def host(self, state='exited'):
         host = FakeHost(ros_state='exited')
         host.containers[CONFIG['container']] = dict(id=AI_ID, state=state)
         return host
 
-    def test_starts_ai_before_ros_and_stops_owned_ai_after_consumers(self):
+    def test_robot_up_ignores_installed_ai_and_private_config(self):
         host = self.host()
-        self.assertEqual(self.up(host, approved=False), 0)
-        self.assertFalse(host.confirmed)
-        self.assertTrue(self.record()['face_ai']['started_by_session'])
-        ai_start = host.calls.index(('docker', 'start', AI_ID))
-        ros_start = next(i for i, call in enumerate(host.calls) if call[0].endswith('start_hsmibot.sh'))
-        self.assertLess(ai_start, ros_start)
-        self.assertEqual(self.make(host).down(), 0)
-        stops = [call[-1] for call in host.calls if call[:2] == ('docker', 'stop')]
-        self.assertEqual(stops[-1], AI_ID)
-        self.assertEqual(host.containers[CONFIG['container']]['state'], 'exited')
-
-    def test_reuses_preexisting_ai_and_down_leaves_it_running(self):
-        host = self.host('running')
-        self.assertEqual(self.up(host, approved=False), 0)
-        self.assertFalse(self.record()['face_ai']['started_by_session'])
+        with mock.patch.object(face_ai, 'load', side_effect=AssertionError('retired config read')):
+            self.assertEqual(self.up(host, approved=False), 0)
+        self.assertNotIn('face_ai', self.record())
         self.assertNotIn(('docker', 'start', AI_ID), host.calls)
+        self.assertEqual(host.containers[CONFIG['container']]['state'], 'exited')
         self.assertEqual(self.make(host).down(), 0)
-        self.assertEqual(host.containers[CONFIG['container']]['state'], 'running')
 
-    def test_ai_timeout_rolls_back_owned_container_before_starting_ros(self):
-        host = self.host()
-        face_ai.probe.side_effect = ValueError('not ready')
-        self.assertEqual(self.up(host, approved=False), 3)
-        self.assertIsNone(self.record())
-        self.assertEqual(host.containers[CONFIG['container']]['state'], 'exited')
-        self.assertEqual(host.containers[fs.CONTAINER]['state'], 'exited')
-        self.assertFalse(any(call[0].endswith('start_hsmibot.sh') for call in host.calls))
-
-    def test_ai_timeout_does_not_stop_preexisting_ai(self):
+    def test_robot_status_does_not_probe_unmanaged_ai(self):
         host = self.host('running')
-        face_ai.probe.side_effect = ValueError('wrong model')
-        self.assertEqual(self.up(host, approved=False), 3)
-        self.assertEqual(host.containers[CONFIG['container']]['state'], 'running')
-
-    def test_interrupt_during_ai_probe_rolls_back_immediately(self):
-        host = self.host()
-        face_ai.probe.side_effect = fs.Failed('OPERATOR_INTERRUPTED')
-        self.assertEqual(self.up(host, approved=False), 3)
-        self.assertEqual(self.now, 0)
-        self.assertEqual(host.containers[CONFIG['container']]['state'], 'exited')
-
-    def test_ai_lost_after_ros_launch_fails_startup_and_rolls_back(self):
-        host = self.host()
-        def fail_ai(_host):
-            face_ai.probe.side_effect = ValueError('AI stopped after launch')
-        host.after_launch = fail_ai
-        self.assertEqual(self.up(host, approved=False), 3)
-        self.assertEqual(host.containers[CONFIG['container']]['state'], 'exited')
-
-    def test_down_uses_recorded_id_and_does_not_stop_replacement(self):
-        host = self.host()
-        self.assertEqual(self.up(host, approved=False), 0)
-        host.containers[CONFIG['container']]['id'] = 'e' * 64
-        self.assertEqual(self.make(host).down(), 0)
-        self.assertEqual(host.containers[CONFIG['container']]['state'], 'running')
-
-    def test_ros_launch_failure_rolls_back_ai(self):
-        host = self.host()
-        host.service_start_rc = 1  # the launch is started by its unit now
-        self.assertEqual(self.up(host, approved=False), 3)
-        self.assertEqual(host.containers[CONFIG['container']]['state'], 'exited')
-
-    def test_readonly_status_includes_ai_when_full_stopped(self):
-        host = self.host('running')
-        result = self.status(host)
+        with mock.patch.object(face_ai, 'probe', side_effect=AssertionError('unmanaged AI probe')):
+            result = self.status(host)
         self.assertEqual(result['state'], 'STOPPED')
-        self.assertEqual(next(r for r in result['rows'] if r['name'] == 'face_ai')['status'], 'OK')
+        self.assertNotIn('face_ai', [row['name'] for row in result['rows']])
         self.assertFalse(host.mutations())
 
-    def test_readonly_status_detects_lost_ai_in_managed_session(self):
+    def test_robot_down_still_cleans_ai_owned_by_older_session(self):
         host = self.host()
         self.assertEqual(self.up(host, approved=False), 0)
-        face_ai.probe.side_effect = ValueError('auth failed')
-        before = list(host.mutations())
-        result = self.status(host)
-        self.assertEqual(result['state'], 'DEGRADED')
-        self.assertEqual(host.mutations(), before)
-
-    def test_preflight_refuses_ai_configuration_without_mutations(self):
-        host = self.host()
-        face_ai.preflight.side_effect = ValueError('missing SSD')
-        with self.assertRaises(fs.Refused):
-            self.up(host, approved=False)
-        self.assertFalse(host.mutations())
+        record = self.record()
+        record['face_ai'] = dict(config=CONFIG.copy(), id=AI_ID, started_by_session=True)
+        (self.tmp / 'state' / 'session.json').write_text(json.dumps(record))
+        host.containers[CONFIG['container']]['state'] = 'running'
+        self.assertEqual(self.make(host).down(), 0)
+        self.assertEqual(host.containers[CONFIG['container']]['state'], 'exited')
 
 
 @pytest.fixture
