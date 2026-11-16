@@ -344,7 +344,10 @@ class HostScriptTests(unittest.TestCase):
     def test_the_broker_and_face_ai_keep_their_own_restart_policies(self):
         """Only the Gateway/telemetry pair changed; nothing else was swept along with it."""
         self.assertIn('restart: unless-stopped', (ROOT / 'ops/mqtt/broker/compose.yaml').read_text())
-        self.assertIn('unless-stopped', (BRINGUP / 'FACE-AI.md').read_text())
+        # Local Face AI is retired from FULL bringup; robot-up no longer owns its restart policy.
+        face_ai = (BRINGUP / 'FACE-AI.md').read_text()
+        self.assertIn('Local Face AI retired', face_ai)
+        self.assertNotIn('unless-stopped', face_ai)
 
     def run_status(self, rows, register=True):
         """The real hsmibot-status.sh with fake docker/systemctl and a temporary checkout; nothing runs."""
