@@ -329,7 +329,7 @@ collision_monitor:
     transform_tolerance: 0.2
     # LiDAR ~6.8 Hz: match ScanSafety.SOURCE_TIMEOUT (almost three frames) so recovery load
     # does not ignore scan then fight the motor bridge latch.
-    source_timeout: 0.43
+    source_timeout: 0.60
     base_shift_correction: True
     # Keep publishing zeros long enough that NavigationGate sees a held stop (not silence).
     # Gate also holds without latching after a zero cmd; this is belt-and-suspenders.

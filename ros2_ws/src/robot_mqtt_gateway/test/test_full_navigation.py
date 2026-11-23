@@ -196,6 +196,16 @@ class GateTests(unittest.TestCase):
         self.gate.velocity(0.1, 0, 0)  # zone cleared: motion resumes on same execution
         self.assertEqual(self.out[-1], (0.1, 0.0, 0.0))
 
+    def test_held_stop_scan_stale_does_not_latch_a_mission(self):
+        """LIVE Mission 57: replan under load hit SCAN_STAMP_STALE while CM already stopped."""
+        self.arm()
+        self.gate.velocity(0.1, 0, 0)
+        self.gate.velocity(0, 0, 0)
+        self.gate.not_ready('SCAN_STAMP_STALE age=0.431s limit=0.430s')
+        self.assertFalse(self.gate.faulted)
+        self.assertEqual(self.gate.execution, 'owned-step')
+        self.assertEqual(self.out[-1], (0, 0, 0))
+
     def test_teleop_command_timeout_retires_the_press_without_latching(self):
         """LIVE: the Collision Monitor stop zone went silent mid-press and latched the bridge until relaunch."""
         self.arm(execution='teleop:web-one:1')

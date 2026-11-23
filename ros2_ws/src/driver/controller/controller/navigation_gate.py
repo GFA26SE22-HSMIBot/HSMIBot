@@ -134,6 +134,16 @@ class NavigationGate:
         Only a Mission latches. A Teleop press is retired without latching, so a transient stale TF/scan
         (e.g. while a mode switch relaunches the stack) or an obstacle never needs a relaunch; readiness is
         still checked before every velocity, and only a new press after STOP can re-arm.
+
+        While already holding an intentional stop (Collision Monitor stop_zone), a brief SCAN_/ODOM_
+        staleness must not latch the Mission either — otherwise obstacle wait/replan dies as
+        ROS_GRAPH_ISOLATION_LOST before PATH_BLOCKED can fire.
         """
+        text = reason or ''
+        if (self._holding_stop and self.execution is not None and
+                (text.startswith('SCAN_') or text.startswith('ODOM_'))):
+            self.send(0.0, 0.0, 0.0)
+            self.last_command = self.clock()
+            return
         teleop = self.execution is not None and self.execution.startswith(TELEOP_PREFIX)
         self.disarm(fault=self.execution is not None and not teleop, reason=reason)
