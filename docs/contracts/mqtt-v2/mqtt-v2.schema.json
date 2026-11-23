@@ -2196,6 +2196,14 @@
                     ],
                     "minimum": 1,
                     "maximum": 9223372036854775807
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "REACHED",
+                      "SKIPPED_BLOCKED"
+                    ],
+                    "description": "REACHED when the Endpoint was visited; SKIPPED_BLOCKED when the leg stayed blocked after wait/retry."
                   }
                 }
               }

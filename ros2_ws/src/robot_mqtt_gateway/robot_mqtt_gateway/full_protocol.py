@@ -17,6 +17,16 @@ from robot_mqtt_gateway.protocol import (
 
 # Only a Backend CANCEL produces this FAILED error; Backend maps it to CANCELED.
 CANCELED_BY_BACKEND = 'CANCELED_BY_BACKEND'
+# Obstacle policy (MVP): temporary block wait/retry, then semantic failures distinct from generic Nav2 abort.
+PATH_BLOCKED = 'PATH_BLOCKED'
+PATROL_ALL_BLOCKED = 'PATROL_ALL_BLOCKED'
+STUCK_NO_ESCAPE = 'STUCK_NO_ESCAPE'
+BLOCKED_WAIT_SECONDS = 15
+BLOCKED_MAX_RETRIES = 2
+# After wait+retry, displacement below this (m) from the attempt's start pose is treated as stuck.
+STUCK_DISPLACEMENT_M = 0.15
+STOP_REACHED = 'REACHED'
+STOP_SKIPPED_BLOCKED = 'SKIPPED_BLOCKED'
 # Teleop velocity ceilings. The linear one is operational and opt-in (HSMIBOT_MAX_LINEAR_SPEED);
 # the angular one is fixed, so a turn never depends on the linear profile in force.
 TELEOP_LINEAR_CEILING = 0.5
@@ -465,6 +475,7 @@ PATROL_MAX_STOPS = 16
 # Dwell-only patrol: the robot just stands this long at every Endpoint (no sensor read, no person check).
 PATROL_DWELL_MAX_SECONDS = 30
 PATROL_STOP = ('smoke', 'temperature', 'humidity', 'air_quality_raw', 'person_count', 'media_id')
+PATROL_STOP_STATUS = (STOP_REACHED, STOP_SKIPPED_BLOCKED)
 # One environment sample per stop: the interval never applies, the effect budget is 5 s.
 PATROL_SAMPLE_INTERVAL_MS = 500
 
@@ -551,7 +562,10 @@ def patrol_output(out):
         raise Rejected('INVALID_PATROL_SUCCESS')
     seen = False
     for stop in stops:
-        _fields(stop, PATROL_STOP, code='INVALID_PATROL_SUCCESS')
+        _fields(stop, PATROL_STOP, ('status',), code='INVALID_PATROL_SUCCESS')
+        status = stop.get('status', STOP_REACHED)
+        if status not in PATROL_STOP_STATUS:
+            raise Rejected('INVALID_PATROL_SUCCESS')
         persons = stop['person_count']
         # An image exists only where a person was seen.
         if not ((stop['smoke'] is None or _integer(stop['smoke'], 0, 65535))
@@ -561,19 +575,50 @@ def patrol_output(out):
                 and (persons is None or _integer(persons, 0, 1000))
                 and (stop['media_id'] is None or (_integer(stop['media_id'], 1, MAX_ID) and bool(persons)))):
             raise Rejected('INVALID_PATROL_SUCCESS')
+        # A skipped stop carries no sensor/person evidence.
+        if status == STOP_SKIPPED_BLOCKED and any(stop[key] is not None for key in PATROL_STOP):
+            raise Rejected('INVALID_PATROL_SUCCESS')
         seen = seen or bool(persons)
     if seen != out['person_detected']:
         raise Rejected('INVALID_PATROL_SUCCESS')
 
 
-def patrol_stop(environment, vision):
+def patrol_stop(environment, vision, status=STOP_REACHED):
     """One stop from the compacted READ_ENVIRONMENT and ANALYZE_VISION outputs; None where that read failed."""
+    if status not in PATROL_STOP_STATUS:
+        raise ValueError(status)
     environment = environment or {}
     evidence = (vision or {}).get('evidence')
     return dict(smoke=environment.get('smoke'), temperature=environment.get('temperature'),
                 humidity=environment.get('humidity'), air_quality_raw=environment.get('air_quality_raw'),
                 person_count=None if vision is None else vision['count'],
-                media_id=evidence['media'][0]['media_id'] if evidence else None)
+                media_id=evidence['media'][0]['media_id'] if evidence else None,
+                status=status)
+
+
+def _xy(pose):
+    if not (isinstance(pose, (tuple, list)) and len(pose) >= 2):
+        return None
+    try:
+        x, y = float(pose[0]), float(pose[1])
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return None
+    return x, y
+
+
+def classify_navigation_failure(timed_out, start_pose, end_pose):
+    """Map a terminal Nav2 failure after blocked wait/retry into a STEP_RESULT error code."""
+    if timed_out:
+        return 'NAVIGATION_EXECUTION_TIMEOUT'
+    start, end = _xy(start_pose), _xy(end_pose)
+    if start is None or end is None:
+        return STUCK_NO_ESCAPE
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    if (dx * dx + dy * dy) ** 0.5 < STUCK_DISPLACEMENT_M:
+        return STUCK_NO_ESCAPE
+    return PATH_BLOCKED
 
 
 # kind: 'navigation' runs through Nav2 until its own timeout; 'wait' runs in the Gateway; 'effect' runs in robot_agent_effects;

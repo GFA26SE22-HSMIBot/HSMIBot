@@ -16,6 +16,7 @@ for relative in ('robot_agent', 'driver/controller', 'driver/ros_robot_controlle
 
 from controller.navigation_gate import NavigationGate
 from controller.scan_safety import ScanSafety
+from robot_mqtt_gateway import full_protocol
 from robot_mqtt_gateway.full_ros import FullRos
 from robot_mqtt_gateway.full_transport import FullMqttTransport
 from ros_robot_controller.motor_watchdog import MotorWatchdog, ZERO
@@ -460,6 +461,8 @@ class FullRosTests(unittest.TestCase):
         outcome = {}
         self.drained = None
         def done():
+            if self.ros.obstacle is not None and self.ros.obstacle.wait_until is not None:
+                self.ros.obstacle.wait_until = 0  # unit tests never sleep the 15 s blocked wait
             result = self.ros.poll() if self.drained is None else self.drained
             if result is not None:
                 outcome['result'] = result
@@ -494,10 +497,11 @@ class FullRosTests(unittest.TestCase):
             dict(sessionId='web-one', sequence=1, linear={'x': 0.2}, angular={'z': 0.0})), 'ACTIVE')
 
     def test_failed_navigation_latches_only_nav2_and_still_allows_manual_driving(self):
+        # No usable pose → STUCK_NO_ESCAPE keeps the Nav2 latch; Teleop still works.
         result = self.finish_navigation(False)
         self.assertEqual(result['status'], 'FAILED')
+        self.assertEqual(result['error'], full_protocol.STUCK_NO_ESCAPE)
         self.assertIsNone(self.ros.active)
-        # The Nav2 failure latch blocks the next Mission, not Teleop: no restart to drive manually.
         self.assertTrue(self.ros.faulted)
         self.assertFalse(self.ros.ready())
         self.wait_until(self.ros.idle, 'the failed execution to end')
@@ -524,13 +528,19 @@ class FullRosTests(unittest.TestCase):
         self.assertEqual(result['status'], 'FAILED')
         self.assertEqual(result['error'], 'NAVIGATION_EXECUTION_TIMEOUT')
         self.assertEqual(result['output'], {})
-        # A timeout still latches Nav2 exactly like any other navigation failure.
-        self.assertTrue(self.ros.faulted)
-        self.assertFalse(self.ros.ready())
+        # Timeout is not stuck: latch cleared so Backend can start recovery DOCK.
+        self.assertFalse(self.ros.faulted)
+        self.assertTrue(self.ros.ready())
 
-    def test_a_plain_nav2_failure_keeps_its_own_error(self):
-        result = self.finish_navigation(False)
-        self.assertEqual(result['error'], 'NAV2_EXECUTION_FAILED')
+    def test_a_plain_nav2_failure_reports_path_blocked_when_the_robot_moved(self):
+        self.adapter.move_to_point.side_effect = [
+            SimpleNamespace(success=False, timed_out=False, data={'status': 6})
+            for _ in range(1 + full_protocol.BLOCKED_MAX_RETRIES)
+        ]
+        with patch.object(full_protocol, 'classify_navigation_failure', return_value=full_protocol.PATH_BLOCKED):
+            result = self.finish_navigation_result()
+        self.assertEqual(result['error'], full_protocol.PATH_BLOCKED)
+        self.assertFalse(self.ros.faulted)
 
     def test_an_unverified_goal_keeps_the_latch_and_blocks_the_next_navigation(self):
         self.adapter.move_to_point.return_value = SimpleNamespace(
@@ -542,18 +552,20 @@ class FullRosTests(unittest.TestCase):
         result = self.finish_navigation_result()
         self.assertEqual(result['error'], 'NAVIGATION_EXECUTION_TIMEOUT')
         self.assertIsNone(self.ros.active, 'no stale ownership is left behind')
-        self.assertTrue(self.ros.faulted)
+        self.assertTrue(self.ros.execution.unverified)
         self.assertFalse(self.ros.clear_fault(), 'an unverified goal is never cleared')
         self.assertFalse(self.ros.ready(), 'admission stays closed')
         with self.assertRaisesRegex(RuntimeError, 'FULL_ADMISSION_FAILED'):
             self.ros.dispatch(dict(workflow_id='mission', step_id='next', type='NAVIGATE', params={}))
         self.assertEqual(self.adapter.move_to_point.call_count, 1, 'Nav2 is never asked again')
 
-    def test_a_verified_terminal_failure_can_be_cleared_for_the_next_mission(self):
+    def test_a_verified_stuck_failure_keeps_the_latch_until_cleared(self):
+        self.localization.pose.return_value = (1.0, 1.0)
         self.adapter.move_to_point.return_value = SimpleNamespace(
             success=False, timed_out=False, canceled=False, data={'status': 6})  # ABORTED
         self.adapter.has_active_goal.return_value = False
-        self.finish_navigation_result()
+        result = self.finish_navigation_result()
+        self.assertEqual(result['error'], full_protocol.STUCK_NO_ESCAPE)
         self.assertTrue(self.ros.faulted)
         self.assertTrue(self.ros.clear_fault(), 'an observed terminal status reopens admission')
         self.assertTrue(self.ros.ready())

@@ -80,6 +80,16 @@ class Patrol:
         return self.value['step_id']
 
 
+class ObstacleAttempt:
+    """Wait-then-retry budget for one MOVE_TO_POINT goal or one PATROL_ZONE leg after Nav2 aborts."""
+
+    def __init__(self, params, start_pose):
+        self.params = params
+        self.start_pose = start_pose
+        self.retries_left = full_protocol.BLOCKED_MAX_RETRIES
+        self.wait_until = None
+
+
 class FullRos:
     def __init__(self, node, string_type, adapter, localization=None, configuration=None, twist_type=None,
                  pose_type=None, empty_type=None, local_map=None, mapping=None):
@@ -87,6 +97,8 @@ class FullRos:
         self.execution = NavigationExecution(adapter)
         self.active = None
         self.admitted_model = None
+        # Temporary obstacle: stand still, then retry the same goal before PATH_BLOCKED / skip / stuck.
+        self.obstacle = None
         # PATROL_ZONE owns the navigation execution and the effects agent until it reports; one stop result waits here.
         self.patrol = self.patrol_result = None
         # Spatial speed zones of the navigation step in progress; the published limit follows the localized pose.
@@ -400,6 +412,7 @@ class FullRos:
         self.active = value
         self.admitted_model = self.configuration.world_model
         self._set_policy(value['step_id'], value['params'])
+        self.obstacle = ObstacleAttempt(value['params'], self._pose())
         self.execution.start(self._goal(value['params']))
 
     def _start_leg(self):
@@ -407,7 +420,34 @@ class FullRos:
         leg = full_protocol.patrol_leg(patrol.params, patrol.route[patrol.leg])
         self.active = dict(patrol.value, params=leg)
         self.admitted_model = self.configuration.world_model
+        self.obstacle = ObstacleAttempt(leg, self._pose())
         self.execution.start(self._goal(leg))
+
+    def _begin_blocked_wait(self):
+        """Stand still after a Nav2 abort: no motor authority while waiting for a temporary obstacle to clear."""
+        self.lease.publish(self.string_type(data='{}'))
+        self.obstacle.wait_until = time.monotonic() + full_protocol.BLOCKED_WAIT_SECONDS
+
+    def _retry_blocked_goal(self):
+        """Resume the same goal after BLOCKED_WAIT; caller already drained the previous Nav2 outcome."""
+        attempt = self.obstacle
+        attempt.wait_until = None
+        attempt.retries_left -= 1
+        if not self.execution.clear_fault():
+            return False
+        try:
+            self.execution.start(self._goal(attempt.params))
+        except RuntimeError:
+            return False
+        return True
+
+    def _navigation_error(self, timed_out):
+        """Classify a terminal navigation failure after the blocked wait/retry budget is spent."""
+        return full_protocol.classify_navigation_failure(timed_out, self.obstacle.start_pose if self.obstacle else None,
+                                                         self._pose())
+
+    def _clear_obstacle(self):
+        self.obstacle = None
 
     def _goal(self, params):
         """The adapter's goal: never the zones themselves, and a max_speed already lowered for the current pose."""
@@ -479,20 +519,30 @@ class FullRos:
 
     def _end_patrol(self, status, output=None, error=None):
         value, self.patrol = self.patrol.value, None
+        self._clear_obstacle()
         self._clear_policy(value['step_id'])
         return dict(workflow_id=value['workflow_id'], step_id=value['step_id'], status=status,
                     output={} if output is None else output, error=error)
+
+    def _patrol_succeeded(self):
+        stops = self.patrol.stops
+        reached = any(stop.get('status', full_protocol.STOP_REACHED) == full_protocol.STOP_REACHED for stop in stops)
+        if not reached:
+            return self._end_patrol('FAILED', error=full_protocol.PATROL_ALL_BLOCKED)
+        return self._end_patrol('SUCCEEDED', dict(
+            action='PATROL_ZONE', stops=stops,
+            person_detected=any(bool(stop['person_count']) for stop in stops)))
 
     def _next_leg(self):
         patrol = self.patrol
         patrol.leg += 1
         if patrol.leg == len(patrol.route):
-            stops = patrol.stops
-            return self._end_patrol('SUCCEEDED', dict(action='PATROL_ZONE', stops=stops,
-                                                      person_detected=any(bool(stop['person_count']) for stop in stops)))
+            return self._patrol_succeeded()
         leg = full_protocol.patrol_leg(patrol.params, patrol.route[patrol.leg])
         with self.configuration.gate:
             if not self.ready() or not self.execution.idle() or not self.configuration.navigation_permitted(leg):
+                return self._end_patrol('FAILED', error='PATROL_NAVIGATION_NOT_READY')
+            if self.execution.faulted and not self.execution.clear_fault():
                 return self._end_patrol('FAILED', error='PATROL_NAVIGATION_NOT_READY')
             try:
                 self._start_leg()
@@ -501,14 +551,49 @@ class FullRos:
                 return self._end_patrol('FAILED', error='PATROL_NAVIGATION_NOT_READY')
         return None
 
+    def _skip_blocked_leg(self):
+        """PATH_BLOCKED on a visit leg: record SKIPPED_BLOCKED and continue; return-to-start just ends soft."""
+        patrol = self.patrol
+        self.lease.publish(self.string_type(data='{}'))
+        self.active = None
+        self._clear_obstacle()
+        self.execution.clear_fault()
+        if patrol.leg < len(patrol.params['waypoints']):
+            patrol.stops.append(full_protocol.patrol_stop(None, None, status=full_protocol.STOP_SKIPPED_BLOCKED))
+            return self._next_leg()
+        # Could not return to the first Endpoint: keep whatever stops were reached.
+        return self._patrol_succeeded()
+
+    def _handle_leg_failure(self, result):
+        timed_out = result is not None and getattr(result, 'timed_out', False)
+        attempt = self.obstacle
+        if attempt is not None and attempt.retries_left > 0 and not timed_out:
+            self._begin_blocked_wait()
+            return None
+        error = self._navigation_error(bool(timed_out))
+        if error == full_protocol.STUCK_NO_ESCAPE:
+            outcome = self._end_patrol('FAILED', error=error)
+            self.stop(fault=True)
+            return outcome
+        if error == 'NAVIGATION_EXECUTION_TIMEOUT':
+            # A single leg that burned its Nav2 deadline is treated like a persistent block for skip policy.
+            return self._skip_blocked_leg()
+        return self._skip_blocked_leg()
+
     def _poll_patrol(self):
         patrol, local = self.patrol, self.local
+        if self.obstacle is not None and self.obstacle.wait_until is not None:
+            if time.monotonic() < self.obstacle.wait_until:
+                return None
+            if self._retry_blocked_goal():
+                return None
+            return self._handle_leg_failure(None)
         if patrol.dwell_until is not None:
             # Standing still at an Endpoint: no goal, no motor authority, nothing read.
             if time.monotonic() < patrol.dwell_until:
                 return None
             patrol.dwell_until = None
-            patrol.stops.append(full_protocol.patrol_stop(None, None))
+            patrol.stops.append(full_protocol.patrol_stop(None, None, status=full_protocol.STOP_REACHED))
             return self._next_leg()
         if local is not None:
             reading = local['action'] == 'READ_ENVIRONMENT'
@@ -525,19 +610,18 @@ class FullRos:
                 patrol.environment = output
                 self._start_effect('ANALYZE_VISION')
                 return None
-            patrol.stops.append(full_protocol.patrol_stop(patrol.environment, output))
+            patrol.stops.append(full_protocol.patrol_stop(patrol.environment, output, status=full_protocol.STOP_REACHED))
             patrol.environment = None
             return self._next_leg()
         done, result = self.execution.poll()
         if not done or self.active is None:
             return None
         if result is None or not result.success:
-            outcome = self._end_patrol('FAILED', error='NAV2_EXECUTION_FAILED')
-            self.stop(fault=True)
-            return outcome
+            return self._handle_leg_failure(result)
         # Arrived: no motor authority while the robot stands at an Endpoint.
         self.lease.publish(self.string_type(data='{}'))
         self.active = None
+        self._clear_obstacle()
         if patrol.leg < len(patrol.params['waypoints']):
             if patrol.dwell is not None:
                 patrol.dwell_until = time.monotonic() + patrol.dwell
@@ -550,10 +634,12 @@ class FullRos:
         # Admission validated the read-only map and frozen target. Idle-only swaps are
         # fenced by pointer identity here: no disk/hash/HTTPS work in the lease loop.
         if self.patrol is not None and self.patrol.step == step:
-            if self.active is None:
-                return  # standing at an Endpoint: no goal, no motor authority
+            if self.active is None or (self.obstacle is not None and self.obstacle.wait_until is not None):
+                return  # standing at an Endpoint or blocked-wait: no goal, no motor authority
             if not self.ready() or self.configuration.world_model is not self.admitted_model:
                 self.patrol_result = self._end_patrol('FAILED', error='PATROL_NAVIGATION_NOT_READY')
+        if self.obstacle is not None and self.obstacle.wait_until is not None and self.active is not None and self.active['step_id'] == step:
+            return  # MOVE_TO_POINT blocked-wait: hold ownership without arming the motor
         if (self.active is None or self.active['step_id'] != step or not self.ready() or
                 self.configuration.world_model is not self.admitted_model):
             self.stop(step, fault=True)
@@ -592,6 +678,7 @@ class FullRos:
         if self.patrol is not None and (step is None or self.patrol.step == step):
             # The patrol step is over: its stop effect and its leg end with it.
             self.patrol = None
+            self._clear_obstacle()
             if self.local is not None:
                 self._abandon_local()
         if self.local is not None and (step is None or self.local['step_id'] == step):
@@ -604,12 +691,14 @@ class FullRos:
         if fault:
             self.execution.cancel()
         self.active = None
+        self._clear_obstacle()
 
     def cancel(self, step):
         """Backend CANCEL: zero the motor lease now, then request Nav2 cancellation."""
         self._clear_policy(step)
         if self.patrol is not None and self.patrol.step == step:
             self.patrol = None
+            self._clear_obstacle()
             if self.local is not None:
                 self._abandon_local()  # standing at an Endpoint: no goal to stop
                 return
@@ -622,6 +711,7 @@ class FullRos:
         self.lease.publish(self.string_type(data='{}'))
         self.execution.stop_cleanly()
         self.active = None
+        self._clear_obstacle()
 
     def idle(self):
         return (self.execution.idle() and self.local is None and self.patrol is None
@@ -870,21 +960,41 @@ class FullRos:
                 return None
             self.local = self.effect_result = None
             return result
+        if self.obstacle is not None and self.obstacle.wait_until is not None and self.active is not None:
+            if time.monotonic() < self.obstacle.wait_until:
+                return None
+            active = self.active
+            if self._retry_blocked_goal():
+                return None
+            error = self._navigation_error(False)
+            keep_fault = error == full_protocol.STUCK_NO_ESCAPE
+            self.stop(fault=keep_fault)
+            if not keep_fault:
+                self.execution.clear_fault()
+            return dict(workflow_id=active['workflow_id'], step_id=active['step_id'], status='FAILED',
+                        output={}, error=error)
         done, result = self.execution.poll()
         if not done or self.active is None:
             return None
         active = self.active
-        # Stop before publishing either terminal outcome, including success.
-        self.stop(fault=result is None or not result.success)
         success = result is not None and result.success
-        # A goal Nav2 did not finish inside timeout_seconds is reported apart from any other
-        # Nav2 failure; a Backend CANCEL never reaches here (the Gateway reports it itself).
         timed_out = result is not None and getattr(result, 'timed_out', False)
-        error = None if success else 'NAVIGATION_EXECUTION_TIMEOUT' if timed_out else 'NAV2_EXECUTION_FAILED'
+        if success:
+            self.stop(fault=False)
+            return dict(workflow_id=active['workflow_id'], step_id=active['step_id'], status='SUCCEEDED',
+                        output={'action': 'MOVE_TO_POINT'}, error=None)
+        # Temporary obstacle: wait then retry the same goal before a semantic failure.
+        if self.obstacle is not None and self.obstacle.retries_left > 0 and not timed_out:
+            self._begin_blocked_wait()
+            return None
+        error = self._navigation_error(bool(timed_out))
+        keep_fault = error == full_protocol.STUCK_NO_ESCAPE
+        # Stop before publishing either terminal outcome; PATH_BLOCKED clears the latch so BE can DOCK.
+        self.stop(fault=keep_fault or result is None)
+        if not keep_fault:
+            self.execution.clear_fault()
         return dict(workflow_id=active['workflow_id'], step_id=active['step_id'],
-                    status='SUCCEEDED' if success else 'FAILED',
-                    output={'action': 'MOVE_TO_POINT'} if success else {},
-                    error=error)
+                    status='FAILED', output={}, error=error)
 
     def close(self):
         self.stop_teleop()
