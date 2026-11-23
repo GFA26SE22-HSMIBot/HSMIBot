@@ -39,9 +39,13 @@ def dwell_input(count=2, dwell=5, **changes):
     return value
 
 
-def stop(smoke=412, temperature=31.46, persons=0, media_id=None):
+def stop(smoke=412, temperature=31.46, persons=0, media_id=None, status='REACHED'):
     return dict(smoke=smoke, temperature=temperature, humidity=None, air_quality_raw=None, person_count=persons,
-                media_id=media_id)
+                media_id=media_id, status=status)
+
+
+def skipped_stop():
+    return stop(None, None, None, None, status='SKIPPED_BLOCKED')
 
 
 def environment_raw():
@@ -240,14 +244,66 @@ class FullRosPatrolTests(unittest.TestCase):
         result = self.arrive()
         self.assertEqual(result['output']['stops'][0], stop(None, None, None, None))
 
-    def test_a_failed_leg_fails_the_patrol_and_latches_navigation(self):
-        self.adapter.move_to_point.side_effect = [SimpleNamespace(success=True), SimpleNamespace(success=False)]
+    def _expire_blocked_wait(self):
+        self.assertIsNotNone(self.ros.obstacle)
+        self.assertIsNotNone(self.ros.obstacle.wait_until)
+        self.ros.obstacle.wait_until = 0
+
+    def _drive_blocked_attempts(self, attempts, end_pose):
+        """Consume one Nav2 abort + wait/retry cycle; set end_pose before the final classify."""
+        for i in range(attempts):
+            if i + 1 == attempts:
+                self.ros._pose = lambda end_pose=end_pose: end_pose
+            outcome = self.arrive()
+            if outcome is not None:
+                return outcome
+            if self.ros.obstacle is not None and self.ros.obstacle.wait_until is not None:
+                self._expire_blocked_wait()
+                outcome = self.ros.poll()
+                if outcome is not None:
+                    return outcome
+        return None
+
+    def test_a_failed_leg_is_skipped_after_blocked_wait_and_patrol_continues(self):
+        self.ros._pose = lambda: (0.0, 0.0)
+        fails = [SimpleNamespace(success=False, timed_out=False) for _ in range(1 + full_protocol.BLOCKED_MAX_RETRIES)]
+        self.adapter.move_to_point.side_effect = [SimpleNamespace(success=True)] + fails + [SimpleNamespace(success=True)]
         self.ros.dispatch(self.request)
         self.assertIsNone(self.visit())
+        # Moved while blocked → PATH_BLOCKED → skip second Endpoint, then return-to-start.
+        self.assertIsNone(self._drive_blocked_attempts(1 + full_protocol.BLOCKED_MAX_RETRIES, (0.5, 0.0)))
         result = self.arrive()
-        self.assertEqual((result['status'], result['output'], result['error']), ('FAILED', {}, 'NAV2_EXECUTION_FAILED'))
-        self.assertTrue(self.ros.faulted)
+        self.assertEqual(result['status'], 'SUCCEEDED')
+        self.assertEqual(result['error'], None)
+        self.assertEqual(result['output']['stops'], [dict(stop(), air_quality_raw=230), skipped_stop()])
+        full_protocol.patrol_output(result['output'])
+        self.assertFalse(self.ros.faulted)
         self.assertIsNone(self.ros.patrol)
+
+    def test_all_legs_blocked_fails_with_patrol_all_blocked(self):
+        self.ros._pose = lambda: (0.0, 0.0)
+        self.adapter.move_to_point.side_effect = [
+            SimpleNamespace(success=False, timed_out=False)
+            for _ in range(2 * (1 + full_protocol.BLOCKED_MAX_RETRIES))
+        ]
+        self.ros.dispatch(dict(self.request, params=full_protocol.patrol_parameters(patrol_input(2, return_to_start=False))))
+        self.assertIsNone(self._drive_blocked_attempts(1 + full_protocol.BLOCKED_MAX_RETRIES, (0.4, 0.0)))
+        self.ros._pose = lambda: (0.4, 0.0)
+        result = self._drive_blocked_attempts(1 + full_protocol.BLOCKED_MAX_RETRIES, (0.8, 0.0))
+        self.assertEqual((result['status'], result['error']), ('FAILED', full_protocol.PATROL_ALL_BLOCKED))
+        self.assertFalse(self.ros.faulted)
+
+    def test_stuck_leg_fails_patrol_and_latches(self):
+        self.ros._pose = lambda: (1.0, 2.0)
+        self.adapter.move_to_point.side_effect = [
+            SimpleNamespace(success=True),
+            *[SimpleNamespace(success=False, timed_out=False) for _ in range(1 + full_protocol.BLOCKED_MAX_RETRIES)],
+        ]
+        self.ros.dispatch(self.request)
+        self.assertIsNone(self.visit())
+        result = self._drive_blocked_attempts(1 + full_protocol.BLOCKED_MAX_RETRIES, (1.0, 2.0))
+        self.assertEqual((result['status'], result['error']), ('FAILED', full_protocol.STUCK_NO_ESCAPE))
+        self.assertTrue(self.ros.faulted)
 
     def test_admission_checks_every_leg_and_the_effects_agent(self):
         self.forbidden.add(2.0)
