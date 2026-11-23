@@ -71,7 +71,7 @@ class FullNavigationLaunchTests(unittest.TestCase):
         self.assertIsNone(tree.find('.//ClearEntireCostmap[@service_name="global_costmap/clear_entirely_global_costmap"]'))
         self.assertEqual(tree.find('.//FollowPath').get('controller_id'), 'FollowPath')
         self.assertEqual(tree.find('.//ComputePathToPose').get('planner_id'), 'GridBased')
-        self.assertEqual(tree.find('.//RecoveryNode[@name="NavigateRecovery"]').get('number_of_retries'), '4')
+        self.assertEqual(tree.find('.//RecoveryNode[@name="NavigateRecovery"]').get('number_of_retries'), '1')
         # Every BT node used must already be loaded by bt_navigator.
         loaded = yaml.safe_load((NAV / 'config/nav2_params.yaml').read_bytes())['bt_navigator']['ros__parameters']['plugin_lib_names']
         for plugin in ('nav2_back_up_action_bt_node', 'nav2_clear_costmap_service_bt_node',

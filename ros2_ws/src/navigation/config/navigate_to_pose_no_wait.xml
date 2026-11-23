@@ -6,7 +6,9 @@
 -->
 <root main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
-    <RecoveryNode number_of_retries="4" name="NavigateRecovery">
+    <!-- retries=1: progress-abort + one BackUp then terminal FAIL so Gateway can PATH_BLOCKED.
+         Do not RoundRobin ClearLocal here — it always succeeds and loops forever (Mission 59). -->
+    <RecoveryNode number_of_retries="1" name="NavigateRecovery">
       <PipelineSequence name="NavigateWithReplanning">
         <RateController hz="1.0">
           <!-- Do not clear the global costmap on path failure: that wipes LiDAR people marks and
@@ -20,11 +22,8 @@
       </PipelineSequence>
       <ReactiveFallback name="RecoveryFallback">
         <GoalUpdated/>
-        <RoundRobin name="RecoveryActions">
-          <!-- No Spin: in-place spin under load caused SCAN_STAMP_STALE motor latch mid-mission. -->
-          <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
-          <BackUp backup_dist="0.25" backup_speed="0.05"/>
-        </RoundRobin>
+        <!-- No Spin: SCAN_STALE under load. BackUp only — ClearLocal alone never fails the tree. -->
+        <BackUp backup_dist="0.25" backup_speed="0.05"/>
       </ReactiveFallback>
     </RecoveryNode>
   </BehaviorTree>
