@@ -140,9 +140,9 @@ local_costmap:
       plugins: ["voxel_layer", "inflation_layer"]
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        # Prefer open (possibly longer) routes: soft costs stay high farther from walls so
-        # Navfn Dijkstra avoids tight squeezes even when a short wall-hug exists.
-        cost_scaling_factor: 1.8
+        # Prefer open (possibly longer) routes: lower scale = soft costs decay slowly so
+        # Navfn Dijkstra pays dearly for wall-hugs / tight squeezes (Mission 60 STUCK).
+        cost_scaling_factor: 1.0
         inflation_radius: 0.28
       voxel_layer:
         plugin: "nav2_costmap_2d::VoxelLayer"
@@ -211,9 +211,9 @@ global_costmap:
         map_subscribe_transient_local: True
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        # Must cover stop_zone circumradius (~0.266 m at 0.05 m clearance). Scale 1.8 biases
-        # Navfn toward open corridors (longer OK) instead of minimum geometric length.
-        cost_scaling_factor: 1.8
+        # Must cover stop_zone circumradius (~0.266 m). Scale 1.0 (not 1.8): longer open
+        # corridors beat short wall-hugs when a person blocks the geometric shortest path.
+        cost_scaling_factor: 1.0
         inflation_radius: 0.28
       always_send_full_costmap: True
   global_costmap_client:

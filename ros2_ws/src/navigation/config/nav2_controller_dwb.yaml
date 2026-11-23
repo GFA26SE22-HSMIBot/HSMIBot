@@ -57,14 +57,15 @@ controller_server:
       short_circuit_trajectory_evaluation: True
       stateful: True
       critics: ["RotateToGoal", "Oscillation", "BaseObstacle", "GoalAlign", "PathAlign", "PathDist", "GoalDist"]
-      # Prefer clearing obstacles / open space over spinning in place on a tight path.
-      BaseObstacle.scale: 0.5
-      PathAlign.scale: 24.0
+      # Prefer open followable space: penalize costmap cells harder; stay on the (longer) open
+      # global path rather than cutting toward the goal through a squeeze.
+      BaseObstacle.scale: 2.0
+      PathAlign.scale: 32.0
       PathAlign.forward_point_distance: 0.1
       GoalAlign.scale: 24.0
       GoalAlign.forward_point_distance: 0.1
-      PathDist.scale: 24.0
-      GoalDist.scale: 24.0
+      PathDist.scale: 32.0
+      GoalDist.scale: 12.0
       # Lower than PathDist so DWB backs out of a bad heading instead of endless in-place spin.
       RotateToGoal.scale: 16.0
       RotateToGoal.slowing_factor: 5.0

@@ -64,7 +64,9 @@ limit is taken against.
 ## 3. Inflation analysis
 
 - Inscribed radius of the footprint: 0.125 m. Circumscribed radius: √(0.15² + 0.125²) ≈ 0.195 m.
-- Current (both costmaps): `inflation_radius` 0.28 m, `cost_scaling_factor` 1.8. Cost decays as
+- Current (both costmaps): `inflation_radius` 0.28 m, `cost_scaling_factor` 1.0 (was 1.8).
+  Lower scale keeps soft costs high farther from walls so Navfn prefers longer open routes.
+  Cost decays as
   `252 · exp(−1.8 · (d − 0.125))` (Nav2 InflationLayer) from the inscribed radius to 0.28 m.
   Soft costs deliberately make open (possibly longer) routes cheaper than short wall-hugs.
 - Lower bound: turning in place sweeps the collision monitor stop zone's circumscribed circle. With the former
