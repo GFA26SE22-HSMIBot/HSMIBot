@@ -62,19 +62,19 @@ class FullNavigationLaunchTests(unittest.TestCase):
         self.assertNotIn('Wait', tags)
         recoveries = tree.find('.//RoundRobin[@name="RecoveryActions"]')
         # Local clear only — wiping the global costmap erased LiDAR people marks mid-replan.
-        self.assertEqual([child.tag for child in recoveries], ['ClearEntireCostmap', 'BackUp', 'Spin'])
+        self.assertEqual([child.tag for child in recoveries], ['ClearEntireCostmap', 'BackUp'])
         self.assertEqual(
             recoveries.find('ClearEntireCostmap').get('service_name'),
             'local_costmap/clear_entirely_local_costmap',
         )
-        self.assertEqual(recoveries.find('Spin').get('spin_dist'), '0.785')
+        self.assertIsNone(recoveries.find('Spin'))
         self.assertIsNone(tree.find('.//ClearEntireCostmap[@service_name="global_costmap/clear_entirely_global_costmap"]'))
         self.assertEqual(tree.find('.//FollowPath').get('controller_id'), 'FollowPath')
         self.assertEqual(tree.find('.//ComputePathToPose').get('planner_id'), 'GridBased')
-        self.assertEqual(tree.find('.//RecoveryNode[@name="NavigateRecovery"]').get('number_of_retries'), '6')
+        self.assertEqual(tree.find('.//RecoveryNode[@name="NavigateRecovery"]').get('number_of_retries'), '4')
         # Every BT node used must already be loaded by bt_navigator.
         loaded = yaml.safe_load((NAV / 'config/nav2_params.yaml').read_bytes())['bt_navigator']['ros__parameters']['plugin_lib_names']
-        for plugin in ('nav2_spin_action_bt_node', 'nav2_back_up_action_bt_node', 'nav2_clear_costmap_service_bt_node',
+        for plugin in ('nav2_back_up_action_bt_node', 'nav2_clear_costmap_service_bt_node',
                        'nav2_recovery_node_bt_node', 'nav2_round_robin_node_bt_node', 'nav2_goal_updated_condition_bt_node'):
             self.assertIn(plugin, loaded)
 
@@ -89,13 +89,13 @@ class FullNavigationLaunchTests(unittest.TestCase):
         self.assertEqual(params['cmd_vel_in_topic'], '/full/cmd_vel_smoothed')
         self.assertEqual(params['cmd_vel_out_topic'], '/full/cmd_vel_safe')
         self.assertEqual(params['scan']['topic'], '/scan_raw')
-        self.assertAlmostEqual(params['source_timeout'], 0.35)
+        self.assertAlmostEqual(params['source_timeout'], 0.43)
         self.assertGreater(params['source_timeout'], 2 / 6.8)
         self.assertLess(params['source_timeout'], 3 / 6.8)
         self.assertNotIn('min_points', str(params))
         self.assertTrue(params['stop_zone']['enabled'])
         self.assertTrue(params['slowdown_zone']['enabled'])
-        for name, clearance in (('stop_zone', 0.015), ('slowdown_zone', 0.33)):
+        for name, clearance in (('stop_zone', 0.05), ('slowdown_zone', 0.33)):
             zone = params[name]
             self.assertEqual(zone['max_points'], 0)  # Humble triggers at points_inside > max_points.
             points = list(zip(zone['points'][::2], zone['points'][1::2]))
@@ -121,12 +121,12 @@ class FullNavigationLaunchTests(unittest.TestCase):
                 return tuple(round(value * ratio, 3) for value in velocity)
             return velocity
 
-        self.assertTrue(inside('stop_zone', (0.16, 0.0)))
-        self.assertEqual(configured_action((0.16, 0.0)), (0.0, 0.0, 0.0))
-        self.assertFalse(inside('stop_zone', (0.20, 0.0)))
+        self.assertTrue(inside('stop_zone', (0.18, 0.0)))
+        self.assertEqual(configured_action((0.18, 0.0)), (0.0, 0.0, 0.0))
+        self.assertFalse(inside('stop_zone', (0.22, 0.0)))
         self.assertTrue(inside('slowdown_zone', (0.30, 0.0)))
         self.assertEqual(configured_action((0.30, 0.0)), tuple(round(v * ratio, 3) for v in velocity))
-        for point in ((-0.16, 0.0), (0.0, 0.135), (0.0, -0.135)):
+        for point in ((-0.18, 0.0), (0.0, 0.16), (0.0, -0.16)):
             self.assertTrue(inside('stop_zone', point))
 
     def test_real_and_full_sim_bridges_have_no_smoothed_velocity_subscription(self):

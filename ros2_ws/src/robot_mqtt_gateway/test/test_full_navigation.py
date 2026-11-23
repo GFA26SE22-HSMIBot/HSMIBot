@@ -271,10 +271,10 @@ class GateTests(unittest.TestCase):
         gate = NavigationGate(lambda *v: self.out.append(v), clock=lambda: self.now,
                               on_fault=faults.append)
         gate.lease(dict(execution='owned', sequence=1, deadline=self.now + 0.25))
-        gate.disarm(fault=True, reason='SCAN_STAMP_STALE age=0.410s limit=0.350s')
+        gate.disarm(fault=True, reason='SCAN_STAMP_STALE age=0.410s limit=0.430s')
         gate.disarm(fault=True, reason='TOPIC_OWNERSHIP_MISMATCH')
-        self.assertEqual(gate.fault_reason, 'SCAN_STAMP_STALE age=0.410s limit=0.350s')
-        self.assertEqual(faults, ['SCAN_STAMP_STALE age=0.410s limit=0.350s'])
+        self.assertEqual(gate.fault_reason, 'SCAN_STAMP_STALE age=0.410s limit=0.430s')
+        self.assertEqual(faults, ['SCAN_STAMP_STALE age=0.410s limit=0.430s'])
 
     def test_readiness_loss_faults_only_an_active_execution(self):
         self.gate.not_ready('SCAN_RECEIVE_STALE')
@@ -288,7 +288,7 @@ class GateTests(unittest.TestCase):
         """LIVE: a 0.377 s stale odom TF right after the MAPPING relaunch latched the bridge mid-press."""
         self.arm(execution='teleop:web-one:1')
         self.gate.velocity(0.1, 0, 0)
-        self.gate.not_ready('ODOM_TF_STALE age=0.377s limit=0.350s')
+        self.gate.not_ready('ODOM_TF_STALE age=0.377s limit=0.430s')
         self.assertEqual(self.out[-1], (0, 0, 0))
         self.assertIsNone(self.gate.execution)
         self.assertFalse(self.gate.faulted)
@@ -377,14 +377,14 @@ class BridgeDiagnosticTests(unittest.TestCase):
 
     def test_scan_diagnostics_include_receive_and_source_stamp_age(self):
         scan = ScanSafety()
-        scan.observe(self.scan(stamp=99.59), 10.0)
+        scan.observe(self.scan(stamp=99.56), 10.0)
         self.assertEqual(scan.unready_reason(10.0, 100.0),
-                         'SCAN_STAMP_STALE age=0.410s limit=0.350s')
+                         'SCAN_STAMP_STALE age=0.440s limit=0.430s')
         scan.observe(self.scan(stamp=100.2), 10.0)
         self.assertTrue(scan.unready_reason(10.0, 100.0).startswith('SCAN_STAMP_FUTURE'))
         scan.observe(self.scan(), 10.0)
-        self.assertEqual(scan.unready_reason(10.351, 100.0),
-                         'SCAN_RECEIVE_STALE age=0.351s limit=0.350s')
+        self.assertEqual(scan.unready_reason(10.431, 100.0),
+                         'SCAN_RECEIVE_STALE age=0.431s limit=0.430s')
 
     def test_topic_owner_and_tf_failures_are_distinguished(self):
         node, scan, tf = self.ready_inputs()

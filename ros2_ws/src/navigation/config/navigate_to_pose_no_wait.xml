@@ -6,7 +6,7 @@
 -->
 <root main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
-    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+    <RecoveryNode number_of_retries="4" name="NavigateRecovery">
       <PipelineSequence name="NavigateWithReplanning">
         <RateController hz="1.0">
           <!-- Do not clear the global costmap on path failure: that wipes LiDAR people marks and
@@ -21,11 +21,9 @@
       <ReactiveFallback name="RecoveryFallback">
         <GoalUpdated/>
         <RoundRobin name="RecoveryActions">
-          <!-- Local clear only: sensor noise / stuck; keep global dynamic obstacles. -->
+          <!-- No Spin: in-place spin under load caused SCAN_STAMP_STALE motor latch mid-mission. -->
           <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
-          <!-- Back up before spin: spinning first often digs deeper into a bad corridor. -->
-          <BackUp backup_dist="0.30" backup_speed="0.05"/>
-          <Spin spin_dist="0.785"/>
+          <BackUp backup_dist="0.25" backup_speed="0.05"/>
         </RoundRobin>
       </ReactiveFallback>
     </RecoveryNode>

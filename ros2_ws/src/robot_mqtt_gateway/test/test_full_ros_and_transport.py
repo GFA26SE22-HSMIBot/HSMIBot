@@ -79,13 +79,14 @@ class ScanSafetyTests(unittest.TestCase):
         guard = ScanSafety()
         self.assertTrue(guard.observe(self.scan(), 10.0))
         self.assertTrue(guard.fresh(10.2, 100.0))
-        self.assertFalse(guard.fresh(10.351, 100.0))
+        self.assertTrue(guard.fresh(10.351, 100.0))  # still inside ~3-frame budget
+        self.assertFalse(guard.fresh(10.431, 100.0))
         self.assertGreater(guard.SOURCE_TIMEOUT, 2 / 6.8)
         self.assertLess(guard.SOURCE_TIMEOUT, 3 / 6.8)
 
     def test_stale_future_or_malformed_scan_cannot_retain_prior_evidence(self):
         guard = ScanSafety()
-        guard.observe(self.scan(stamp=99.6), 10.0)
+        guard.observe(self.scan(stamp=99.56), 10.0)
         self.assertFalse(guard.fresh(10.0, 100.0))
         guard.observe(self.scan(stamp=100.2), 10.0)
         self.assertFalse(guard.fresh(10.0, 100.0))
@@ -252,8 +253,8 @@ class FullRosTests(unittest.TestCase):
 
     def test_bridge_status_accepts_diagnostics_without_changing_motion_fields(self):
         value = dict(deadline=time.monotonic() + 0.2, execution=None, faulted=True,
-                     graph_ready=False, fault_reason='SCAN_STAMP_STALE age=0.410s limit=0.350s',
-                     readiness_reason='SCAN_STAMP_STALE age=0.410s limit=0.350s')
+                     graph_ready=False, fault_reason='SCAN_STAMP_STALE age=0.410s limit=0.430s',
+                     readiness_reason='SCAN_STAMP_STALE age=0.410s limit=0.430s')
         self.ros._status(SimpleNamespace(data=json.dumps(value)))
         self.assertEqual(self.ros.status, value)
         self.assertFalse(self.ros.graph_ready())
