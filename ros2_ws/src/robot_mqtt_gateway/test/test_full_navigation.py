@@ -206,6 +206,16 @@ class GateTests(unittest.TestCase):
         self.assertEqual(self.gate.execution, 'owned-step')
         self.assertEqual(self.out[-1], (0, 0, 0))
 
+    def test_topic_ownership_glitch_during_backup_does_not_latch(self):
+        """LIVE Mission 58: Backup halt reported TOPIC_OWNERSHIP_MISMATCH and killed isolation."""
+        self.arm()
+        self.gate.velocity(0.1, 0, 0)
+        self.gate.not_ready(
+            'TOPIC_OWNERSHIP_MISMATCH topic=/full/cmd_vel_safe endpoint=subscriber expected=minimal_motor_bridge')
+        self.assertFalse(self.gate.faulted)
+        self.assertEqual(self.gate.execution, 'owned-step')
+        self.assertEqual(self.out[-1], (0, 0, 0))
+
     def test_teleop_command_timeout_retires_the_press_without_latching(self):
         """LIVE: the Collision Monitor stop zone went silent mid-press and latched the bridge until relaunch."""
         self.arm(execution='teleop:web-one:1')

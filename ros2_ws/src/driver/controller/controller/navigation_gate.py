@@ -140,8 +140,14 @@ class NavigationGate:
         ROS_GRAPH_ISOLATION_LOST before PATH_BLOCKED can fire.
         """
         text = reason or ''
-        if (self._holding_stop and self.execution is not None and
-                (text.startswith('SCAN_') or text.startswith('ODOM_'))):
+        # Transient DDS / BT cancel can briefly mis-report topic owners (Mission 58 Backup halt).
+        # Soft-hold zeros without latching so Nav2 can finish as PATH_BLOCKED instead of
+        # ROS_GRAPH_ISOLATION_LOST.
+        soft_graph = (text.startswith('TOPIC_OWNERSHIP') or text.startswith('ROS_GRAPH_UNAVAILABLE') or
+                      text.startswith('COLLISION_MONITOR'))
+        soft_scan = text.startswith('SCAN_') or text.startswith('ODOM_')
+        if (self.execution is not None and
+                (soft_graph or (self._holding_stop and soft_scan))):
             self.send(0.0, 0.0, 0.0)
             self.last_command = self.clock()
             return
