@@ -61,7 +61,14 @@ class FullNavigationLaunchTests(unittest.TestCase):
         tags = [element.tag for element in tree.iter()]
         self.assertNotIn('Wait', tags)
         recoveries = tree.find('.//RoundRobin[@name="RecoveryActions"]')
-        self.assertEqual([child.tag for child in recoveries], ['Sequence', 'Spin', 'BackUp'])
+        # Local clear only — wiping the global costmap erased LiDAR people marks mid-replan.
+        self.assertEqual([child.tag for child in recoveries], ['ClearEntireCostmap', 'BackUp', 'Spin'])
+        self.assertEqual(
+            recoveries.find('ClearEntireCostmap').get('service_name'),
+            'local_costmap/clear_entirely_local_costmap',
+        )
+        self.assertEqual(recoveries.find('Spin').get('spin_dist'), '0.785')
+        self.assertIsNone(tree.find('.//ClearEntireCostmap[@service_name="global_costmap/clear_entirely_global_costmap"]'))
         self.assertEqual(tree.find('.//FollowPath').get('controller_id'), 'FollowPath')
         self.assertEqual(tree.find('.//ComputePathToPose').get('planner_id'), 'GridBased')
         self.assertEqual(tree.find('.//RecoveryNode[@name="NavigateRecovery"]').get('number_of_retries'), '6')
@@ -87,8 +94,8 @@ class FullNavigationLaunchTests(unittest.TestCase):
         self.assertLess(params['source_timeout'], 3 / 6.8)
         self.assertNotIn('min_points', str(params))
         self.assertTrue(params['stop_zone']['enabled'])
-        self.assertFalse(params['slowdown_zone']['enabled'])
-        for name, clearance in (('stop_zone', 0.02), ('slowdown_zone', 0.33)):
+        self.assertTrue(params['slowdown_zone']['enabled'])
+        for name, clearance in (('stop_zone', 0.015), ('slowdown_zone', 0.33)):
             zone = params[name]
             self.assertEqual(zone['max_points'], 0)  # Humble triggers at points_inside > max_points.
             points = list(zip(zone['points'][::2], zone['points'][1::2]))
@@ -116,9 +123,10 @@ class FullNavigationLaunchTests(unittest.TestCase):
 
         self.assertTrue(inside('stop_zone', (0.16, 0.0)))
         self.assertEqual(configured_action((0.16, 0.0)), (0.0, 0.0, 0.0))
-        self.assertFalse(inside('stop_zone', (0.19, 0.0)))
-        self.assertEqual(configured_action((0.19, 0.0)), velocity)
-        for point in ((-0.16, 0.0), (0.0, 0.14), (0.0, -0.14)):
+        self.assertFalse(inside('stop_zone', (0.20, 0.0)))
+        self.assertTrue(inside('slowdown_zone', (0.30, 0.0)))
+        self.assertEqual(configured_action((0.30, 0.0)), tuple(round(v * ratio, 3) for v in velocity))
+        for point in ((-0.16, 0.0), (0.0, 0.135), (0.0, -0.135)):
             self.assertTrue(inside('stop_zone', point))
 
     def test_real_and_full_sim_bridges_have_no_smoothed_velocity_subscription(self):

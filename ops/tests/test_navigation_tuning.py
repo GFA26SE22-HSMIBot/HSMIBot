@@ -52,7 +52,7 @@ class DefaultConfigurationTests(unittest.TestCase):
         for name, costmap in costmaps(self.params).items():
             inflation = costmap['inflation_layer']
             with self.subTest(costmap=name):
-                self.assertEqual((inflation['inflation_radius'], inflation['cost_scaling_factor']), (0.225, 5.0))
+                self.assertEqual((inflation['inflation_radius'], inflation['cost_scaling_factor']), (0.22, 2.5))
                 self.assertGreaterEqual(inflation['inflation_radius'], CIRCUMSCRIBED)
 
     def test_default_inflation_covers_the_collision_stop_zone(self):
@@ -60,7 +60,7 @@ class DefaultConfigurationTests(unittest.TestCase):
         # robot where its final turn trips the stop zone (Mission 34 at EP_PN2_02).
         points = self.params['collision_monitor']['ros__parameters']['stop_zone']['points']
         stop_radius = max(math.hypot(x, y) for x, y in zip(points[::2], points[1::2]))
-        self.assertAlmostEqual(stop_radius, 0.2234, places=4)
+        self.assertAlmostEqual(stop_radius, math.hypot(0.165, 0.14), places=4)
         for name, costmap in costmaps(self.params).items():
             with self.subTest(costmap=name):
                 self.assertGreaterEqual(costmap['inflation_layer']['inflation_radius'], stop_radius)
@@ -121,9 +121,9 @@ class DefaultConfigurationTests(unittest.TestCase):
         stop, slow = monitor['stop_zone'], monitor['slowdown_zone']
         self.assertEqual((stop['action_type'], slow['action_type']), ('stop', 'slowdown'))
         self.assertTrue(stop['enabled'])
-        self.assertFalse(slow['enabled'])
+        self.assertTrue(slow['enabled'])
         self.assertEqual(slow['slowdown_ratio'], 0.4)
-        for zone, margin in ((stop, 0.02), (slow, 0.33)):
+        for zone, margin in ((stop, 0.015), (slow, 0.33)):
             xs, ys = zone['points'][0::2], zone['points'][1::2]
             self.assertAlmostEqual(max(xs), HALF_LENGTH + margin)
             self.assertAlmostEqual(max(ys), HALF_WIDTH + margin)
@@ -222,7 +222,7 @@ class ProfileTests(unittest.TestCase):
             result[name][name]['ros__parameters']['inflation_layer'] = \
                 self.params[name][name]['ros__parameters']['inflation_layer']
         self.assertEqual(result, self.params, 'nothing else changes')
-        self.assertEqual(costmaps(self.params)['local_costmap']['inflation_layer']['inflation_radius'], 0.225)
+        self.assertEqual(costmaps(self.params)['local_costmap']['inflation_layer']['inflation_radius'], 0.22)
 
     def test_speed_profile_requires_the_bridge_limit(self):
         for env in ({}, dict(HSMIBOT_MAX_LINEAR_SPEED='0.20'), dict(HSMIBOT_MAX_LINEAR_SPEED='0.299'),
