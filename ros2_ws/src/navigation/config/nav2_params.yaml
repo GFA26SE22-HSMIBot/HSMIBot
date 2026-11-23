@@ -140,8 +140,10 @@ local_costmap:
       plugins: ["voxel_layer", "inflation_layer"]
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 5.0
-        inflation_radius: 0.225
+        # 0.22 m frees narrow home maps; cost_scaling 2.5 keeps soft costs that bias Navfn
+        # toward open corridors instead of wall-hugging paths that make DWB spin in place.
+        cost_scaling_factor: 2.5
+        inflation_radius: 0.22
       voxel_layer:
         plugin: "nav2_costmap_2d::VoxelLayer"
         enabled: True
@@ -209,8 +211,10 @@ global_costmap:
         map_subscribe_transient_local: True
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 5.0
-        inflation_radius: 0.225
+        # Must cover stop_zone circumradius (~0.216 m at 0.015 m clearance). Soft costs
+        # (scale 2.5) make open space cheaper so Navfn prefers easier paths over tight squeezes.
+        cost_scaling_factor: 2.5
+        inflation_radius: 0.22
       always_send_full_costmap: True
   global_costmap_client:
     ros__parameters:
@@ -332,11 +336,10 @@ collision_monitor:
     polygons: ["stop_zone", "slowdown_zone"]
     stop_zone:
       type: "polygon"
-      # 0.02 m beyond each footprint edge (circumradius 0.223 m <= inflation_radius, so a final in-place turn
-      # next to a mapped wall does not trip it). ~0.02 m is the travel during one LiDAR frame + latency at
-      # 0.10 m/s; at 0.20 m/s an unmapped obstacle straight ahead can be touched before the stop.
+      # 0.015 m beyond footprint (circumradius ~0.216 m <= inflation 0.22). People braking
+      # relies mainly on the enabled slowdown_zone + DWB BaseObstacle, not a huge stop hull.
       # hsmibot_mapping.launch.py disables both zones for supervised Teleop.
-      points: [0.17, 0.145, 0.17, -0.145, -0.17, -0.145, -0.17, 0.145]
+      points: [0.165, 0.14, 0.165, -0.14, -0.165, -0.14, -0.165, 0.14]
       action_type: "stop"
       # ROS 2 Humble name/semantics: trigger when points_inside > max_points.
       max_points: 0
@@ -352,8 +355,8 @@ collision_monitor:
       slowdown_ratio: 0.4
       visualize: True
       polygon_pub_topic: "/full/collision_slowdown_polygon"
-      # Off: only the 0.02 m stop zone restricts motion.
-      enabled: False
+      # On: approach people/obstacles at 40% speed before the hard stop zone.
+      enabled: True
     observation_sources: ["scan"]
     scan:
       type: "scan"

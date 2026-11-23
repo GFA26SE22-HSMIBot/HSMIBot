@@ -29,8 +29,8 @@ The FULL chain is `controller_server`/`behavior_server`/Gateway Teleop → `/ful
 | DWB `FollowPath` floor | `min_speed_xy` / `min_speed_theta` | 0.05 | 0.2 | A sample is rejected only when under both (motor deadband, section 7) |
 | behavior_server | `max_rotational_vel` | — | 0.65 | spin/backup recoveries |
 | velocity_smoother | `max_velocity` / `min_velocity` | ±0.50 | ±0.50 | Mechanical ceiling, `max_accel` 2.5 / 3.2 |
-| collision_monitor stop zone | `stop_zone` polygon | 0 inside | 0 inside | 0.02 m beyond each footprint edge (±0.17 × ±0.145 m), `max_points: 0` |
-| collision_monitor slowdown zone | `slowdown_ratio` 0.4 | ×0.4 inside (0.08 at 0.20) | ×0.4 | 0.33 m beyond each edge (±0.48 × ±0.455 m) |
+| collision_monitor stop zone | `stop_zone` polygon | 0 inside | 0 inside | 0.015 m beyond each footprint edge (±0.165 × ±0.14 m), `max_points: 0` |
+| collision_monitor slowdown zone | `slowdown_ratio` 0.4 | ×0.4 inside (0.08 at 0.20) | ×0.4 | **enabled**; 0.33 m beyond each edge (±0.48 × ±0.455 m) |
 | Motor bridge clamp | `HSMIBOT_MAX_LINEAR_SPEED` | default 0.20, accepted [0.05, 0.5]; out of range aborts the bridge | — | Scales the planar (x, y) vector |
 | NavigationGate | `max_linear_speed`, angular clamp | = bridge value (class default 0.2) | clamp ±0.5 | Lease 0.3 s, command timeout 0.25 s |
 | Gateway Teleop | `validate_teleop` / `FullRos.teleop` | hard ceiling 0.5, then `full_protocol.max_linear_speed()` (`HSMIBOT_MAX_LINEAR_SPEED`, default 0.20; out of range = 0.0, i.e. Teleop refused) | 0.5 | `linear.y`, `angular.x/y` must be 0; the same value is reported in TELEMETRY `teleop` so the Web App bounds its sliders to it |
@@ -64,19 +64,22 @@ limit is taken against.
 ## 3. Inflation analysis
 
 - Inscribed radius of the footprint: 0.125 m. Circumscribed radius: √(0.15² + 0.125²) ≈ 0.195 m.
-- Current (both costmaps): `inflation_radius` 0.225 m, `cost_scaling_factor` 5.0. Cost decays as
-  `252 · exp(−5.0 · (d − 0.125))` (Nav2 InflationLayer) from the inscribed radius to 0.225 m.
+- Current (both costmaps): `inflation_radius` 0.22 m, `cost_scaling_factor` 2.5. Cost decays as
+  `252 · exp(−2.5 · (d − 0.125))` (Nav2 InflationLayer) from the inscribed radius to 0.22 m.
+  Sized for small home maps (≥ robot circumscribed ~0.195 m and stop circumradius ~0.216 m). Soft
+  costs bias Navfn toward open space so DWB is less likely to spin on wall-hugging paths.
 - Lower bound: turning in place sweeps the collision monitor stop zone's circumscribed circle. With the former
   ±0.20 × ±0.175 m zone (0.266 m) and 0.22 m / 6.0 inflation, Mission 34 parked EP_PN2_02 ≈ 0.23 m from a wall; the
   final turn put the wall inside the stop zone, the collision monitor published one zero and then nothing, and
   NavigationGate latched `COMMAND_TIMEOUT` (restart required). The inflation radius must stay ≥ the stop-zone
   circumradius (asserted by `test_default_inflation_covers_the_collision_stop_zone`).
-- 2026-11-13 (owner decision, more working space in a home): stop zone ±0.17 × ±0.145 m (0.02 m beyond the
+- 2026-11-13 (owner decision, more working space in a home): stop zone was ±0.17 × ±0.145 m (0.02 m beyond the
   footprint, circumradius 0.2234 m), inflation 0.225 m. On map `home_20261111_mvp` the cells ≥ the threshold from a
-  wall/unknown rose from 30.0 % to 43.9 % of the free cells (5 cm grid); the Web endpoint safe area uses the same
-  0.225 m. Braking reserve: one LiDAR frame (0.147 s) plus latency ≈ 0.2 s is ≈ 0.02 m of travel at 0.10 m/s (the
-  Backend default) but ≈ 0.04 m at 0.20 m/s, so an **unmapped** obstacle met head-on at 0.20 m/s can be touched before
-  the stop. Mapped walls are kept away by the costmap.
+  wall/unknown rose from 30.0 % to 43.9 % of the free cells (5 cm grid).
+- 2026-11-23 (small-map + people demo): inflation 0.22 m / scale 2.5, stop ±0.165 × ±0.14 m (0.015 m clearance),
+  slowdown **enabled**, DWB `BaseObstacle` 0.5 / `PathDist` 24 / `RotateToGoal` 16, BT recovery order
+  clear-local → **BackUp** → Spin(0.785) and no global costmap clear (keeps LiDAR people marks). Prefer open
+  corridors via soft inflation costs; back up before spinning so a bad path does not dig in by rotating.
 - Upper side: the previous 0.28 m / 4.0 inflated the whole width of a ~0.56 m opening, so the planner/DWB avoided or
   crept through it; 0.225 m leaves the middle ≈ 0.11 m of such an opening uninflated.
 - Trial `narrow_passage`: `inflation_radius` 0.20 m, `cost_scaling_factor` 8.0. Still ≥ the circumscribed radius
