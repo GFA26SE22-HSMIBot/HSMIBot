@@ -181,6 +181,21 @@ class GateTests(unittest.TestCase):
         self.assertEqual(self.out[-1], (0, 0, 0))
         self.assertEqual(self.gate.fault_reason, 'COMMAND_TIMEOUT')
 
+    def test_held_stop_silence_does_not_latch_a_mission(self):
+        """LIVE Mission 56: stop_zone → CM zero then silence → must not COMMAND_TIMEOUT-latch."""
+        self.arm()
+        self.gate.velocity(0.1, 0, 0)
+        self.gate.velocity(0, 0, 0)  # collision monitor stop
+        self.now += 0.2
+        self.arm(sequence=2)
+        self.now += 0.051
+        self.gate.tick()
+        self.assertFalse(self.gate.faulted)
+        self.assertEqual(self.gate.execution, 'owned-step')
+        self.assertEqual(self.out[-1], (0, 0, 0))
+        self.gate.velocity(0.1, 0, 0)  # zone cleared: motion resumes on same execution
+        self.assertEqual(self.out[-1], (0.1, 0.0, 0.0))
+
     def test_teleop_command_timeout_retires_the_press_without_latching(self):
         """LIVE: the Collision Monitor stop zone went silent mid-press and latched the bridge until relaunch."""
         self.arm(execution='teleop:web-one:1')
@@ -219,7 +234,6 @@ class GateTests(unittest.TestCase):
         self.arm(sequence=3)
         self.assertTrue(self.gate.faulted)
         self.assertEqual(self.gate.fault_reason, 'COMMAND_TIMEOUT')
-
     def test_authority_timeout_despite_fresh_velocity(self):
         self.arm()
         self.now += 0.2

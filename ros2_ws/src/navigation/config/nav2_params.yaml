@@ -331,7 +331,9 @@ collision_monitor:
     # does not ignore scan then fight the motor bridge latch.
     source_timeout: 0.43
     base_shift_correction: True
-    stop_pub_timeout: 1.0
+    # Keep publishing zeros long enough that NavigationGate sees a held stop (not silence).
+    # Gate also holds without latching after a zero cmd; this is belt-and-suspenders.
+    stop_pub_timeout: 600.0
     polygons: ["stop_zone", "slowdown_zone"]
     stop_zone:
       type: "polygon"

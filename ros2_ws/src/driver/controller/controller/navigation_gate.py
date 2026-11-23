@@ -27,6 +27,9 @@ class NavigationGate:
         self.faulted = False
         self.fault_reason = None
         self.on_fault = on_fault or (lambda _reason: None)
+        # True after a zero cmd_vel: Humble Collision Monitor then goes silent while stop_zone
+        # is occupied. Holding that stop must not latch COMMAND_TIMEOUT and kill the Mission.
+        self._holding_stop = True
         self.send(0.0, 0.0, 0.0)
 
     def _latch_fault(self, reason):
@@ -99,6 +102,7 @@ class NavigationGate:
         if speed > self.max_linear_speed:
             x, y = self.max_linear_speed * (x / speed), self.max_linear_speed * (y / speed)
         z = max(-MAX_ANGULAR_SPEED, min(MAX_ANGULAR_SPEED, z))
+        self._holding_stop = abs(x) < 1e-12 and abs(y) < 1e-12 and abs(z) < 1e-12
         self.last_command = self.clock()
         self.send(float(x), float(y), float(z))
 
@@ -116,8 +120,12 @@ class NavigationGate:
         return True
 
     def _command_timeout(self):
-        # Humble's Collision Monitor publishes one zero and then nothing while its stop zone is occupied,
-        # so a Teleop press that drives into it times out here.
+        # Humble Collision Monitor: while stop_zone is hit it publishes zeros briefly then goes
+        # silent (stop_pub_timeout). That silence must not latch a Mission that already stopped.
+        if self._holding_stop:
+            self.send(0.0, 0.0, 0.0)
+            self.last_command = self.clock()
+            return
         self.not_ready('COMMAND_TIMEOUT')
 
     def not_ready(self, reason):
