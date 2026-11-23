@@ -89,7 +89,7 @@ class FullNavigationLaunchTests(unittest.TestCase):
         self.assertEqual(params['cmd_vel_in_topic'], '/full/cmd_vel_smoothed')
         self.assertEqual(params['cmd_vel_out_topic'], '/full/cmd_vel_safe')
         self.assertEqual(params['scan']['topic'], '/scan_raw')
-        self.assertAlmostEqual(params['source_timeout'], 0.43)
+        self.assertAlmostEqual(params['source_timeout'], 0.60)
         self.assertGreater(params['source_timeout'], 2 / 6.8)
         self.assertLess(params['source_timeout'], 3 / 6.8)
         self.assertNotIn('min_points', str(params))
