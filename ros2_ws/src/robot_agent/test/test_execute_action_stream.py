@@ -10,10 +10,23 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
-from robot_agent.adapters.mjpeg_stream import SECRET_HEADER, MjpegStreamServer
+from robot_agent.adapters.mjpeg_stream import (
+    SECRET_HEADER,
+    MjpegStreamServer,
+    stream_jpeg_quality,
+)
 from robot_agent.steps.execute_action import ExecuteActionStep
 
 SECRET = "camera-shared-secret-32-characters"
+
+
+def test_stream_jpeg_quality_env(monkeypatch):
+    monkeypatch.delenv("HSMIBOT_STREAM_JPEG_QUALITY", raising=False)
+    assert stream_jpeg_quality() == 85
+    monkeypatch.setenv("HSMIBOT_STREAM_JPEG_QUALITY", "75")
+    assert stream_jpeg_quality() == 75
+    monkeypatch.setenv("HSMIBOT_STREAM_JPEG_QUALITY", "85")
+    assert stream_jpeg_quality() == 85
 
 
 def serve(camera):
@@ -51,6 +64,8 @@ class Camera:
         self._latest_message = None
         self._latest_jpeg = None
         self._jpeg_sequence = -1
+        self._frame_width = 0
+        self._frame_height = 0
         self._bridge = SimpleNamespace(imgmsg_to_cv2=lambda msg, **kw: msg)
 
     def shared_stream_jpeg(self, quality=75):
@@ -65,6 +80,7 @@ class Camera:
         frame = self._bridge.imgmsg_to_cv2(message, desired_encoding="bgr8")
         if frame is None or getattr(frame, "size", 0) == 0:
             return None
+        height, width = int(frame.shape[0]), int(frame.shape[1])
         ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
         if not ok:
             return None
@@ -73,8 +89,14 @@ class Camera:
             if self._sequence == sequence:
                 self._latest_jpeg = payload
                 self._jpeg_sequence = sequence
+                self._frame_width = width
+                self._frame_height = height
                 return self._latest_jpeg
         return payload
+
+    def stream_frame_size(self):
+        with self._condition:
+            return int(self._frame_width), int(self._frame_height)
 
     def start_stream(self):
         """Return a synthetic stream endpoint."""
@@ -108,7 +130,10 @@ def test_http_stream_reads_real_jpeg():
     server, port = serve(camera)
     try:
         with get(port, "/health", timeout=2) as response:
-            assert response.read() == b"ok\n"
+            body = response.read().decode()
+            assert '"status":"ok"' in body
+            assert '"frameWidth"' in body
+            assert '"frameHeight"' in body
         with get(port, "/stream") as response:
             time.sleep(0.05)
             push(camera)
@@ -172,7 +197,8 @@ def test_both_endpoints_reject_a_missing_or_wrong_secret():
                     assert exc.code == 401, (path, secret, exc.code)
                     assert SECRET.encode() not in exc.read()
         with get(port, "/health", timeout=2) as response:
-            assert response.read() == b"ok\n"
+            body = response.read().decode()
+            assert '"status":"ok"' in body
     finally:
         server.stop()
 

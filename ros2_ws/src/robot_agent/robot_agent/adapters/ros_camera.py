@@ -32,6 +32,9 @@ class RosCameraAdapter:
         # Shared JPEG for all MJPEG viewers of the same sequence (encode once).
         self._latest_jpeg = None
         self._jpeg_sequence = -1
+        # Source frame size as published by Aurora (no MJPEG downscale on this path).
+        self._frame_width = 0
+        self._frame_height = 0
         self._topic = topic
         self._storage_dir = Path(
             storage_dir or os.environ.get(
@@ -65,6 +68,7 @@ class RosCameraAdapter:
         frame = self._bridge.imgmsg_to_cv2(message, desired_encoding="bgr8")
         if frame is None or frame.size == 0:
             return None
+        height, width = int(frame.shape[0]), int(frame.shape[1])
         ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
         if not ok:
             return None
@@ -73,8 +77,15 @@ class RosCameraAdapter:
             if self._sequence == sequence:
                 self._latest_jpeg = payload
                 self._jpeg_sequence = sequence
+                self._frame_width = width
+                self._frame_height = height
                 return self._latest_jpeg
         return payload
+
+    def stream_frame_size(self):
+        """Return (width, height) of the last encoded stream frame, or (0, 0)."""
+        with self._condition:
+            return int(self._frame_width), int(self._frame_height)
 
     def fresh_jpeg(self, after_sequence=None, timeout_seconds=2.0, quality=90):
         """A full-resolution JPEG of a frame newer than ``after_sequence`` (any new frame if None).
