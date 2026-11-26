@@ -94,9 +94,11 @@ def generate_launch_description():
                  name='ekf_filter_node', condition=IfCondition(lidar),
                  parameters=[ekf_config, {'use_sim_time': False}],
                  remappings=[('odometry/filtered', '/odom')], output='screen'),
+            # recognition-fps=0: Pi ArcFace/identity is redundant with VPS live recognition.
+            # Keep person+face detection for ANALYZE_VISION PERSON/FACE and evidence capture.
             ExecuteProcess(
                 cmd=['python3', '-B', ROS_ROOT + '/vision/scripts/vision_worker.py',
-                     '--fps', '1', '--face-fps', '1', '--recognition-fps', '1',
+                     '--fps', '1', '--face-fps', '1', '--recognition-fps', '0',
                      '--face-input-size', '320', '--recognition-input-size', '320'],
                 condition=IfCondition(vision), output='screen'),
         ]),

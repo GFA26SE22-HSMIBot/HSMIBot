@@ -1443,14 +1443,14 @@ class StatusTests(FullSessionTestCase):
         self.assertEqual(self.status(host)['state'], 'LOCAL_READY')
         host.logs[fs.GATEWAY] = CONFIRMED_GATEWAY
 
-        def failed_recognition(_host):
+        def failed_face_pipeline(_host):
             value = healthy_runtime(confirmed=True)
-            value['vision']['/robot_agent/vision/face_recognition'] = 'FAILED'
+            value['vision']['/robot_agent/vision/face_detections'] = 'FAILED'
             return value
-        host.runtime = failed_recognition
+        host.runtime = failed_face_pipeline
         report = self.status(host)
         self.assertEqual(report['state'], 'DEGRADED')
-        self.assertIn('face_recognition last result FAILED', {r['name']: r for r in report['rows']}['vision']['detail'])
+        self.assertIn('face_detections last result FAILED', {r['name']: r for r in report['rows']}['vision']['detail'])
         host.procs = [r for r in host.procs if r['argv'] != LAUNCH_ARGV]
         self.assertEqual(self.status(host)['state'], 'FAILED')
 
@@ -1729,10 +1729,10 @@ class StatusTests(FullSessionTestCase):
         self.assertEqual(report['state'], 'DEGRADED')
         report, rows = self.mutated(host, lambda v: v['ownership'][fs.VISION[1][0]].__setitem__('publishers', []))
         self.assertIn('face_detections has no single worker publisher', rows['vision']['detail'])
-        host.procs = [r for r in host.procs if 'infer_recognition_server.py' not in ' '.join(r['argv'])]
+        host.procs = [r for r in host.procs if 'infer_face_server.py' not in ' '.join(r['argv'])]
         report, rows = self.mutated(host, lambda v: None)
         self.assertEqual(report['state'], 'DEGRADED')
-        self.assertIn('face_recognition inference process absent', rows['vision']['detail'])
+        self.assertIn('face_detections inference process absent', rows['vision']['detail'])
 
     # ENV-06B Fix 1: an environment outage is DEGRADED, but it is not a motion gate.
     def test_environment_outage_is_degraded_without_blocking_motion(self):

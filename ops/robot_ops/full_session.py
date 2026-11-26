@@ -98,9 +98,9 @@ OWNERS = {
     '/full/motor_status': (['/minimal_motor_bridge'], None),
     '/full/disabled_goal_pose': ([], None),
 }
+# Continuous Pi recognition is off (VPS live face AI). Keep person+face for mission ANALYZE_VISION.
 VISION = (('/robot_agent/vision/person_detections', 'infer_person_server.py'),
-          ('/robot_agent/vision/face_detections', 'infer_face_server.py'),
-          ('/robot_agent/vision/face_recognition', 'infer_recognition_server.py'))
+          ('/robot_agent/vision/face_detections', 'infer_face_server.py'))
 # robot_mqtt_gateway/localization.py LocalizationState.status() when ready().
 LOCALIZATION_READY = ['START_POSE_CONFIGURED', 'AMCL_ACTIVE', 'LOCALIZATION_READY']
 # SUBSYSTEM_READY: these rows OK (map_server/AMCL and the rest of Nav2 lifecycle active, fresh /scan_raw,
@@ -511,8 +511,8 @@ def evaluate(obs, phase='full'):
                 problems.append(short + ' inference process absent')
         results = sum(((runtime.get('topics') or {}).get(topic) or {}).get('count', 0) for topic, _ in VISION)
         check('vision', 'extra', not problems, '; '.join(problems) or
-              'worker and 3 inference processes alive; %d results in window (none needed when no one is present)'
-              % results)
+              'worker and 2 inference processes alive (person+face; Pi recognition off); '
+              '%d results in window (none needed when no one is present)' % results)
         check('effects', 'extra', not once('/robot_agent_effects'), '/robot_agent_effects ' + (
             'running' if not once('/robot_agent_effects') else 'NOT_SINGLE'))
         environment = None

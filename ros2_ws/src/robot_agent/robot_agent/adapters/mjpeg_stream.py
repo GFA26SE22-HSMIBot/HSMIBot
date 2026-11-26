@@ -3,12 +3,28 @@
 from __future__ import annotations
 
 import hmac
+import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+
 SECRET_HEADER = "X-Robot-Camera-Key"
 ENDPOINTS = ("/health", "/stream")
+
+
+def stream_jpeg_quality(default: int = 85) -> int:
+    """Livestream JPEG quality from HSMIBOT_STREAM_JPEG_QUALITY (production default 85)."""
+    raw = os.environ.get("HSMIBOT_STREAM_JPEG_QUALITY", "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError("HSMIBOT_STREAM_JPEG_QUALITY must be an integer 50..95") from exc
+    if not 50 <= value <= 95:
+        raise ValueError("HSMIBOT_STREAM_JPEG_QUALITY must be 50..95")
+    return value
 
 
 class MjpegStreamServer:
@@ -18,7 +34,7 @@ class MjpegStreamServer:
     secret; the secret is required at construction so a listener can never open unauthenticated.
     """
 
-    def __init__(self, camera, host, secret, port=8081):
+    def __init__(self, camera, host, secret, port=8081, jpeg_quality=None):
         """Configure listener without subscribing to another ROS image topic."""
         if not isinstance(secret, str) or not secret.strip():
             raise ValueError("MJPEG stream requires a non-empty shared secret")
@@ -27,6 +43,7 @@ class MjpegStreamServer:
         self._port = port
         # Bytes once, so request handling only does a constant-time compare.
         self._secret = secret.strip().encode("utf-8")
+        self._jpeg_quality = int(jpeg_quality) if jpeg_quality is not None else stream_jpeg_quality()
         self._server = None
         self._thread = None
 
@@ -34,6 +51,7 @@ class MjpegStreamServer:
         """Bind and start the server, failing if port/IP is unavailable."""
         camera = self._camera
         secret = self._secret
+        jpeg_quality = self._jpeg_quality
 
         class Handler(BaseHTTPRequestHandler):
             """Serve frames with bounded waits and no stale-frame loop."""
@@ -56,10 +74,20 @@ class MjpegStreamServer:
                     self.send_error(401, "Unauthorized")
                     return
                 if self.path == "/health":
+                    width = height = 0
+                    try:
+                        if hasattr(camera, "stream_frame_size"):
+                            width, height = camera.stream_frame_size()
+                    except Exception:
+                        width = height = 0
+                    body = (
+                        f'{{"status":"ok","frameWidth":{int(width)},'
+                        f'"frameHeight":{int(height)},"jpegQuality":{int(jpeg_quality)}}}\n'
+                    ).encode()
                     self.send_response(200)
-                    self.send_header("Content-Type", "text/plain")
+                    self.send_header("Content-Type", "application/json")
                     self.end_headers()
-                    self.wfile.write(b"ok\n")
+                    self.wfile.write(body)
                     return
                 self.send_response(200)
                 self.send_header(
@@ -83,7 +111,7 @@ class MjpegStreamServer:
                                 return
                             last_sequence = camera._sequence
                         # Encode once per sequence and share across concurrent viewers.
-                        payload = camera.shared_stream_jpeg(quality=75)
+                        payload = camera.shared_stream_jpeg(quality=jpeg_quality)
                         if not payload:
                             return
                         self.wfile.write(
