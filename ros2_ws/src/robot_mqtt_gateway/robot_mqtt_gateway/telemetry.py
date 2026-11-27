@@ -41,6 +41,32 @@ MESSAGE_EXPIRY_SECONDS = 5
 COMMAND_PRINCIPALS = ('hsmibot-robot', 'hsmibot-backend-active')
 ROS_TOPIC = re.compile(r'(/[A-Za-z][A-Za-z0-9_]*)+')
 TF_FRAME = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,63}')
+_GAS_CALIBRATION = {
+    'READY', 'UNCALIBRATED', 'WARMING_UP', 'MISSING_HARDWARE_CONFIG', 'INVALID_ADC', 'OUT_OF_RANGE',
+}
+
+
+def _validate_gas_estimate(raw):
+    """Optional MQ ppm block: additive on TELEMETRY.environment; reject malformed values."""
+    if not isinstance(raw, dict):
+        raise ValueError
+    gas, status = raw.get('gas'), raw.get('calibrationStatus')
+    if type(gas) is not str or not 1 <= len(gas) <= 32 or type(status) is not str or status not in _GAS_CALIBRATION:
+        raise ValueError
+    ppm = raw.get('ppm')
+    if ppm is not None and (type(ppm) not in (int, float) or not math.isfinite(ppm) or ppm < 0 or ppm > 1_000_000):
+        raise ValueError
+    if (status == 'READY') != (ppm is not None):
+        raise ValueError
+    out = dict(gas=gas, calibrationStatus=status, ppm=None if ppm is None else round(float(ppm), 1))
+    for key, dest in (('rsOhm', 'rsOhm'), ('rsOverR0', 'rsOverR0')):
+        item = raw.get(key)
+        if item is None:
+            continue
+        if type(item) not in (int, float) or not math.isfinite(item) or item <= 0:
+            raise ValueError
+        out[dest] = round(float(item), 4 if dest == 'rsOverR0' else 1)
+    return out
 
 
 @dataclass(frozen=True)
@@ -230,8 +256,10 @@ class TelemetryState:
                     raise ValueError
                 self.environment = None
                 return
-            fields = {'available', 'mq2RawAdc', 'mq135RawAdc', 'temperatureC', 'humidityPct', 'uptimeMs'}
-            if set(value) != fields:
+            required = {'available', 'mq2RawAdc', 'mq135RawAdc', 'temperatureC', 'humidityPct', 'uptimeMs'}
+            optional = {'mq2', 'mq135'}
+            keys = set(value)
+            if not required.issubset(keys) or not keys.issubset(required | optional):
                 raise ValueError
             for key in ('mq2RawAdc', 'mq135RawAdc'):
                 item = value[key]
@@ -247,6 +275,9 @@ class TelemetryState:
             sample = dict(mq2RawAdc=value['mq2RawAdc'], mq135RawAdc=value['mq135RawAdc'],
                           temperatureC=None if value['temperatureC'] is None else round(value['temperatureC'], 1),
                           humidityPct=None if value['humidityPct'] is None else round(value['humidityPct'], 1))
+            for gas_key in ('mq2', 'mq135'):
+                if gas_key in value:
+                    sample[gas_key] = _validate_gas_estimate(value[gas_key])
             self.environment = (sample, self.monotonic())
         except (TypeError, ValueError, json.JSONDecodeError):
             # A malformed or unavailable source must never preserve an older healthy sample.
