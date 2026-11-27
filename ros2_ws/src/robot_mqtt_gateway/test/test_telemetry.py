@@ -218,6 +218,21 @@ class StateTests(unittest.TestCase):
         self.assertEqual(environment['mq135']['calibrationStatus'], 'UNCALIBRATED')
         self.assertIsNone(environment['mq135']['ppm'])
 
+    def test_environment_forwards_extrapolated_ppm_without_dropping_sample(self):
+        """CALIBRATED+BELOW_RANGE+ppm must not null the whole environment block."""
+        state = TelemetryState(monotonic=lambda: self.now, environment_source=True)
+        state.on_environment(json.dumps(dict(
+            available=True, mq2RawAdc=280, mq135RawAdc=199, temperatureC=25.0, humidityPct=52.0, uptimeMs=9,
+            mq2=dict(gas='SMOKE', calibrationStatus='CALIBRATED', measurementStatus='BELOW_RANGE',
+                     ppm=18.2, rsOhm=13267.9, rsOverR0=9.75),
+            mq135=dict(gas='CO2_EQ', calibrationStatus='READY', measurementStatus='READY', ppm=112.5))))
+        environment = state.snapshot('b' * 32, 7, 1800000000.25)['environment']
+        self.assertIsNotNone(environment)
+        self.assertEqual(environment['mq2RawAdc'], 280)
+        self.assertEqual(environment['mq2']['ppm'], 18.2)
+        self.assertEqual(environment['mq2']['measurementStatus'], 'BELOW_RANGE')
+        self.assertEqual(environment['mq135']['ppm'], 112.5)
+
     def test_plan_is_reduced_keeps_both_ends_and_reports_age(self):
         points = [(i * 0.01, 0.5 + i * 0.002) for i in range(401)]  # 4 m at 1 cm spacing
         self.state.on_plan('map', points)

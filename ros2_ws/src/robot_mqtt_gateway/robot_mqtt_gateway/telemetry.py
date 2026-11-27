@@ -42,23 +42,42 @@ COMMAND_PRINCIPALS = ('hsmibot-robot', 'hsmibot-backend-active')
 ROS_TOPIC = re.compile(r'(/[A-Za-z][A-Za-z0-9_]*)+')
 TF_FRAME = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,63}')
 _GAS_CALIBRATION = {
-    'READY', 'UNCALIBRATED', 'WARMING_UP', 'MISSING_HARDWARE_CONFIG', 'INVALID_ADC', 'OUT_OF_RANGE',
+    'READY', 'CALIBRATED', 'UNCALIBRATED', 'WARMING_UP', 'INVALID',
+    'MISSING_HARDWARE_CONFIG', 'INVALID_ADC', 'OUT_OF_RANGE', 'BELOW_RANGE',
 }
+_GAS_MEASUREMENT = {'READY', 'BELOW_RANGE', 'OUT_OF_RANGE', 'UNAVAILABLE'}
 
 
 def _validate_gas_estimate(raw):
-    """Optional MQ ppm block: additive on TELEMETRY.environment; reject malformed values."""
+    """Optional MQ ppm block: additive on TELEMETRY.environment; reject malformed values.
+
+    In-band READY and extrapolated CALIBRATED+BELOW/OUT_OF_RANGE may carry ppm.
+    ppm is forbidden for UNCALIBRATED / WARMING_UP / INVALID*.
+    """
     if not isinstance(raw, dict):
         raise ValueError
     gas, status = raw.get('gas'), raw.get('calibrationStatus')
     if type(gas) is not str or not 1 <= len(gas) <= 32 or type(status) is not str or status not in _GAS_CALIBRATION:
         raise ValueError
+    measurement = raw.get('measurementStatus')
+    if measurement is not None and (type(measurement) is not str or measurement not in _GAS_MEASUREMENT):
+        raise ValueError
     ppm = raw.get('ppm')
     if ppm is not None and (type(ppm) not in (int, float) or not math.isfinite(ppm) or ppm < 0 or ppm > 1_000_000):
         raise ValueError
-    if (status == 'READY') != (ppm is not None):
+    in_band = status == 'READY' or (status == 'CALIBRATED' and measurement in (None, 'READY'))
+    extrapolated = status == 'CALIBRATED' and measurement in ('BELOW_RANGE', 'OUT_OF_RANGE')
+    if in_band:
+        if ppm is None:
+            raise ValueError
+    elif extrapolated:
+        if ppm is None:
+            raise ValueError
+    elif ppm is not None:
         raise ValueError
     out = dict(gas=gas, calibrationStatus=status, ppm=None if ppm is None else round(float(ppm), 1))
+    if measurement is not None:
+        out['measurementStatus'] = measurement
     for key, dest in (('rsOhm', 'rsOhm'), ('rsOverR0', 'rsOverR0')):
         item = raw.get(key)
         if item is None:
