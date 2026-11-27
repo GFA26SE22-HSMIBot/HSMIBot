@@ -1678,6 +1678,100 @@
                       "maximum": 100
                     }
                   ]
+                },
+                "mq2": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "gas",
+                    "calibrationStatus",
+                    "ppm"
+                  ],
+                  "properties": {
+                    "gas": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 32
+                    },
+                    "calibrationStatus": {
+                      "type": "string",
+                      "enum": [
+                        "READY",
+                        "UNCALIBRATED",
+                        "WARMING_UP",
+                        "MISSING_HARDWARE_CONFIG",
+                        "INVALID_ADC",
+                        "OUT_OF_RANGE"
+                      ]
+                    },
+                    "ppm": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000
+                        }
+                      ]
+                    },
+                    "rsOhm": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "rsOverR0": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "mq135": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "gas",
+                    "calibrationStatus",
+                    "ppm"
+                  ],
+                  "properties": {
+                    "gas": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 32
+                    },
+                    "calibrationStatus": {
+                      "type": "string",
+                      "enum": [
+                        "READY",
+                        "UNCALIBRATED",
+                        "WARMING_UP",
+                        "MISSING_HARDWARE_CONFIG",
+                        "INVALID_ADC",
+                        "OUT_OF_RANGE"
+                      ]
+                    },
+                    "ppm": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000
+                        }
+                      ]
+                    },
+                    "rsOhm": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "rsOverR0": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
                 }
               }
             }

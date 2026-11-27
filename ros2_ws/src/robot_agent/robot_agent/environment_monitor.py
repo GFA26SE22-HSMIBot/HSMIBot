@@ -8,11 +8,34 @@ import stat
 import threading
 import time
 
+from robot_agent.adapters.environment import EnvironmentAdapter, EnvironmentSample
 from robot_agent.adapters.serial_environment import SerialEnvironmentAdapter
 from robot_agent.environment_topic import ENVIRONMENT_TOPIC, encode_sample
+from robot_agent.mq_gas.convert import MqConverter, load_converter
 
 
 OWNER_LOCK = "/tmp/hsmibot-environment-serial.lock"
+
+
+class ConvertingEnvironmentAdapter(EnvironmentAdapter):
+    """Decorates a serial adapter with optional MQ ADC→ppm conversion."""
+
+    def __init__(self, inner: EnvironmentAdapter, converter: MqConverter | None):
+        self._inner = inner
+        self._converter = converter
+
+    def read_sample(self) -> EnvironmentSample:
+        sample = self._inner.read_sample()
+        if self._converter is None:
+            return sample
+        return sample.with_gas(
+            self._converter.estimate('mq2', sample.mq2_raw),
+            self._converter.estimate('mq135', sample.mq135_raw),
+        )
+
+    def close(self) -> None:
+        self._inner.close()
+
 RECONNECT_SECONDS = 1.0
 # A blocked read is bounded by the adapter: six attempts at its 2 s timeout, plus one 2 s reconnect
 # startup delay. The join must exceed that so an ordinary stop really does close the port, and must
@@ -174,7 +197,15 @@ def main(args=None):
         publisher.publish(message)
 
     gate = PublishGate(publish, rclpy.ok, (RCLError, InvalidHandle))
-    reader = EnvironmentReader(SerialEnvironmentAdapter(), gate.publish, stop)
+    converter = load_converter()
+    if converter is None:
+        node.get_logger().info('MQ ppm conversion disabled (HSMIBOT_MQ_DISABLE)')
+    elif converter.config.demo_mode:
+        node.get_logger().info('MQ ppm demo mode: relative estimates after short warm-up')
+    else:
+        node.get_logger().info('MQ ppm conversion enabled from calibration config')
+    adapter = ConvertingEnvironmentAdapter(SerialEnvironmentAdapter(), converter)
+    reader = EnvironmentReader(adapter, gate.publish, stop)
     worker = threading.Thread(target=reader.run, name="environment-serial", daemon=True)
     worker.start()
     try:

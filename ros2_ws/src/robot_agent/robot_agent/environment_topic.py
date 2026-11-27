@@ -9,10 +9,21 @@ import threading
 import time
 
 from robot_agent.adapters.environment import EnvironmentSample
+from robot_agent.mq_gas.convert import GasEstimate
 
 
 ENVIRONMENT_TOPIC = "/environment/telemetry"
 ENVIRONMENT_FRESH_SECONDS = 5.0
+
+_REQUIRED = {"available", "mq2RawAdc", "mq135RawAdc", "temperatureC", "humidityPct", "uptimeMs"}
+_OPTIONAL = {"mq2", "mq135"}
+_CALIBRATION = {
+    "READY", "UNCALIBRATED", "WARMING_UP", "MISSING_HARDWARE_CONFIG", "INVALID_ADC", "OUT_OF_RANGE",
+}
+
+
+def _gas_wire(estimate: GasEstimate | None) -> dict | None:
+    return None if estimate is None else estimate.as_wire()
 
 
 def encode_sample(sample: EnvironmentSample | None) -> str:
@@ -28,7 +39,44 @@ def encode_sample(sample: EnvironmentSample | None) -> str:
             "humidityPct": sample.humidity_pct,
             "uptimeMs": sample.uptime_ms,
         }
+        mq2 = _gas_wire(sample.mq2_gas)
+        mq135 = _gas_wire(sample.mq135_gas)
+        if mq2 is not None:
+            value["mq2"] = mq2
+        if mq135 is not None:
+            value["mq135"] = mq135
     return json.dumps(value, separators=(",", ":"), allow_nan=False)
+
+
+def _decode_gas(raw) -> GasEstimate | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("invalid gas estimate")
+    gas = raw.get("gas")
+    status = raw.get("calibrationStatus")
+    if type(gas) is not str or not gas or type(status) is not str or status not in _CALIBRATION:
+        raise ValueError("invalid gas estimate identity")
+    ppm = raw.get("ppm")
+    if ppm is not None and (type(ppm) not in (int, float) or not math.isfinite(ppm) or ppm < 0):
+        raise ValueError("invalid gas ppm")
+    if status == "READY" and ppm is None:
+        raise ValueError("READY estimate requires ppm")
+    if status != "READY" and ppm is not None:
+        raise ValueError("non-READY estimate must not carry ppm")
+    rs = raw.get("rsOhm")
+    if rs is not None and (type(rs) not in (int, float) or not math.isfinite(rs) or rs <= 0):
+        raise ValueError("invalid rsOhm")
+    ratio = raw.get("rsOverR0")
+    if ratio is not None and (type(ratio) not in (int, float) or not math.isfinite(ratio) or ratio <= 0):
+        raise ValueError("invalid rsOverR0")
+    return GasEstimate(
+        gas=gas,
+        calibration_status=status,
+        ppm=None if ppm is None else float(ppm),
+        rs_ohm=None if rs is None else float(rs),
+        ratio=None if ratio is None else float(ratio),
+    )
 
 
 def decode_sample(raw: str) -> EnvironmentSample | None:
@@ -40,8 +88,8 @@ def decode_sample(raw: str) -> EnvironmentSample | None:
         if set(value) != {"available"}:
             raise ValueError("invalid unavailable environment payload")
         return None
-    expected = {"available", "mq2RawAdc", "mq135RawAdc", "temperatureC", "humidityPct", "uptimeMs"}
-    if set(value) != expected:
+    keys = set(value)
+    if not _REQUIRED.issubset(keys) or not keys.issubset(_REQUIRED | _OPTIONAL):
         raise ValueError("invalid environment sample fields")
     for key in ("mq2RawAdc", "mq135RawAdc"):
         item = value[key]
@@ -54,11 +102,14 @@ def decode_sample(raw: str) -> EnvironmentSample | None:
         if item is not None and (type(item) not in (int, float) or not math.isfinite(item)
                                  or not lower <= item <= upper):
             raise ValueError("invalid environment measurement")
-    return EnvironmentSample(value["mq2RawAdc"], value["mq135RawAdc"],
-                             (None if value["temperatureC"] is None
-                              else float(value["temperatureC"])),
-                             None if value["humidityPct"] is None else float(value["humidityPct"]),
-                             value["uptimeMs"])
+    return EnvironmentSample(
+        value["mq2RawAdc"], value["mq135RawAdc"],
+        None if value["temperatureC"] is None else float(value["temperatureC"]),
+        None if value["humidityPct"] is None else float(value["humidityPct"]),
+        value["uptimeMs"],
+        _decode_gas(value.get("mq2")),
+        _decode_gas(value.get("mq135")),
+    )
 
 
 class LatestEnvironmentBuffer:

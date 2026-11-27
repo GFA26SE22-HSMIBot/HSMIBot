@@ -204,6 +204,19 @@ class StateTests(unittest.TestCase):
         schema = branch['properties']['environment']['oneOf'][1]
         self.assertEqual(set(schema['required']), {'ageMs', 'mq2RawAdc', 'mq135RawAdc', 'temperatureC', 'humidityPct'})
         self.assertFalse(schema['additionalProperties'])
+        self.assertIn('mq2', schema['properties'])
+        self.assertIn('mq135', schema['properties'])
+
+    def test_environment_forwards_optional_gas_estimates(self):
+        state = TelemetryState(monotonic=lambda: self.now, environment_source=True)
+        state.on_environment(json.dumps(dict(
+            available=True, mq2RawAdc=213, mq135RawAdc=198, temperatureC=27.4, humidityPct=61.0, uptimeMs=9,
+            mq2=dict(gas='SMOKE', calibrationStatus='READY', ppm=420.5, rsOhm=12000.0),
+            mq135=dict(gas='CO2_EQ', calibrationStatus='UNCALIBRATED', ppm=None))))
+        environment = state.snapshot('b' * 32, 7, 1800000000.25)['environment']
+        self.assertEqual(environment['mq2']['ppm'], 420.5)
+        self.assertEqual(environment['mq135']['calibrationStatus'], 'UNCALIBRATED')
+        self.assertIsNone(environment['mq135']['ppm'])
 
     def test_plan_is_reduced_keeps_both_ends_and_reports_age(self):
         points = [(i * 0.01, 0.5 + i * 0.002) for i in range(401)]  # 4 m at 1 cm spacing
