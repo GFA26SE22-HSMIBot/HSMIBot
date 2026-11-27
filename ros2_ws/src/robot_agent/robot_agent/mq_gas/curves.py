@@ -34,6 +34,7 @@ class PowerLawCurve:
     provenance: str
 
     def ppm_from_ratio(self, ratio: float) -> float | None:
+        """In-band ppm only. Out-of-band returns None (caller classifies BELOW/OUT_OF_RANGE)."""
         if ratio <= 0 or self.slope == 0:
             return None
         ppm = self.ref_ppm * (ratio / self.ratio_at_ref) ** (1.0 / self.slope)

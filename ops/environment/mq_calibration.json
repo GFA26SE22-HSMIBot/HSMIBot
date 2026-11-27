@@ -1,7 +1,6 @@
 {
-  "demo_mode": true,
-  "warmup_seconds": 30,
-  "comment": "Đồ án demo: thông số điển hình Arduino Mega 5V + module MQ phổ biến. ppm chỉ mang tính tương đối, không phải đo chuẩn.",
+  "warmup_seconds": 180,
+  "comment": "Measure Vref/Vcc/RL on the robot, then run calibrate_cli to persist r0_ohm. Until R0 is saved, Robot reports UNCALIBRATED and never invents ppm.",
   "hardware": {
     "adc_bits": 10,
     "vref_volts": 5.0,

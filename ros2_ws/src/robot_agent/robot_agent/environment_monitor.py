@@ -200,8 +200,6 @@ def main(args=None):
     converter = load_converter()
     if converter is None:
         node.get_logger().info('MQ ppm conversion disabled (HSMIBOT_MQ_DISABLE)')
-    elif converter.config.demo_mode:
-        node.get_logger().info('MQ ppm demo mode: relative estimates after short warm-up')
     else:
         node.get_logger().info('MQ ppm conversion enabled from calibration config')
     adapter = ConvertingEnvironmentAdapter(SerialEnvironmentAdapter(), converter)
