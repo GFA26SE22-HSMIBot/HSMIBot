@@ -1697,11 +1697,14 @@
                       "type": "string",
                       "enum": [
                         "READY",
+                        "CALIBRATED",
                         "UNCALIBRATED",
                         "WARMING_UP",
+                        "INVALID",
                         "MISSING_HARDWARE_CONFIG",
                         "INVALID_ADC",
-                        "OUT_OF_RANGE"
+                        "OUT_OF_RANGE",
+                        "BELOW_RANGE"
                       ]
                     },
                     "ppm": {
@@ -1723,6 +1726,10 @@
                     "rsOverR0": {
                       "type": "number",
                       "exclusiveMinimum": 0
+                    },
+                    "measurementStatus": {
+                      "type": "string",
+                      "enum": ["READY", "BELOW_RANGE", "OUT_OF_RANGE", "UNAVAILABLE"]
                     }
                   }
                 },
@@ -1744,11 +1751,14 @@
                       "type": "string",
                       "enum": [
                         "READY",
+                        "CALIBRATED",
                         "UNCALIBRATED",
                         "WARMING_UP",
+                        "INVALID",
                         "MISSING_HARDWARE_CONFIG",
                         "INVALID_ADC",
-                        "OUT_OF_RANGE"
+                        "OUT_OF_RANGE",
+                        "BELOW_RANGE"
                       ]
                     },
                     "ppm": {
@@ -1770,6 +1780,10 @@
                     "rsOverR0": {
                       "type": "number",
                       "exclusiveMinimum": 0
+                    },
+                    "measurementStatus": {
+                      "type": "string",
+                      "enum": ["READY", "BELOW_RANGE", "OUT_OF_RANGE", "UNAVAILABLE"]
                     }
                   }
                 }

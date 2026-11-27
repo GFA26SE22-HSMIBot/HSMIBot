@@ -1,7 +1,6 @@
 {
-  "demo_mode": true,
-  "warmup_seconds": 30,
-  "comment": "Demo đồ án: để demo_mode=true là đủ. ppm tương đối sau ~30s warm-up (baseline không khí lúc đó).",
+  "warmup_seconds": 180,
+  "comment": "Copy to /etc/hsmibot/mq_calibration.json or ~/.config/hsmibot/mq_calibration.json. Set measured vref/vcc/rl, then: python3 -m robot_agent.mq_gas.calibrate_cli --config <path> --mq2-adc N --mq135-adc M",
   "hardware": {
     "adc_bits": 10,
     "vref_volts": 5.0,

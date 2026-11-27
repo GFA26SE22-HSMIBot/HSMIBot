@@ -9,7 +9,20 @@ import threading
 import time
 
 from robot_agent.adapters.environment import EnvironmentSample
-from robot_agent.mq_gas.convert import GasEstimate
+from robot_agent.mq_gas.convert import (
+    BELOW_RANGE,
+    CALIBRATED,
+    INVALID,
+    INVALID_ADC,
+    MEASUREMENT_READY,
+    MEASUREMENT_UNAVAILABLE,
+    MISSING_HARDWARE_CONFIG,
+    OUT_OF_RANGE,
+    READY,
+    UNCALIBRATED,
+    WARMING_UP,
+    GasEstimate,
+)
 
 
 ENVIRONMENT_TOPIC = "/environment/telemetry"
@@ -18,7 +31,11 @@ ENVIRONMENT_FRESH_SECONDS = 5.0
 _REQUIRED = {"available", "mq2RawAdc", "mq135RawAdc", "temperatureC", "humidityPct", "uptimeMs"}
 _OPTIONAL = {"mq2", "mq135"}
 _CALIBRATION = {
-    "READY", "UNCALIBRATED", "WARMING_UP", "MISSING_HARDWARE_CONFIG", "INVALID_ADC", "OUT_OF_RANGE",
+    READY, UNCALIBRATED, WARMING_UP, MISSING_HARDWARE_CONFIG, INVALID_ADC, OUT_OF_RANGE,
+    CALIBRATED, INVALID, BELOW_RANGE,
+}
+_MEASUREMENT = {
+    MEASUREMENT_UNAVAILABLE, MEASUREMENT_READY, BELOW_RANGE, OUT_OF_RANGE,
 }
 
 
@@ -48,6 +65,17 @@ def encode_sample(sample: EnvironmentSample | None) -> str:
     return json.dumps(value, separators=(",", ":"), allow_nan=False)
 
 
+def _displayable_ppm(status: str, measurement: str | None, ppm) -> bool:
+    """True when wire may carry a calculated ppm (in-band or extrapolated)."""
+    if ppm is None:
+        return False
+    if status == READY:
+        return True
+    if status != CALIBRATED:
+        return False
+    return measurement in (MEASUREMENT_READY, BELOW_RANGE, OUT_OF_RANGE, None)
+
+
 def _decode_gas(raw) -> GasEstimate | None:
     if raw is None:
         return None
@@ -57,22 +85,46 @@ def _decode_gas(raw) -> GasEstimate | None:
     status = raw.get("calibrationStatus")
     if type(gas) is not str or not gas or type(status) is not str or status not in _CALIBRATION:
         raise ValueError("invalid gas estimate identity")
+    measurement = raw.get("measurementStatus")
+    if measurement is None:
+        # Legacy robot payloads: READY means in-band ppm; other statuses → UNAVAILABLE.
+        if status == READY:
+            measurement = MEASUREMENT_READY
+        elif status in (BELOW_RANGE, OUT_OF_RANGE):
+            measurement = status
+        else:
+            measurement = MEASUREMENT_UNAVAILABLE
+    elif type(measurement) is not str or measurement not in _MEASUREMENT:
+        raise ValueError("invalid measurementStatus")
     ppm = raw.get("ppm")
     if ppm is not None and (type(ppm) not in (int, float) or not math.isfinite(ppm) or ppm < 0):
         raise ValueError("invalid gas ppm")
-    if status == "READY" and ppm is None:
-        raise ValueError("READY estimate requires ppm")
-    if status != "READY" and ppm is not None:
-        raise ValueError("non-READY estimate must not carry ppm")
+    if _displayable_ppm(status, measurement, ppm):
+        pass
+    elif ppm is not None:
+        raise ValueError("ppm only allowed when calibrated measurement is READY/BELOW_RANGE/OUT_OF_RANGE")
+    elif status == READY or (
+        status == CALIBRATED and measurement in (MEASUREMENT_READY, BELOW_RANGE, OUT_OF_RANGE)
+    ):
+        # In-band READY still requires ppm; extrapolated may omit only if math failed.
+        if measurement == MEASUREMENT_READY or status == READY:
+            raise ValueError("READY estimate requires ppm")
+    if "demoMode" in raw:
+        raise ValueError("demoMode is not supported")
     rs = raw.get("rsOhm")
     if rs is not None and (type(rs) not in (int, float) or not math.isfinite(rs) or rs <= 0):
         raise ValueError("invalid rsOhm")
     ratio = raw.get("rsOverR0")
     if ratio is not None and (type(ratio) not in (int, float) or not math.isfinite(ratio) or ratio <= 0):
         raise ValueError("invalid rsOverR0")
+    # Normalize legacy READY wire into CALIBRATED + READY measurement for in-memory use.
+    cal = CALIBRATED if status == READY else status
+    if status in (INVALID_ADC, MISSING_HARDWARE_CONFIG):
+        cal = INVALID
     return GasEstimate(
         gas=gas,
-        calibration_status=status,
+        calibration_status=cal,
+        measurement_status=measurement,
         ppm=None if ppm is None else float(ppm),
         rs_ohm=None if rs is None else float(rs),
         ratio=None if ratio is None else float(ratio),

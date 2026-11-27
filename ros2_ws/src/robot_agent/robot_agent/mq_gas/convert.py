@@ -1,8 +1,7 @@
 """ADC raw → voltage → Rs → Rs/R0 → estimated ppm for MQ modules.
 
-Demo mode (default for coursework): typical Mega 5 V + common RL, short warm-up,
-and auto R0 from the first sample after warm-up so ppm moves relatively with gas
-exposure. Numbers are approximate — not lab-grade.
+Single real path only: persisted hardware + R0 from calibrate_cli.
+Never invents R0 at startup and never clamps ppm into the datasheet band.
 """
 
 from __future__ import annotations
@@ -22,29 +21,51 @@ from robot_agent.mq_gas.curves import (
 )
 
 
-READY = 'READY'
 UNCALIBRATED = 'UNCALIBRATED'
 WARMING_UP = 'WARMING_UP'
+CALIBRATED = 'CALIBRATED'
+INVALID = 'INVALID'
+
+MEASUREMENT_UNAVAILABLE = 'UNAVAILABLE'
+MEASUREMENT_READY = 'READY'
+BELOW_RANGE = 'BELOW_RANGE'
+OUT_OF_RANGE = 'OUT_OF_RANGE'
+
+# Legacy wire token: calibrated + in-band ppm (older Backend consumers).
+READY = 'READY'
 MISSING_HARDWARE_CONFIG = 'MISSING_HARDWARE_CONFIG'
 INVALID_ADC = 'INVALID_ADC'
-OUT_OF_RANGE = 'OUT_OF_RANGE'
 
 
 @dataclass(frozen=True)
 class GasEstimate:
-    """One sensor's conversion outcome. ``ppm`` is null unless status is READY."""
+    """One sensor conversion.
+
+    ``ppm`` is set whenever the ratio→ppm math succeeds (in-band or extrapolated).
+    It is null only when calibration/input/math cannot produce a number.
+    """
 
     gas: str
     calibration_status: str
+    measurement_status: str = MEASUREMENT_UNAVAILABLE
     ppm: float | None = None
     rs_ohm: float | None = None
     ratio: float | None = None
     voltage: float | None = None
 
     def as_wire(self) -> dict[str, Any]:
+        wire_cal = self.calibration_status
+        if (
+            self.calibration_status == CALIBRATED
+            and self.measurement_status == MEASUREMENT_READY
+            and self.ppm is not None
+        ):
+            # Legacy: READY means calibrated + in-band. Extrapolated keeps CALIBRATED.
+            wire_cal = READY
         value = {
             'gas': self.gas,
-            'calibrationStatus': self.calibration_status,
+            'calibrationStatus': wire_cal,
+            'measurementStatus': self.measurement_status,
             'ppm': None if self.ppm is None else round(self.ppm, 1),
         }
         if self.rs_ohm is not None and math.isfinite(self.rs_ohm):
@@ -67,11 +88,13 @@ class MqHardwareConfig:
     adc_bits: int = 10
     vref_volts: float | None = None
     vcc_volts: float | None = None
-    warmup_seconds: float = 30.0
-    demo_mode: bool = True
-    mq2: SensorHardware = field(default_factory=lambda: SensorHardware(5000.0, None, 'SMOKE', 'DATASHEET_H2_1000PPM'))
-    mq135: SensorHardware = field(default_factory=lambda: SensorHardware(10000.0, None, 'CO2_EQ', 'CLEAN_AIR'))
+    warmup_seconds: float = 180.0
+    mq2: SensorHardware = field(
+        default_factory=lambda: SensorHardware(5000.0, None, 'SMOKE', 'DATASHEET_H2_1000PPM'))
+    mq135: SensorHardware = field(
+        default_factory=lambda: SensorHardware(10000.0, None, 'CO2_EQ', 'CLEAN_AIR'))
     started_monotonic: float | None = None
+    source_path: str | None = None
 
 
 def _positive(value: Any) -> float | None:
@@ -84,17 +107,20 @@ def _positive(value: Any) -> float | None:
     return number if math.isfinite(number) and number > 0 else None
 
 
-def demo_config() -> MqHardwareConfig:
-    """Coursework defaults: Mega 5 V, common breakout RL, short warm-up, auto R0."""
+def default_config() -> MqHardwareConfig:
+    """Typical Mega + breakout RL/Vref defaults; R0 must be calibrated separately."""
     return MqHardwareConfig(
         adc_bits=10,
         vref_volts=5.0,
         vcc_volts=5.0,
-        warmup_seconds=30.0,
-        demo_mode=True,
+        warmup_seconds=180.0,
         mq2=SensorHardware(5000.0, None, 'SMOKE', 'DATASHEET_H2_1000PPM'),
         mq135=SensorHardware(10000.0, None, 'CO2_EQ', 'CLEAN_AIR'),
     )
+
+
+# Backward-compatible alias used by older call sites / tests.
+production_config = default_config
 
 
 def parse_config(raw: dict[str, Any]) -> MqHardwareConfig:
@@ -104,31 +130,19 @@ def parse_config(raw: dict[str, Any]) -> MqHardwareConfig:
         raise ValueError('adc_bits out of range')
     mq2 = hw.get('mq2') if isinstance(hw.get('mq2'), dict) else {}
     mq135 = hw.get('mq135') if isinstance(hw.get('mq135'), dict) else {}
-    demo = bool(raw.get('demo_mode', hw.get('demo_mode', True)))
-    # Demo fills typical Mega/module numbers when the operator left fields blank.
-    vref = _positive(hw.get('vref_volts'))
-    vcc = _positive(hw.get('vcc_volts'))
-    mq2_rl = _positive(mq2.get('rl_ohm'))
-    mq135_rl = _positive(mq135.get('rl_ohm'))
-    if demo:
-        vref = vref if vref is not None else 5.0
-        vcc = vcc if vcc is not None else 5.0
-        mq2_rl = mq2_rl if mq2_rl is not None else 5000.0
-        mq135_rl = mq135_rl if mq135_rl is not None else 10000.0
     return MqHardwareConfig(
         adc_bits=adc_bits,
-        vref_volts=vref,
-        vcc_volts=vcc,
-        warmup_seconds=float(raw.get('warmup_seconds', hw.get('warmup_seconds', 30.0 if demo else 180.0))),
-        demo_mode=demo,
+        vref_volts=_positive(hw.get('vref_volts')),
+        vcc_volts=_positive(hw.get('vcc_volts')),
+        warmup_seconds=float(raw.get('warmup_seconds', hw.get('warmup_seconds', 180.0))),
         mq2=SensorHardware(
-            rl_ohm=mq2_rl,
+            rl_ohm=_positive(mq2.get('rl_ohm')),
             r0_ohm=_positive(mq2.get('r0_ohm')),
             target_gas=str(mq2.get('target_gas', 'SMOKE')).upper(),
             r0_reference=str(mq2.get('r0_reference', 'DATASHEET_H2_1000PPM')).upper(),
         ),
         mq135=SensorHardware(
-            rl_ohm=mq135_rl,
+            rl_ohm=_positive(mq135.get('rl_ohm')),
             r0_ohm=_positive(mq135.get('r0_ohm')),
             target_gas=str(mq135.get('target_gas', 'CO2_EQ')).upper(),
             r0_reference=str(mq135.get('r0_reference', 'CLEAN_AIR')).upper(),
@@ -140,17 +154,54 @@ def load_config_file(path: str | Path) -> MqHardwareConfig:
     data = json.loads(Path(path).read_text(encoding='utf-8'))
     if not isinstance(data, dict):
         raise ValueError('mq config must be a JSON object')
-    return parse_config(data)
+    cfg = parse_config(data)
+    cfg.source_path = str(Path(path).resolve())
+    return cfg
 
 
-def save_r0(path: str | Path, mq2_r0: float | None = None, mq135_r0: float | None = None) -> None:
+def save_r0(
+    path: str | Path,
+    mq2_r0: float | None = None,
+    mq135_r0: float | None = None,
+) -> None:
+    """Persist R0 into JSON so the next robot start reuses calibration."""
     target = Path(path)
-    data = json.loads(target.read_text(encoding='utf-8')) if target.is_file() else {'hardware': {}, 'demo_mode': True}
+    if target.is_file():
+        data = json.loads(target.read_text(encoding='utf-8'))
+        if not isinstance(data, dict):
+            data = {}
+        # Drop obsolete demo_mode if an older file still carries it.
+        data.pop('demo_mode', None)
+    else:
+        data = {
+            'warmup_seconds': 180,
+            'hardware': {
+                'adc_bits': 10,
+                'vref_volts': 5.0,
+                'vcc_volts': 5.0,
+                'mq2': {
+                    'rl_ohm': 5000,
+                    'target_gas': 'SMOKE',
+                    'r0_reference': 'DATASHEET_H2_1000PPM',
+                },
+                'mq135': {
+                    'rl_ohm': 10000,
+                    'target_gas': 'CO2_EQ',
+                    'r0_reference': 'CLEAN_AIR',
+                },
+            },
+        }
     hardware = data.setdefault('hardware', {})
+    if isinstance(hardware, dict):
+        hardware.pop('demo_mode', None)
     if mq2_r0 is not None:
-        hardware.setdefault('mq2', {})['r0_ohm'] = round(float(mq2_r0), 2)
+        sensor = hardware.setdefault('mq2', {})
+        sensor['r0_ohm'] = round(float(mq2_r0), 2)
+        sensor['calibrated_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
     if mq135_r0 is not None:
-        hardware.setdefault('mq135', {})['r0_ohm'] = round(float(mq135_r0), 2)
+        sensor = hardware.setdefault('mq135', {})
+        sensor['r0_ohm'] = round(float(mq135_r0), 2)
+        sensor['calibrated_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(data, indent=2, sort_keys=True) + '\n', encoding='utf-8')
 
@@ -166,85 +217,108 @@ def voltage_to_rs(voltage: float, vcc_volts: float, rl_ohm: float) -> float | No
     return rl_ohm * (vcc_volts - voltage) / voltage
 
 
-def _ppm_clamped(curve, ratio: float, demo: bool) -> float | None:
-    ppm = curve.ppm_from_ratio(ratio)
-    if ppm is not None:
-        return ppm
-    if not demo or ratio <= 0:
+def _raw_ppm(curve, ratio: float) -> float | None:
+    if ratio <= 0:
         return None
     if hasattr(curve, 'ratio_at_ref'):
+        if curve.slope == 0:
+            return None
         raw = curve.ref_ppm * (ratio / curve.ratio_at_ref) ** (1.0 / curve.slope)
     else:
         raw = curve.scale * (ratio ** curve.exponent)
-    if not math.isfinite(raw):
-        return None
-    return min(curve.ppm_max, max(curve.ppm_min, raw))
+    return raw if math.isfinite(raw) else None
+
+
+def classify_ppm(curve, ratio: float) -> tuple[str, float | None]:
+    """Map ratio → (measurement_status, ppm).
+
+    Never clamps. Out-of-band results still return the calculated ppm with
+    BELOW_RANGE / OUT_OF_RANGE (extrapolated, lower confidence).
+    """
+    raw = _raw_ppm(curve, ratio)
+    if raw is None or raw < 0:
+        return OUT_OF_RANGE, None
+    if raw < curve.ppm_min:
+        return BELOW_RANGE, raw
+    if raw > curve.ppm_max:
+        return OUT_OF_RANGE, raw
+    return MEASUREMENT_READY, raw
 
 
 class MqConverter:
-    """Warm-up + optional demo auto-baseline R0 so relative ppm appears without lab cal."""
+    """Warm-up gate + persisted R0 only. Never invents a session baseline."""
 
     def __init__(self, config: MqHardwareConfig, monotonic=time.monotonic):
         self.config = config
         self._monotonic = monotonic
         if config.started_monotonic is None:
             config.started_monotonic = monotonic()
-        self._session_r0: dict[str, float] = {}
 
     def _sensor_cfg(self, sensor: str) -> SensorHardware:
         return self.config.mq2 if sensor == 'mq2' else self.config.mq135
 
-    def _effective_r0(self, sensor: str) -> float | None:
-        cfg = self._sensor_cfg(sensor)
-        if cfg.r0_ohm is not None:
-            return cfg.r0_ohm
-        return self._session_r0.get(sensor)
-
-    def _baseline_r0(self, sensor: str, rs: float) -> float:
-        cfg = self._sensor_cfg(sensor)
-        if sensor == 'mq2' and cfg.r0_reference == 'DATASHEET_H2_1000PPM':
-            return rs / MQ2_CLEAN_AIR_RS_OVER_R0
-        return rs
+    def _estimate_shell(
+        self,
+        gas: str,
+        calibration_status: str,
+        measurement_status: str = MEASUREMENT_UNAVAILABLE,
+        *,
+        ppm: float | None = None,
+        rs_ohm: float | None = None,
+        ratio: float | None = None,
+        voltage: float | None = None,
+    ) -> GasEstimate:
+        return GasEstimate(
+            gas=gas,
+            calibration_status=calibration_status,
+            measurement_status=measurement_status,
+            ppm=ppm,
+            rs_ohm=rs_ohm,
+            ratio=ratio,
+            voltage=voltage,
+        )
 
     def estimate(self, sensor: str, adc: int | None) -> GasEstimate:
         cfg = self._sensor_cfg(sensor)
         gas = cfg.target_gas
         if adc is None or type(adc) is not int:
-            return GasEstimate(gas, INVALID_ADC)
+            return self._estimate_shell(gas, INVALID)
         full_scale = (1 << self.config.adc_bits) - 1
         if not 0 <= adc <= full_scale:
-            return GasEstimate(gas, INVALID_ADC)
+            return self._estimate_shell(gas, INVALID)
 
         if self.config.vref_volts is None or self.config.vcc_volts is None or cfg.rl_ohm is None:
-            return GasEstimate(gas, MISSING_HARDWARE_CONFIG)
+            return self._estimate_shell(gas, INVALID)
 
         elapsed = self._monotonic() - (self.config.started_monotonic or self._monotonic())
         voltage = adc_to_voltage(adc, self.config.adc_bits, self.config.vref_volts)
         rs = voltage_to_rs(voltage, self.config.vcc_volts, cfg.rl_ohm)
 
         if elapsed < self.config.warmup_seconds:
-            return GasEstimate(gas, WARMING_UP, rs_ohm=rs, voltage=voltage)
+            return self._estimate_shell(
+                gas, WARMING_UP, MEASUREMENT_UNAVAILABLE, rs_ohm=rs, voltage=voltage)
 
-        r0 = self._effective_r0(sensor)
-        if r0 is None:
-            if self.config.demo_mode and rs is not None:
-                # First post-warm-up sample ≈ baseline air for relative demo ppm.
-                r0 = self._baseline_r0(sensor, rs)
-                self._session_r0[sensor] = r0
-            else:
-                return GasEstimate(gas, UNCALIBRATED, rs_ohm=rs, voltage=voltage)
+        if cfg.r0_ohm is None:
+            return self._estimate_shell(
+                gas, UNCALIBRATED, MEASUREMENT_UNAVAILABLE, rs_ohm=rs, voltage=voltage)
 
         if rs is None:
-            return GasEstimate(gas, INVALID_ADC, voltage=voltage)
+            return self._estimate_shell(gas, INVALID, voltage=voltage)
 
-        ratio = rs / r0
+        ratio = rs / cfg.r0_ohm
         curve = (MQ2_CURVES if sensor == 'mq2' else MQ135_CURVES).get(gas)
         if curve is None:
-            return GasEstimate(gas, MISSING_HARDWARE_CONFIG, rs_ohm=rs, ratio=ratio, voltage=voltage)
-        ppm = _ppm_clamped(curve, ratio, self.config.demo_mode)
+            return self._estimate_shell(
+                gas, INVALID, MEASUREMENT_UNAVAILABLE, rs_ohm=rs, ratio=ratio, voltage=voltage)
+
+        measurement, ppm = classify_ppm(curve, ratio)
         if ppm is None:
-            return GasEstimate(gas, OUT_OF_RANGE, rs_ohm=rs, ratio=ratio, voltage=voltage)
-        return GasEstimate(gas, READY, ppm=ppm, rs_ohm=rs, ratio=ratio, voltage=voltage)
+            return self._estimate_shell(
+                gas, CALIBRATED, measurement,
+                ppm=None, rs_ohm=rs, ratio=ratio, voltage=voltage)
+        return self._estimate_shell(
+            gas, CALIBRATED, measurement,
+            ppm=ppm, rs_ohm=rs, ratio=ratio, voltage=voltage)
 
     def calibrate_clean_air(self, sensor: str, adc: int) -> float:
         cfg = self._sensor_cfg(sensor)
@@ -254,7 +328,13 @@ class MqConverter:
         rs = voltage_to_rs(voltage, self.config.vcc_volts, cfg.rl_ohm)
         if rs is None:
             raise RuntimeError('ADC out of divider range for calibration')
-        return self._baseline_r0(sensor, rs)
+        if sensor == 'mq2' and cfg.r0_reference == 'DATASHEET_H2_1000PPM':
+            return rs / MQ2_CLEAN_AIR_RS_OVER_R0
+        return rs
+
+    def apply_persisted_r0(self, sensor: str, r0_ohm: float) -> None:
+        """Update in-memory R0 after calibrate_cli without process restart."""
+        self._sensor_cfg(sensor).r0_ohm = float(r0_ohm)
 
 
 def default_config_paths() -> list[Path]:
@@ -265,14 +345,20 @@ def default_config_paths() -> list[Path]:
     paths.extend([
         Path('/etc/hsmibot/mq_calibration.json'),
         Path.home() / '.config' / 'hsmibot' / 'mq_calibration.json',
+        # Container/runtime homes used on the robot bring-up image.
+        Path('/home/ubuntu/.config/hsmibot/mq_calibration.json'),
+        Path('/home/hsmibot/.config/hsmibot/mq_calibration.json'),
+        # src layout: .../repo/ros2_ws/src/robot_agent/robot_agent/mq_gas → parents[5]=repo
         Path(__file__).resolve().parents[5] / 'ops' / 'environment' / 'mq_calibration.json',
+        # build layout: .../repo/ros2_ws/build/robot_agent/... → parents[4]=repo
+        Path(__file__).resolve().parents[4] / 'ops' / 'environment' / 'mq_calibration.json',
     ])
     return paths
 
 
 def load_converter(path: str | Path | None = None) -> MqConverter | None:
-    """Load converter; coursework default is always-on demo mode unless disabled."""
-    if os.environ.get('HSMIBOT_MQ_DISABLE', '').strip() in ('1', 'true', 'TRUE', 'yes'):
+    """Load converter from calibration file, else defaults without R0 (UNCALIBRATED)."""
+    if os.environ.get('HSMIBOT_MQ_DISABLE', '').strip().lower() in ('1', 'true', 'yes'):
         return None
     candidates = [Path(path)] if path else default_config_paths()
     for candidate in candidates:
@@ -282,5 +368,4 @@ def load_converter(path: str | Path | None = None) -> MqConverter | None:
             return MqConverter(load_config_file(candidate))
         except (OSError, ValueError, json.JSONDecodeError, TypeError):
             continue
-    # No file: still enable relative ppm for the student demo.
-    return MqConverter(demo_config())
+    return MqConverter(default_config())

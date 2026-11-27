@@ -1,7 +1,10 @@
-"""One-shot clean-air R0 capture. Run after heaters have warmed (see warmup_seconds).
+"""One-shot clean-air R0 capture per sensor. Persists into mq_calibration.json.
+
+Run after heaters have warmed (see warmup_seconds in the config).
 
 Usage:
-  python -m robot_agent.mq_gas.calibrate_cli --config /etc/hsmibot/mq_calibration.json \\
+  python3 -m robot_agent.mq_gas.calibrate_cli \\
+      --config ~/.config/hsmibot/mq_calibration.json \\
       --mq2-adc 95 --mq135-adc 120
 """
 
@@ -15,23 +18,55 @@ from robot_agent.mq_gas.convert import MqConverter, load_config_file, save_r0
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description='Calibrate MQ R0 from clean-air ADC samples')
+    parser = argparse.ArgumentParser(
+        description='Calibrate MQ R0 from clean-air ADC samples and persist to JSON')
     parser.add_argument('--config', required=True, help='Path to mq_calibration.json')
     parser.add_argument('--mq2-adc', type=int, help='MQ-2 analogRead in clean air')
     parser.add_argument('--mq135-adc', type=int, help='MQ-135 analogRead in clean air')
     args = parser.parse_args(argv)
     if args.mq2_adc is None and args.mq135_adc is None:
         parser.error('provide --mq2-adc and/or --mq135-adc')
-    converter = MqConverter(load_config_file(args.config))
+
+    try:
+        config = load_config_file(args.config)
+    except FileNotFoundError:
+        print(f'config missing; seeding template at {args.config}', file=sys.stderr)
+        save_r0(args.config)
+        config = load_config_file(args.config)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f'failed to load config: {exc}', file=sys.stderr)
+        return 2
+
+    if config.vref_volts is None or config.vcc_volts is None:
+        print('vref_volts and vcc_volts are required before calibration', file=sys.stderr)
+        return 4
+
+    converter = MqConverter(config)
     mq2_r0 = mq135_r0 = None
-    if args.mq2_adc is not None:
-        mq2_r0 = converter.calibrate_clean_air('mq2', args.mq2_adc)
-        print(f'mq2 r0_ohm={mq2_r0:.2f}')
-    if args.mq135_adc is not None:
-        mq135_r0 = converter.calibrate_clean_air('mq135', args.mq135_adc)
-        print(f'mq135 r0_ohm={mq135_r0:.2f}')
+    try:
+        if args.mq2_adc is not None:
+            if config.mq2.rl_ohm is None:
+                print('mq2.rl_ohm required', file=sys.stderr)
+                return 4
+            mq2_r0 = converter.calibrate_clean_air('mq2', args.mq2_adc)
+            print(f'mq2 r0_ohm={mq2_r0:.2f} (from ADC {args.mq2_adc})')
+        if args.mq135_adc is not None:
+            if config.mq135.rl_ohm is None:
+                print('mq135.rl_ohm required', file=sys.stderr)
+                return 4
+            mq135_r0 = converter.calibrate_clean_air('mq135', args.mq135_adc)
+            print(f'mq135 r0_ohm={mq135_r0:.2f} (from ADC {args.mq135_adc})')
+    except RuntimeError as exc:
+        print(f'calibration failed: {exc}', file=sys.stderr)
+        return 5
+
     save_r0(args.config, mq2_r0=mq2_r0, mq135_r0=mq135_r0)
-    print(json.dumps({'saved': args.config, 'mq2_r0': mq2_r0, 'mq135_r0': mq135_r0}))
+    print(json.dumps({
+        'saved': args.config,
+        'mq2_r0': mq2_r0,
+        'mq135_r0': mq135_r0,
+        'note': 'Restart environment_monitor (or hsmibot-robot) to load persisted R0',
+    }))
     return 0
 
 
