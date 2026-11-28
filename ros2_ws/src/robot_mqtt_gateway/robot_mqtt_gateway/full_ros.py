@@ -101,6 +101,9 @@ class FullRos:
         self.obstacle = None
         # PATROL_ZONE owns the navigation execution and the effects agent until it reports; one stop result waits here.
         self.patrol = self.patrol_result = None
+        # Fire emergency: blocks new motion / teleop drive until cleared (Phase 3/4).
+        self.emergency_motion_lock = False
+        self._last_emergency_checkpoint = None
         # Spatial speed zones of the navigation step in progress; the published limit follows the localized pose.
         self.policy = self.policy_step = self.policy_base = self.applied_limit = None
         self.sequence = 0
@@ -343,6 +346,8 @@ class FullRos:
             if self.active is not None:
                 self.cancel(self.active['step_id'])
             return 'STOPPED'
+        if self.emergency_motion_lock:
+            raise Rejected('EMERGENCY_MOTION_LOCKED')
         now = time.monotonic()
         if (self.active is not None or self.local is not None or self.patrol is not None or
                 not self.execution.idle()):
@@ -383,6 +388,8 @@ class FullRos:
         self._renew_teleop(now)
 
     def _dispatch(self, value):
+        if self.emergency_motion_lock:
+            raise RuntimeError('EMERGENCY_MOTION_LOCKED')
         if value['type'] != 'NAVIGATE':
             kind = 'wait' if value['type'] == 'CONDITION' else 'effect'
             if not self.local_ready(kind):
@@ -670,6 +677,74 @@ class FullRos:
             # Ask the effects agent to stop capturing/uploading; its late result stays unowned either way.
             self.effect_cancel.publish(self.string_type(data=json.dumps(
                 dict(workflow_id=local['workflow_id'], step_id=local['step_id']), separators=(',', ':'))))
+
+    def _snapshot_checkpoint(self):
+        """Progress snapshot for Phase 4 resume. legIndex = in-progress / incomplete leg (0-based)."""
+        if self.patrol is None:
+            if self.active is not None:
+                return dict(legIndex=0, completedStops=0, waypointCount=1, phase='NAVIGATING',
+                            stepType=self.active.get('type'), action=self.active.get('action'))
+            return dict(legIndex=0, completedStops=0, waypointCount=0, phase='NO_MISSION')
+        patrol = self.patrol
+        waypoints = patrol.params.get('waypoints') or []
+        if patrol.dwell_until is not None:
+            phase = 'DWELLING'
+        elif self.local is not None:
+            phase = 'EFFECT'
+        elif self.active is not None:
+            phase = 'NAVIGATING'
+        else:
+            phase = 'IDLE'
+        route_len = len(patrol.route)
+        loop_index = 0
+        incomplete = patrol.leg
+        if route_len and incomplete >= len(waypoints):
+            # On the return-to-start leg after the last waypoint stop.
+            loop_index = 1
+        return dict(
+            legIndex=incomplete,
+            completedStops=len(patrol.stops),
+            waypointCount=len(waypoints),
+            routeLength=route_len,
+            loopIndex=loop_index,
+            phase=phase,
+            incompleteWaypointIndex=min(incomplete, max(len(waypoints) - 1, 0)) if waypoints else 0,
+            action='PATROL_ZONE',
+        )
+
+    def emergency_pause(self, params=None):
+        """Cancel Nav2/patrol, lock motion, return checkpoint. Raises Rejected if stop unconfirmed."""
+        if self.emergency_motion_lock and self._last_emergency_checkpoint is not None:
+            return self._last_emergency_checkpoint
+        checkpoint = self._snapshot_checkpoint()
+        self.emergency_motion_lock = True
+        self._last_emergency_checkpoint = checkpoint
+        self.stop_teleop()
+        had_motion = self.patrol is not None or self.active is not None or not self.execution.idle()
+        if self.patrol is not None:
+            self._clear_policy(self.patrol.step)
+            self.patrol = None
+            self._clear_obstacle()
+            if self.local is not None:
+                self._abandon_local()
+        elif self.local is not None:
+            self._abandon_local()
+        if self.active is not None:
+            self.lease.publish(self.string_type(data='{}'))
+            self.execution.stop_cleanly()
+            self.active = None
+            self._clear_obstacle()
+        elif had_motion and not self.execution.idle():
+            self.lease.publish(self.string_type(data='{}'))
+            self.execution.stop_cleanly()
+        # Confirm navigation ownership is idle before claiming pause succeeded.
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if self.execution.idle() and self.active is None and self.patrol is None:
+                return checkpoint
+            time.sleep(0.05)
+        # Keep the lock; do not report success without a confirmed stop.
+        raise Rejected('EMERGENCY_STOP_UNCONFIRMED')
 
     def stop(self, step=None, fault=False):
         self._clear_policy(step)

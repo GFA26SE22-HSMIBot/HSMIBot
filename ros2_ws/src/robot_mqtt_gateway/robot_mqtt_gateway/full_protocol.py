@@ -57,7 +57,9 @@ def topics(prefix):
 LOCALIZATION_OPERATIONS = ('SET_INITIAL_POSE', 'CONFIRM_LOCALIZATION', 'AUTO_LOCALIZE')
 # docs/contracts/mapping-studio-v1.md section 2: host requests to the Mode Manager; never motion.
 MAPPING_OPERATIONS = ('START_MAPPING', 'STOP_MAPPING', 'SAVE_MAP', 'APPLY_MAP', 'ROLLBACK_MAP')
-OPERATIONS = LOCALIZATION_OPERATIONS + MAPPING_OPERATIONS
+# EMERGENCY_PAUSE is allowed while a Mission is in flight (FullEngine special-cases busy).
+EMERGENCY_OPERATIONS = ('EMERGENCY_PAUSE',)
+OPERATIONS = LOCALIZATION_OPERATIONS + MAPPING_OPERATIONS + EMERGENCY_OPERATIONS
 MAPPING_NAME = re.compile(r'[a-z][a-z0-9_]{2,47}')
 # docs/contracts/multi-map-v1.md section 4: APPLY_MAP names any catalog map stem, pinned by its PGM hash.
 CATALOG_MAP_NAME = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,63}')
@@ -97,6 +99,64 @@ def _initial_pose_params(params):
             and _finite(params['yaw'], math.pi) and type(params['saveAsStart']) is bool)
 
 
+def _emergency_pause_params(params):
+    """Fire emergency pause: sessionId required; optional mission/alert/command binding."""
+    allowed = {'sessionId', 'missionId', 'alertId', 'commandId', 'missionStepId',
+               'pauseReason', 'checkpointVersion', 'noMission'}
+    if not isinstance(params, dict) or not set(params) <= allowed:
+        return False
+    session = params.get('sessionId')
+    if not isinstance(session, str) or not session or len(session) > 80:
+        return False
+    if 'missionId' in params and not _integer(params['missionId'], 1, MAX_ID):
+        return False
+    if 'alertId' in params and not _integer(params['alertId'], 1, MAX_ID):
+        return False
+    if 'commandId' in params and not _integer(params['commandId'], 1, MAX_ID):
+        return False
+    if 'missionStepId' in params and not _integer(params['missionStepId'], 1, MAX_ID):
+        return False
+    if 'checkpointVersion' in params and not _integer(params['checkpointVersion'], 1, 1000):
+        return False
+    if 'pauseReason' in params and not (isinstance(params['pauseReason'], str)
+                                        and 1 <= len(params['pauseReason']) <= 64):
+        return False
+    if 'noMission' in params and type(params['noMission']) is not bool:
+        return False
+    return True
+
+
+def emergency_paused_output(out):
+    """STEP_RESULT success body when Nav2 was stopped for fire without completing the step."""
+    required = {'action', 'sessionId', 'checkpoint'}
+    optional = {'alertId', 'failureReason'}
+    if not isinstance(out, dict) or out.get('action') != 'EMERGENCY_PAUSED':
+        return False
+    if not required <= set(out) or not set(out) <= required | optional:
+        return False
+    if not isinstance(out['sessionId'], str) or not out['sessionId'] or len(out['sessionId']) > 80:
+        return False
+    if 'alertId' in out and out['alertId'] is not None and not _integer(out['alertId'], 1, MAX_ID):
+        return False
+    if 'failureReason' in out and not (isinstance(out['failureReason'], str)
+                                       and 1 <= len(out['failureReason']) <= 128):
+        return False
+    checkpoint = out['checkpoint']
+    if not isinstance(checkpoint, dict):
+        return False
+    # Snapshot only: no Nav2 path / costmap. legIndex is the in-progress (incomplete) leg.
+    needed = {'legIndex', 'completedStops', 'waypointCount', 'phase'}
+    if not needed <= set(checkpoint):
+        return False
+    if not (_integer(checkpoint['legIndex'], 0, 64)
+            and _integer(checkpoint['completedStops'], 0, 64)
+            and _integer(checkpoint['waypointCount'], 0, 64)
+            and isinstance(checkpoint['phase'], str) and checkpoint['phase'] in (
+                'IDLE', 'NAVIGATING', 'DWELLING', 'EFFECT', 'NO_MISSION')):
+        return False
+    return True
+
+
 def validate_operation(value, now):
     """Strict OPERATION envelope; an expired request is never executed late."""
     required = {'schemaVersion', 'type', 'robotId', 'requestId', 'operation', 'sentAt', 'expiresAt', 'params'}
@@ -127,6 +187,8 @@ def validate_operation(value, now):
                  IMAGE_SHA256.fullmatch(params['imageSha256']) is not None)
         if valid and not CATALOG_MAP_NAME.fullmatch(params['name']):
             raise Rejected('MAP_NAME_INVALID')
+    elif value['operation'] == 'EMERGENCY_PAUSE':
+        valid = _emergency_pause_params(params)
     else:
         valid = isinstance(params, dict) and not params
     if not valid:
@@ -722,7 +784,10 @@ def validate(value, expected_type=None):
             proxy.update(stepType='CONDITION', action='WAIT', input={'duration_seconds': 1})
     elif kind == 'STEP_RESULT' and value.get('status') == 'SUCCEEDED':
         out = value.get('output')
-        if not (isinstance(out, dict) and set(out) == {'duration_seconds'}):
+        if emergency_paused_output(out):
+            # Fire emergency pause reuses STEP_RESULT without pretending the patrol completed.
+            proxy['output'] = {'duration_seconds': 1}
+        elif not (isinstance(out, dict) and set(out) == {'duration_seconds'}):
             check = OUTPUTS.get(out.get('action')) if isinstance(out, dict) else None
             if check is None:
                 raise Rejected('INVALID_FULL_SUCCESS')

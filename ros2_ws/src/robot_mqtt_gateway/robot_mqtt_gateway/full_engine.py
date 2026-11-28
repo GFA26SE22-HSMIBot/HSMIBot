@@ -11,6 +11,7 @@ next Mission clears the latch once Nav2 is idle.
 from collections import OrderedDict
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 
 from robot_mqtt_gateway import full_protocol
 from robot_mqtt_gateway.engine import Engine
@@ -36,8 +37,28 @@ class FullEngine(Engine):
         super().__init__(*args, **kwargs)
         self.topics = full_protocol.topics(self.config.topic_prefix)
         self.operation_acks = OrderedDict()
+        self.emergency_lock = None
+        lock_path = self._emergency_lock_path()
+        if lock_path is not None:
+            try:
+                if lock_path.is_file():
+                    loaded = json.loads(lock_path.read_text(encoding='utf-8'))
+                    if isinstance(loaded, dict) and loaded.get('sessionId'):
+                        self.emergency_lock = loaded
+                        self.ros.emergency_motion_lock = True
+            except (OSError, json.JSONDecodeError, TypeError, AttributeError):
+                pass
         if uncertain:
             self.ros.stop(None, fault=True)
+
+    def _emergency_lock_path(self):
+        directory = getattr(self.journal, 'directory', None)
+        if directory is None:
+            return None
+        try:
+            return Path(directory) / 'emergency_lock.json'
+        except (TypeError, ValueError):
+            return None
 
     @staticmethod
     def kind(command):
@@ -50,6 +71,9 @@ class FullEngine(Engine):
         return full_protocol.action(command).seconds(command['input'])
 
     def dispatchable(self, row=None):
+        # Fire emergency: never start another leg/step while the lock is active (Phase 2).
+        if self.emergency_lock or getattr(self.ros, 'emergency_motion_lock', False):
+            return False
         # Strict workflow order: only the oldest queued step may start, never a later one that happens to be ready.
         oldest = self.journal.rows('RECEIVED', limit=1)
         if row is not None and oldest and oldest[0]['id'] != row['id']:
@@ -85,6 +109,9 @@ class FullEngine(Engine):
             try:
                 value = full_protocol.validate_teleop(decode(raw), self.now())
                 moving = value['linear']['x'] != 0 or value['angular']['z'] != 0
+                # Emergency Stop (zero twist) always allowed; motion blocked under fire lock.
+                if moving and (self.emergency_lock or getattr(self.ros, 'emergency_motion_lock', False)):
+                    raise Rejected('EMERGENCY_MOTION_LOCKED')
                 if moving and (not self.authority.permits() or not self.clock_consistent()):
                     raise Rejected('EXECUTION_AUTHORITY_OR_CLOCK_LOST')
                 status = self.ros.teleop(value)
@@ -127,20 +154,24 @@ class FullEngine(Engine):
             return  # a redelivery never executes again
         try:
             full_protocol.validate_operation(value, self.now())
-            if self.journal.rows('RECEIVED', 'IN_FLIGHT') or not self.ros.idle() or self.ros.active is not None:
-                raise Rejected('ROBOT_BUSY')
-            if self.ros.faulted and not self.ros.clear_fault():
-                raise Rejected('GOAL_UNRESOLVED')
-            if identity[1] == 'SET_INITIAL_POSE':
-                params = value['params']
-                status = self.ros.set_initial_pose(params, params['saveAsStart'], request_id=identity[0])
-            elif identity[1] == 'CONFIRM_LOCALIZATION':
-                status = self.ros.confirm_localization()
-            elif identity[1] == 'AUTO_LOCALIZE':
-                status = self.ros.auto_localize()
+            if identity[1] == 'EMERGENCY_PAUSE':
+                # Fire emergency must run while Nav2/patrol is active; do not use the idle gate.
+                status = self._emergency_pause(value.get('params') or {})
             else:
-                # Asynchronous host request; the outcome arrives in telemetry `mode`.
-                status = self.ros.mapping_operation(identity[1], value['params'], identity[0])
+                if self.journal.rows('RECEIVED', 'IN_FLIGHT') or not self.ros.idle() or self.ros.active is not None:
+                    raise Rejected('ROBOT_BUSY')
+                if self.ros.faulted and not self.ros.clear_fault():
+                    raise Rejected('GOAL_UNRESOLVED')
+                if identity[1] == 'SET_INITIAL_POSE':
+                    params = value['params']
+                    status = self.ros.set_initial_pose(params, params['saveAsStart'], request_id=identity[0])
+                elif identity[1] == 'CONFIRM_LOCALIZATION':
+                    status = self.ros.confirm_localization()
+                elif identity[1] == 'AUTO_LOCALIZE':
+                    status = self.ros.auto_localize()
+                else:
+                    # Asynchronous host request; the outcome arrives in telemetry `mode`.
+                    status = self.ros.mapping_operation(identity[1], value['params'], identity[0])
             accepted = True
         except Rejected as exc:
             status, accepted = exc.args[0], False
@@ -156,6 +187,45 @@ class FullEngine(Engine):
         self.transport.publish(self.topics['OPERATION_ACK'], full_protocol.canonical(ack))
         if not accepted:
             raise Rejected(status)
+
+    def _emergency_pause(self, params):
+        """Stop Nav2/patrol, lock motion, emit EMERGENCY_PAUSED STEP_RESULT for the in-flight command."""
+        session_id = params.get('sessionId')
+        if not isinstance(session_id, str) or not session_id:
+            raise Rejected('CONFIG_INVALID')
+        checkpoint = self.ros.emergency_pause(params)
+        self.emergency_lock = {
+            'sessionId': session_id,
+            'missionId': params.get('missionId'),
+            'alertId': params.get('alertId'),
+            'checkpoint': checkpoint,
+            'pausedAt': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
+        }
+        # Persist lock across gateway restart (best-effort JSON beside the journal).
+        path = self._emergency_lock_path()
+        if path is not None:
+            try:
+                path.write_text(json.dumps(self.emergency_lock), encoding='utf-8')
+            except OSError:
+                pass
+        rows = self.journal.rows('IN_FLIGHT') or self.journal.rows('RECEIVED', limit=1)
+        if rows:
+            row = rows[0]
+            command = json.loads(row['command'])
+            output = {
+                'action': 'EMERGENCY_PAUSED',
+                'sessionId': session_id,
+                'checkpoint': checkpoint,
+            }
+            if params.get('alertId') is not None:
+                output['alertId'] = params['alertId']
+            # Record a successful STEP_RESULT without failing sibling RECEIVED steps (Phase 4 resume).
+            self.journal.result(row['id'], self.message(command, 'STEP_RESULT', status='SUCCEEDED', output=output))
+            self.publish('STEP_RESULT', json.loads(self.journal.get(row['id'])['result']))
+            self.started.pop(row['id'], None)
+        elif params.get('noMission'):
+            return 'EMERGENCY_LOCKED_NO_MISSION'
+        return 'EMERGENCY_PAUSED'
 
     def receive_one(self, topic, raw, qos, retained, epoch):
         self.fence_pending()
