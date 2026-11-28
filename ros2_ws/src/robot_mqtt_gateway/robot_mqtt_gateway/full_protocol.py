@@ -57,9 +57,11 @@ def topics(prefix):
 LOCALIZATION_OPERATIONS = ('SET_INITIAL_POSE', 'CONFIRM_LOCALIZATION', 'AUTO_LOCALIZE')
 # docs/contracts/mapping-studio-v1.md section 2: host requests to the Mode Manager; never motion.
 MAPPING_OPERATIONS = ('START_MAPPING', 'STOP_MAPPING', 'SAVE_MAP', 'APPLY_MAP', 'ROLLBACK_MAP')
-# EMERGENCY_PAUSE is allowed while a Mission is in flight (FullEngine special-cases busy).
-EMERGENCY_OPERATIONS = ('EMERGENCY_PAUSE',)
+# Fire-emergency ops: EMERGENCY_PAUSE during patrol; SELECT/RETREAT require the motion lock.
+EMERGENCY_OPERATIONS = ('EMERGENCY_PAUSE', 'EMERGENCY_SELECT_SAFE', 'EMERGENCY_RETREAT',
+                        'RESUME_MISSION', 'EMERGENCY_UNLOCK')
 OPERATIONS = LOCALIZATION_OPERATIONS + MAPPING_OPERATIONS + EMERGENCY_OPERATIONS
+EMERGENCY_OPERATION_MAX_WINDOW_SECONDS = Decimal(300)
 MAPPING_NAME = re.compile(r'[a-z][a-z0-9_]{2,47}')
 # docs/contracts/multi-map-v1.md section 4: APPLY_MAP names any catalog map stem, pinned by its PGM hash.
 CATALOG_MAP_NAME = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,63}')
@@ -99,6 +101,20 @@ def _initial_pose_params(params):
             and _finite(params['yaw'], math.pi) and type(params['saveAsStart']) is bool)
 
 
+def _emergency_session_params(params, extra_allowed=frozenset()):
+    allowed = {'sessionId', 'missionId', 'alertId'} | set(extra_allowed)
+    if not isinstance(params, dict) or not set(params) <= allowed:
+        return False
+    session = params.get('sessionId')
+    if not isinstance(session, str) or not session or len(session) > 80:
+        return False
+    if 'missionId' in params and not _integer(params['missionId'], 1, MAX_ID):
+        return False
+    if 'alertId' in params and not _integer(params['alertId'], 1, MAX_ID):
+        return False
+    return True
+
+
 def _emergency_pause_params(params):
     """Fire emergency pause: sessionId required; optional mission/alert/command binding."""
     allowed = {'sessionId', 'missionId', 'alertId', 'commandId', 'missionStepId',
@@ -122,6 +138,93 @@ def _emergency_pause_params(params):
                                         and 1 <= len(params['pauseReason']) <= 64):
         return False
     if 'noMission' in params and type(params['noMission']) is not bool:
+        return False
+    return True
+
+
+def _emergency_followup_params(params):
+    """EMERGENCY_SELECT_SAFE / EMERGENCY_RETREAT / RESUME_MISSION / EMERGENCY_UNLOCK."""
+    if not isinstance(params, dict):
+        return False
+    session = params.get('sessionId')
+    if not isinstance(session, str) or not session or len(session) > 80:
+        return False
+    allowed = {'sessionId', 'missionId', 'alertId', 'commandId', 'missionStepId',
+               'checkpointVersion', 'noMission', 'endpointId', 'checkpoint', 'selectedSafeEndpointId'}
+    if not set(params) <= allowed:
+        return False
+    if 'missionId' in params and not _integer(params['missionId'], 1, MAX_ID):
+        return False
+    if 'alertId' in params and not _integer(params['alertId'], 1, MAX_ID):
+        return False
+    if 'endpointId' in params and not _integer(params['endpointId'], 1, MAX_ID):
+        return False
+    if 'selectedSafeEndpointId' in params and not _integer(params['selectedSafeEndpointId'], 1, MAX_ID):
+        return False
+    if 'checkpoint' in params and not isinstance(params['checkpoint'], dict):
+        return False
+    if 'noMission' in params and type(params['noMission']) is not bool:
+        return False
+    return True
+
+
+def _emergency_select_safe_params(params):
+    return _emergency_session_params(params)
+
+
+def _emergency_retreat_params(params):
+    extra = {'selectedSafeEndpointId', 'retreatTimeoutSeconds'}
+    if not _emergency_session_params(params, extra):
+        return False
+    if 'selectedSafeEndpointId' in params and not _integer(params['selectedSafeEndpointId'], 1, MAX_ID):
+        return False
+    if 'retreatTimeoutSeconds' in params:
+        if not _integer(params['retreatTimeoutSeconds'], 1, 300):
+            return False
+    return True
+
+
+def emergency_select_detail(detail):
+    """OPERATION_ACK detail for safe-point selection."""
+    if not isinstance(detail, dict) or detail.get('status') not in ('SAFE_SELECTED', 'RETREAT_BLOCKED'):
+        return False
+    if not isinstance(detail.get('fallbackEndpointIds'), list):
+        return False
+    if detail.get('status') == 'SAFE_SELECTED':
+        if not _integer(detail.get('selectedSafeEndpointId'), 1, MAX_ID):
+            return False
+    else:
+        if detail.get('selectedSafeEndpointId') is not None:
+            return False
+    candidates = detail.get('candidates')
+    if not isinstance(candidates, list) or len(candidates) > 64:
+        return False
+    for item in candidates:
+        if not isinstance(item, dict) or 'endpointId' not in item:
+            return False
+        if not _integer(item.get('endpointId'), 1, MAX_ID):
+            return False
+        length = item.get('pathLengthM')
+        if length is not None and not _number(length, 0, 1e6):
+            return False
+        if type(item.get('eligible')) is not bool:
+            return False
+        reason = item.get('rejectReason')
+        if reason is not None and not (isinstance(reason, str) and 1 <= len(reason) <= 64):
+            return False
+    return True
+
+
+def emergency_retreat_detail(detail):
+    if not isinstance(detail, dict):
+        return False
+    status = detail.get('status')
+    if status not in ('RETREAT_SUCCEEDED', 'RETREAT_FAILED', 'RETREAT_BLOCKED', 'RETREAT_TIMEOUT'):
+        return False
+    endpoint = detail.get('selectedSafeEndpointId')
+    if endpoint is not None and not _integer(endpoint, 1, MAX_ID):
+        return False
+    if 'sessionId' in detail and not (isinstance(detail['sessionId'], str) and detail['sessionId']):
         return False
     return True
 
@@ -157,6 +260,20 @@ def emergency_paused_output(out):
     return True
 
 
+def mission_resumed_output(out):
+    """STEP_RESULT after RESUME_MISSION: session binding; step still in flight."""
+    if not isinstance(out, dict) or out.get('action') != 'MISSION_RESUMED':
+        return False
+    allowed = {'action', 'sessionId', 'alertId'}
+    if not set(out) <= allowed or 'sessionId' not in out:
+        return False
+    if not isinstance(out['sessionId'], str) or not out['sessionId'] or len(out['sessionId']) > 80:
+        return False
+    if 'alertId' in out and out['alertId'] is not None and not _integer(out['alertId'], 1, MAX_ID):
+        return False
+    return True
+
+
 def validate_operation(value, now):
     """Strict OPERATION envelope; an expired request is never executed late."""
     required = {'schemaVersion', 'type', 'robotId', 'requestId', 'operation', 'sentAt', 'expiresAt', 'params'}
@@ -172,7 +289,10 @@ def validate_operation(value, now):
             now = Decimal(str(now))
     except (Rejected, TypeError, ValueError):
         raise Rejected('INVALID_OPERATION') from None
-    if not Decimal(0) < expires - sent <= OPERATION_MAX_WINDOW_SECONDS:
+    max_window = (EMERGENCY_OPERATION_MAX_WINDOW_SECONDS
+                  if value['operation'] in ('EMERGENCY_SELECT_SAFE', 'EMERGENCY_RETREAT', 'RESUME_MISSION')
+                  else OPERATION_MAX_WINDOW_SECONDS)
+    if not Decimal(0) < expires - sent <= max_window:
         raise Rejected('INVALID_OPERATION')
     params = value['params']
     if value['operation'] == 'SET_INITIAL_POSE':
@@ -189,6 +309,12 @@ def validate_operation(value, now):
             raise Rejected('MAP_NAME_INVALID')
     elif value['operation'] == 'EMERGENCY_PAUSE':
         valid = _emergency_pause_params(params)
+    elif value['operation'] == 'EMERGENCY_SELECT_SAFE':
+        valid = _emergency_select_safe_params(params)
+    elif value['operation'] == 'EMERGENCY_RETREAT':
+        valid = _emergency_retreat_params(params)
+    elif value['operation'] in ('RESUME_MISSION', 'EMERGENCY_UNLOCK'):
+        valid = _emergency_followup_params(params)
     else:
         valid = isinstance(params, dict) and not params
     if not valid:
@@ -199,11 +325,18 @@ def validate_operation(value, now):
     return value
 
 
-def operation_ack(request, operation, accepted, status, observed_at):
+def operation_ack(request, operation, accepted, status, observed_at, detail=None):
     if not OPERATION_STATUS.fullmatch(status):
         raise Rejected('INVALID_OPERATION_STATUS')
-    return dict(schemaVersion=2, type='OPERATION_ACK', robotId='hsmibot', requestId=request,
-                operation=operation, accepted=accepted, status=status, observedAt=observed_at)
+    ack = dict(schemaVersion=2, type='OPERATION_ACK', robotId='hsmibot', requestId=request,
+               operation=operation, accepted=accepted, status=status, observedAt=observed_at)
+    if detail is not None:
+        if operation == 'EMERGENCY_SELECT_SAFE' and not emergency_select_detail(detail):
+            raise Rejected('INVALID_OPERATION_DETAIL')
+        if operation == 'EMERGENCY_RETREAT' and not emergency_retreat_detail(detail):
+            raise Rejected('INVALID_OPERATION_DETAIL')
+        ack['detail'] = detail
+    return ack
 
 
 def _utc(seconds):
@@ -784,8 +917,8 @@ def validate(value, expected_type=None):
             proxy.update(stepType='CONDITION', action='WAIT', input={'duration_seconds': 1})
     elif kind == 'STEP_RESULT' and value.get('status') == 'SUCCEEDED':
         out = value.get('output')
-        if emergency_paused_output(out):
-            # Fire emergency pause reuses STEP_RESULT without pretending the patrol completed.
+        if emergency_paused_output(out) or mission_resumed_output(out):
+            # Fire emergency pause/resume reuses STEP_RESULT without patrol completion shape.
             proxy['output'] = {'duration_seconds': 1}
         elif not (isinstance(out, dict) and set(out) == {'duration_seconds'}):
             check = OUTPUTS.get(out.get('action')) if isinstance(out, dict) else None

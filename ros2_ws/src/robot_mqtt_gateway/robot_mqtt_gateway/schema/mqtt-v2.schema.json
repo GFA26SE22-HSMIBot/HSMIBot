@@ -2782,7 +2782,9 @@
             "SAVE_MAP",
             "APPLY_MAP",
             "ROLLBACK_MAP",
-            "EMERGENCY_PAUSE"
+            "EMERGENCY_PAUSE",
+            "EMERGENCY_SELECT_SAFE",
+            "EMERGENCY_RETREAT"
           ]
         },
         "accepted": {
@@ -2795,6 +2797,10 @@
         "observedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "detail": {
+          "type": "object",
+          "description": "Phase 3 emergency selection/retreat metadata when operation is SELECT_SAFE or EMERGENCY_RETREAT"
         }
       }
     }
