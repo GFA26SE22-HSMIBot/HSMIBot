@@ -767,8 +767,11 @@ class FullEngineTests(GatewayCase):
     def test_graph_loss_cancels_inflight(self):
         self.dispatch()
         self.ros.is_ready = False
-        self.engine.tick()
+        with self.assertLogs('robot_mqtt_gateway.full_engine', level='WARNING') as logs:
+            self.engine.tick()
         self.assertEqual(json.loads(self.journal.get(1)['result'])['error'], 'ROS_GRAPH_ISOLATION_LOST')
+        self.assertIn('reason=NAVIGATION_GRAPH_NOT_READY', logs.output[0])
+        self.assertIn('commandId=1', logs.output[0])
 
     def test_fresh_duplicates_do_not_timeout_a_move(self):
         self.cmd['input']['timeout_seconds'] = 1
