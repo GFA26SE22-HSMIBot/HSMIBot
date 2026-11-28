@@ -172,6 +172,7 @@ class FullEngine(Engine):
             self.transport.publish(self.topics['OPERATION_ACK'], full_protocol.canonical(ack))
             return  # a redelivery never executes again
         detail = None
+        accepted = True
         try:
             full_protocol.validate_operation(value, self.now())
             if identity[1] == 'EMERGENCY_PAUSE':
@@ -185,10 +186,8 @@ class FullEngine(Engine):
                 accepted = status == 'RETREAT_SUCCEEDED'
             elif identity[1] == 'RESUME_MISSION':
                 status = self._emergency_resume(value.get('params') or {})
-                accepted = True
             elif identity[1] == 'EMERGENCY_UNLOCK':
                 status = self._emergency_unlock(value.get('params') or {})
-                accepted = True
             else:
                 if self.journal.rows('RECEIVED', 'IN_FLIGHT') or not self.ros.idle() or self.ros.active is not None:
                     raise Rejected('ROBOT_BUSY')
@@ -204,7 +203,6 @@ class FullEngine(Engine):
                 else:
                     # Asynchronous host request; the outcome arrives in telemetry `mode`.
                     status = self.ros.mapping_operation(identity[1], value['params'], identity[0])
-            accepted = True
         except Rejected as exc:
             status, accepted = exc.args[0], False
         except Exception:
@@ -259,12 +257,28 @@ class FullEngine(Engine):
         elif params.get('noMission'):
             return 'EMERGENCY_LOCKED_NO_MISSION'
         # Robot-initiated safe selection after pause (pose + config cache on device).
+        # No-mission path never receives BE SELECT/RETREAT (no mission_step); auto-retreat here.
         try:
             if self.emergency_lock:
                 selection = self.ros.emergency_select_safe(params)
                 detail = selection.to_detail(session_id, self.emergency_lock.get('missionId'))
                 self.emergency_lock['safeSelection'] = detail
                 self._persist_emergency_lock()
+                if selection.status == 'SAFE_SELECTED' and params.get('noMission'):
+                    try:
+                        status, endpoint = self.ros.emergency_retreat(params)
+                        from robot_agent.emergency.safe_point_selector import SafeSelectionResult
+                        wire_id = SafeSelectionResult._wire_id(endpoint.endpoint_id)
+                        retreat = dict(sessionId=session_id, status=status, selectedSafeEndpointId=wire_id,
+                                       missionId=self.emergency_lock.get('missionId'), auto=True)
+                        self.emergency_lock['retreat'] = retreat
+                        self.emergency_lock['phase'] = 'RETREAT_SUCCEEDED'
+                        self._persist_emergency_lock()
+                    except Rejected as retreat_exc:
+                        self.emergency_lock['retreat'] = dict(
+                            sessionId=session_id, status=retreat_exc.args[0], auto=True,
+                            missionId=self.emergency_lock.get('missionId'))
+                        self._persist_emergency_lock()
         except Rejected:
             pass
         return 'EMERGENCY_PAUSED'

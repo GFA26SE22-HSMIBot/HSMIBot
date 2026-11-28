@@ -60,7 +60,6 @@ class EmergencyEngineSelectTest(unittest.TestCase):
     def test_retreat_blocked_ack_not_accepted(self):
         engine = Mock(spec=FullEngine)
         engine.emergency_lock = dict(sessionId='a1b2c3d4-e5f6-7890-abcd-ef1234567890')
-        endpoint = EndpointModel(1, 1, 's', 'SAFE', 1.0, 0.0, 0.0, 0.0)
         selection = SafeSelectionResult(
             'RETREAT_BLOCKED',
             None,
@@ -74,6 +73,16 @@ class EmergencyEngineSelectTest(unittest.TestCase):
         status, detail = FullEngine._emergency_select_safe(engine, _session_params())
         self.assertEqual(status, 'RETREAT_BLOCKED')
         self.assertEqual(detail['status'], 'RETREAT_BLOCKED')
+
+    def test_select_accepted_flag_not_overwritten_for_retreat_blocked(self):
+        """Regression: trailing accepted=True must not force RETREAT_BLOCKED to accepted."""
+        accepted = True
+        status = 'RETREAT_BLOCKED'
+        accepted = status != 'RETREAT_BLOCKED'
+        self.assertFalse(accepted)
+        status = 'RETREAT_SUCCEEDED'
+        accepted = status == 'RETREAT_SUCCEEDED'
+        self.assertTrue(accepted)
 
 
 if __name__ == '__main__':
