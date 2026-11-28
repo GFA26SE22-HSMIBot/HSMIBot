@@ -229,7 +229,8 @@ class AppliedConfiguration:
                     if item['enabled']:
                         zones.append(ZoneModel(item['id'], document['mapId'], item['name'], item['type'], points))
                 else:
-                    if item['type'] not in ('WAYPOINT', 'CHARGER', 'PARK') or not finite(item['yaw']):
+                    # SAFE is an emergency-retreat candidate synced for robot selection; not a patrol stop.
+                    if item['type'] not in ('WAYPOINT', 'CHARGER', 'PARK', 'SAFE') or not finite(item['yaw']):
                         raise ConfigurationError('WAYPOINT_INVALID')
                     local_map.point(item['x'], item['y'], free=item['enabled'])
                     if item['enabled']:
