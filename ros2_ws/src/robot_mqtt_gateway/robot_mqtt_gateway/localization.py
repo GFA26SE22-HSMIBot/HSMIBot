@@ -211,12 +211,23 @@ class LocalizationGuard:
 
     def pose(self):
         """(x, y) of base_footprint in map from a fresh transform, or None; read-only, never grants authority."""
+        value = self.pose_xyyaw()
+        if value is None:
+            return None
+        return (value[0], value[1])
+
+    def pose_xyyaw(self):
+        """(x, y, yaw) in map from a fresh TF, or None; read-only, never grants authority."""
         try:
             tf = self._map_base()
-            t = tf.transform.translation
+            t, q = tf.transform.translation, tf.transform.rotation
             if not self._stamp_fresh(tf.header.stamp, 1.1) or not all(finite(v) for v in (t.x, t.y)):
                 return None
-            return (float(t.x), float(t.y))
+            yaw = math.atan2(
+                2.0 * (q.w * q.z + q.x * q.y),
+                1.0 - 2.0 * (q.y * q.y + q.z * q.z),
+            )
+            return (float(t.x), float(t.y), float(yaw))
         except Exception:
             return None
 

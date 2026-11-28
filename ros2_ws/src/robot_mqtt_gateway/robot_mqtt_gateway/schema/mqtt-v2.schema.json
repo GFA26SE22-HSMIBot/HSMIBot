@@ -1729,7 +1729,12 @@
                     },
                     "measurementStatus": {
                       "type": "string",
-                      "enum": ["READY", "BELOW_RANGE", "OUT_OF_RANGE", "UNAVAILABLE"]
+                      "enum": [
+                        "READY",
+                        "BELOW_RANGE",
+                        "OUT_OF_RANGE",
+                        "UNAVAILABLE"
+                      ]
                     }
                   }
                 },
@@ -1783,7 +1788,12 @@
                     },
                     "measurementStatus": {
                       "type": "string",
-                      "enum": ["READY", "BELOW_RANGE", "OUT_OF_RANGE", "UNAVAILABLE"]
+                      "enum": [
+                        "READY",
+                        "BELOW_RANGE",
+                        "OUT_OF_RANGE",
+                        "UNAVAILABLE"
+                      ]
                     }
                   }
                 }
@@ -2659,6 +2669,90 @@
         "robotId",
         "requestId",
         "operation",
+        "sentAt",
+        "expiresAt",
+        "params"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "OPERATION"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "operation": {
+          "const": "EMERGENCY_PAUSE"
+        },
+        "sentAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sessionId"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "missionId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "alertId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "commandId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "missionStepId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "pauseReason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "checkpointVersion": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "noMission": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "requestId",
+        "operation",
         "accepted",
         "status",
         "observedAt"
@@ -2687,7 +2781,10 @@
             "STOP_MAPPING",
             "SAVE_MAP",
             "APPLY_MAP",
-            "ROLLBACK_MAP"
+            "ROLLBACK_MAP",
+            "EMERGENCY_PAUSE",
+            "EMERGENCY_SELECT_SAFE",
+            "EMERGENCY_RETREAT"
           ]
         },
         "accepted": {
@@ -2700,6 +2797,10 @@
         "observedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "detail": {
+          "type": "object",
+          "description": "Phase 3 emergency selection/retreat metadata when operation is SELECT_SAFE or EMERGENCY_RETREAT"
         }
       }
     }
