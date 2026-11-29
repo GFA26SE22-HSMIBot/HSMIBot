@@ -125,14 +125,6 @@ def test_invalid_snapshot_rejected(local,mutate,code):
     raw,req=document(change=mutate)
     with pytest.raises(ConfigurationError,match=code):AppliedConfiguration(raw,req,local)
 
-def test_safe_endpoint_type_is_accepted_in_configuration_sync(local):
-    """SAFE is an emergency-retreat candidate: accepted by config sync, not a patrol stop."""
-    raw,req=document(change=lambda d:d['configuration']['endpoints'][0].update(type='SAFE',name='Safe retreat'))
-    prepared=AppliedConfiguration(raw,req,local)
-    ep=prepared.world_model.endpoints[0]
-    assert ep.endpoint_type=='SAFE'
-    assert ep.endpoint_name=='Safe retreat'
-
 def test_backend_registration_doubles_match_the_9_decimal_yaml(local):
     # Live map 16: YAML 0.050000001 / -2.578746304, Backend 0.05000000074505806 / -2.5787463041540706.
     res, (x, y, yaw) = local.params['resolution'], local.params['origin']

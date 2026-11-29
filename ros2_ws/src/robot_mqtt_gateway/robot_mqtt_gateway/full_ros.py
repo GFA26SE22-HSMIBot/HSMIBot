@@ -101,13 +101,6 @@ class FullRos:
         self.obstacle = None
         # PATROL_ZONE owns the navigation execution and the effects agent until it reports; one stop result waits here.
         self.patrol = self.patrol_result = None
-        # Fire emergency: blocks new motion / teleop drive until cleared (Phase 3/4).
-        self.emergency_motion_lock = False
-        self._last_emergency_checkpoint = None
-        self._emergency_session_id = None
-        self._emergency_safe_selection = None
-        self._compute_path_adapter = None
-        self.emergency_retreat_step = None
         # Spatial speed zones of the navigation step in progress; the published limit follows the localized pose.
         self.policy = self.policy_step = self.policy_base = self.applied_limit = None
         self.sequence = 0
@@ -350,8 +343,6 @@ class FullRos:
             if self.active is not None:
                 self.cancel(self.active['step_id'])
             return 'STOPPED'
-        if self.emergency_motion_lock:
-            raise Rejected('EMERGENCY_MOTION_LOCKED')
         now = time.monotonic()
         if (self.active is not None or self.local is not None or self.patrol is not None or
                 not self.execution.idle()):
@@ -392,8 +383,6 @@ class FullRos:
         self._renew_teleop(now)
 
     def _dispatch(self, value):
-        if self.emergency_motion_lock:
-            raise RuntimeError('EMERGENCY_MOTION_LOCKED')
         if value['type'] != 'NAVIGATE':
             kind = 'wait' if value['type'] == 'CONDITION' else 'effect'
             if not self.local_ready(kind):
@@ -681,177 +670,6 @@ class FullRos:
             # Ask the effects agent to stop capturing/uploading; its late result stays unowned either way.
             self.effect_cancel.publish(self.string_type(data=json.dumps(
                 dict(workflow_id=local['workflow_id'], step_id=local['step_id']), separators=(',', ':'))))
-
-    def _snapshot_checkpoint(self):
-        """Progress snapshot for Phase 4 resume. legIndex = in-progress / incomplete leg (0-based)."""
-        if self.patrol is None:
-            if self.active is not None:
-                return dict(legIndex=0, completedStops=0, waypointCount=1, phase='NAVIGATING',
-                            stepType=self.active.get('type'), action=self.active.get('action'))
-            return dict(legIndex=0, completedStops=0, waypointCount=0, phase='NO_MISSION')
-        patrol = self.patrol
-        waypoints = patrol.params.get('waypoints') or []
-        if patrol.dwell_until is not None:
-            phase = 'DWELLING'
-        elif self.local is not None:
-            phase = 'EFFECT'
-        elif self.active is not None:
-            phase = 'NAVIGATING'
-        else:
-            phase = 'IDLE'
-        route_len = len(patrol.route)
-        loop_index = 0
-        incomplete = patrol.leg
-        if route_len and incomplete >= len(waypoints):
-            # On the return-to-start leg after the last waypoint stop.
-            loop_index = 1
-        return dict(
-            legIndex=incomplete,
-            completedStops=len(patrol.stops),
-            waypointCount=len(waypoints),
-            routeLength=route_len,
-            loopIndex=loop_index,
-            phase=phase,
-            incompleteWaypointIndex=min(incomplete, max(len(waypoints) - 1, 0)) if waypoints else 0,
-            action='PATROL_ZONE',
-        )
-
-    def emergency_pause(self, params=None):
-        """Cancel Nav2/patrol, lock motion, return checkpoint. Raises Rejected if stop unconfirmed."""
-        if self.emergency_motion_lock and self._last_emergency_checkpoint is not None:
-            return self._last_emergency_checkpoint
-        checkpoint = self._snapshot_checkpoint()
-        self.emergency_motion_lock = True
-        self._emergency_session_id = (params or {}).get('sessionId')
-        self._last_emergency_checkpoint = checkpoint
-        self.stop_teleop()
-        had_motion = self.patrol is not None or self.active is not None or not self.execution.idle()
-        if self.patrol is not None:
-            self._clear_policy(self.patrol.step)
-            self.patrol = None
-            self._clear_obstacle()
-            if self.local is not None:
-                self._abandon_local()
-        elif self.local is not None:
-            self._abandon_local()
-        if self.active is not None:
-            self.lease.publish(self.string_type(data='{}'))
-            self.execution.stop_cleanly()
-            self.active = None
-            self._clear_obstacle()
-        elif had_motion and not self.execution.idle():
-            self.lease.publish(self.string_type(data='{}'))
-            self.execution.stop_cleanly()
-        # Confirm navigation ownership is idle before claiming pause succeeded.
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline:
-            if self.execution.idle() and self.active is None and self.patrol is None:
-                return checkpoint
-            time.sleep(0.05)
-        # Keep the lock; do not report success without a confirmed stop.
-        raise Rejected('EMERGENCY_STOP_UNCONFIRMED')
-
-    def _require_emergency_session(self, session_id):
-        if not self.emergency_motion_lock or session_id != self._emergency_session_id:
-            raise Rejected('EMERGENCY_SESSION_MISMATCH')
-
-    def _active_world_model(self):
-        store = self.configuration.world_model
-        if store is None:
-            raise Rejected('CONFIGURATION_UNAVAILABLE')
-        return store
-
-    def _compute_path(self):
-        if self._compute_path_adapter is None:
-            from robot_agent.adapters.nav2_compute_path import Nav2ComputePathAdapter
-            self._compute_path_adapter = Nav2ComputePathAdapter()
-        return self._compute_path_adapter
-
-    def emergency_select_safe(self, params):
-        """Rank SAFE endpoints via ComputePathToPose; KEEP_OUT hard filter."""
-        session_id = params.get('sessionId')
-        self._require_emergency_session(session_id)
-        pose = self.localization.pose_xyyaw()
-        if pose is None:
-            raise Rejected('LOCALIZATION_UNAVAILABLE')
-        store = self._active_world_model()
-        planner = self._compute_path()
-
-        def plan_path(start_x, start_y, start_yaw, endpoint):
-            return planner.plan_to_pose(
-                start_x, start_y, start_yaw,
-                endpoint.position_x, endpoint.position_y, endpoint.orientation,
-            )
-
-        from robot_agent.emergency.safe_point_selector import select_safe_endpoint
-        selection = select_safe_endpoint(store, pose[0], pose[1], pose[2], plan_path)
-        self._emergency_safe_selection = selection
-        return selection
-
-    def emergency_retreat(self, params):
-        """NavigateToPose to selected SAFE under emergency lock (non-mission)."""
-        session_id = params.get('sessionId')
-        self._require_emergency_session(session_id)
-        if self._emergency_safe_selection is None or self._emergency_safe_selection.selected is None:
-            selection = self.emergency_select_safe(params)
-            if selection.status == 'RETREAT_BLOCKED':
-                raise Rejected('RETREAT_BLOCKED')
-        timeout = int(params.get('retreatTimeoutSeconds') or 120)
-        endpoint = self._emergency_safe_selection.selected
-        if 'selectedSafeEndpointId' in params:
-            endpoint_id = params['selectedSafeEndpointId']
-            store = self._active_world_model()
-            from robot_agent.world_model.store import normalize_entity_id
-            match = [ep for ep in store.endpoints
-                     if normalize_entity_id(ep.endpoint_id) == normalize_entity_id(endpoint_id)]
-            if not match:
-                raise Rejected('SAFE_ENDPOINT_NOT_FOUND')
-            endpoint = match[0]
-        if not self.execution.idle() or self.emergency_retreat_step is not None:
-            raise Rejected('EMERGENCY_RETREAT_BUSY')
-        step_id = 'emergency:%s' % session_id
-        goal = dict(
-            x=endpoint.position_x,
-            y=endpoint.position_y,
-            yaw=endpoint.orientation,
-            frame_id='map',
-            timeout_seconds=float(timeout),
-        )
-        self.emergency_retreat_step = dict(session_id=session_id, endpoint_id=endpoint.endpoint_id, goal=goal)
-        lease = dict(execution=step_id, sequence=1, deadline=time.monotonic() + 2.0)
-        self.lease.publish(self.string_type(data=json.dumps(lease, allow_nan=False)))
-        self.execution.start(goal)
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            done, result = self.execution.poll()
-            if done:
-                self.lease.publish(self.string_type(data='{}'))
-                self.emergency_retreat_step = None
-                if result is not None and result.success:
-                    return 'RETREAT_SUCCEEDED', endpoint
-                raise Rejected('RETREAT_FAILED')
-            time.sleep(0.05)
-        self.execution.stop_cleanly()
-        self.lease.publish(self.string_type(data='{}'))
-        self.emergency_retreat_step = None
-        raise Rejected('RETREAT_TIMEOUT')
-
-    def emergency_resume_patrol(self, command, checkpoint):
-        """Restore PATROL_ZONE from checkpoint after OWNER resolve (lock file until RESULT_ACK)."""
-        if command.get('action') != 'PATROL_ZONE':
-            raise RuntimeError('FULL_ADMISSION_FAILED')
-        self.emergency_motion_lock = False
-        self._last_emergency_checkpoint = None
-        patrol = Patrol(command)
-        patrol.leg = int(checkpoint.get('legIndex', 0))
-        completed = int(checkpoint.get('completedStops', 0))
-        patrol.stops = [{} for _ in range(completed)]
-        if not self.ready() or not self.execution.idle():
-            raise RuntimeError('FULL_ADMISSION_FAILED')
-        self._set_policy(command['step_id'], command['params'])
-        self.patrol = patrol
-        self._start_leg()
-        return patrol
 
     def stop(self, step=None, fault=False):
         self._clear_policy(step)

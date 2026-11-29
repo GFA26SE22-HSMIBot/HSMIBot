@@ -11,7 +11,6 @@ next Mission clears the latch once Nav2 is idle.
 from collections import OrderedDict
 import json
 from datetime import datetime, timezone
-from pathlib import Path
 
 from robot_mqtt_gateway import full_protocol
 from robot_mqtt_gateway.engine import Engine
@@ -37,29 +36,8 @@ class FullEngine(Engine):
         super().__init__(*args, **kwargs)
         self.topics = full_protocol.topics(self.config.topic_prefix)
         self.operation_acks = OrderedDict()
-        self.emergency_lock = None
-        lock_path = self._emergency_lock_path()
-        if lock_path is not None:
-            try:
-                if lock_path.is_file():
-                    loaded = json.loads(lock_path.read_text(encoding='utf-8'))
-                    if isinstance(loaded, dict) and loaded.get('sessionId'):
-                        self.emergency_lock = loaded
-                        self.ros.emergency_motion_lock = True
-                        self.ros._emergency_session_id = loaded.get('sessionId')
-            except (OSError, json.JSONDecodeError, TypeError, AttributeError):
-                pass
         if uncertain:
             self.ros.stop(None, fault=True)
-
-    def _emergency_lock_path(self):
-        directory = getattr(self.journal, 'directory', None)
-        if directory is None:
-            return None
-        try:
-            return Path(directory) / 'emergency_lock.json'
-        except (TypeError, ValueError):
-            return None
 
     @staticmethod
     def kind(command):
@@ -72,9 +50,6 @@ class FullEngine(Engine):
         return full_protocol.action(command).seconds(command['input'])
 
     def dispatchable(self, row=None):
-        # Fire emergency: never start another leg/step while the lock is active (Phase 2).
-        if self.emergency_lock or getattr(self.ros, 'emergency_motion_lock', False):
-            return False
         # Strict workflow order: only the oldest queued step may start, never a later one that happens to be ready.
         oldest = self.journal.rows('RECEIVED', limit=1)
         if row is not None and oldest and oldest[0]['id'] != row['id']:
@@ -110,9 +85,6 @@ class FullEngine(Engine):
             try:
                 value = full_protocol.validate_teleop(decode(raw), self.now())
                 moving = value['linear']['x'] != 0 or value['angular']['z'] != 0
-                # Emergency Stop (zero twist) always allowed; motion blocked under fire lock.
-                if moving and (self.emergency_lock or getattr(self.ros, 'emergency_motion_lock', False)):
-                    raise Rejected('EMERGENCY_MOTION_LOCKED')
                 if moving and (not self.authority.permits() or not self.clock_consistent()):
                     raise Rejected('EXECUTION_AUTHORITY_OR_CLOCK_LOST')
                 status = self.ros.teleop(value)
@@ -136,24 +108,6 @@ class FullEngine(Engine):
                 for command in full_protocol.workflow_commands(envelope):
                     self.receive_one(topic, canonical(command), qos, retained, epoch)
                 return
-        if topic == self.topics['RESULT_ACK']:
-            if self.closed:
-                raise Rejected('GATEWAY_CLOSED')
-            if qos != 1 or retained:
-                raise Rejected('QOS_OR_RETAIN_REJECTED')
-            value = self.validate(decode(raw), 'RESULT_ACK')
-            row = self.journal.get(value['commandId'])
-            if row and row.get('result'):
-                try:
-                    payload = json.loads(row['result'])
-                    if (payload.get('output') or {}).get('action') == 'MISSION_RESUMED':
-                        self.journal.reopen_for_resume(row['id'])
-                        self._clear_emergency_lock()
-                        return
-                except (json.JSONDecodeError, TypeError, KeyError):
-                    pass
-            self.journal.acknowledge(value)
-            return
         self.receive_one(topic, raw, qos, retained, epoch)
 
     def _teleop_ack(self, value, accepted, status):
@@ -171,38 +125,23 @@ class FullEngine(Engine):
             self.operation_acks.move_to_end(identity[0])
             self.transport.publish(self.topics['OPERATION_ACK'], full_protocol.canonical(ack))
             return  # a redelivery never executes again
-        detail = None
-        accepted = True
         try:
             full_protocol.validate_operation(value, self.now())
-            if identity[1] == 'EMERGENCY_PAUSE':
-                # Fire emergency must run while Nav2/patrol is active; do not use the idle gate.
-                status = self._emergency_pause(value.get('params') or {})
-            elif identity[1] == 'EMERGENCY_SELECT_SAFE':
-                status, detail = self._emergency_select_safe(value.get('params') or {})
-                accepted = status != 'RETREAT_BLOCKED'
-            elif identity[1] == 'EMERGENCY_RETREAT':
-                status, detail = self._emergency_retreat(value.get('params') or {})
-                accepted = status == 'RETREAT_SUCCEEDED'
-            elif identity[1] == 'RESUME_MISSION':
-                status = self._emergency_resume(value.get('params') or {})
-            elif identity[1] == 'EMERGENCY_UNLOCK':
-                status = self._emergency_unlock(value.get('params') or {})
+            if self.journal.rows('RECEIVED', 'IN_FLIGHT') or not self.ros.idle() or self.ros.active is not None:
+                raise Rejected('ROBOT_BUSY')
+            if self.ros.faulted and not self.ros.clear_fault():
+                raise Rejected('GOAL_UNRESOLVED')
+            if identity[1] == 'SET_INITIAL_POSE':
+                params = value['params']
+                status = self.ros.set_initial_pose(params, params['saveAsStart'], request_id=identity[0])
+            elif identity[1] == 'CONFIRM_LOCALIZATION':
+                status = self.ros.confirm_localization()
+            elif identity[1] == 'AUTO_LOCALIZE':
+                status = self.ros.auto_localize()
             else:
-                if self.journal.rows('RECEIVED', 'IN_FLIGHT') or not self.ros.idle() or self.ros.active is not None:
-                    raise Rejected('ROBOT_BUSY')
-                if self.ros.faulted and not self.ros.clear_fault():
-                    raise Rejected('GOAL_UNRESOLVED')
-                if identity[1] == 'SET_INITIAL_POSE':
-                    params = value['params']
-                    status = self.ros.set_initial_pose(params, params['saveAsStart'], request_id=identity[0])
-                elif identity[1] == 'CONFIRM_LOCALIZATION':
-                    status = self.ros.confirm_localization()
-                elif identity[1] == 'AUTO_LOCALIZE':
-                    status = self.ros.auto_localize()
-                else:
-                    # Asynchronous host request; the outcome arrives in telemetry `mode`.
-                    status = self.ros.mapping_operation(identity[1], value['params'], identity[0])
+                # Asynchronous host request; the outcome arrives in telemetry `mode`.
+                status = self.ros.mapping_operation(identity[1], value['params'], identity[0])
+            accepted = True
         except Rejected as exc:
             status, accepted = exc.args[0], False
         except Exception:
@@ -210,171 +149,13 @@ class FullEngine(Engine):
             status, accepted = 'NOT_READY', False
         if identity is None:
             raise Rejected(status)  # no well-formed requestId to answer
-        ack = full_protocol.operation_ack(identity[0], identity[1], accepted, status,
-                                          observed(self.clock()), detail=detail)
+        ack = full_protocol.operation_ack(identity[0], identity[1], accepted, status, observed(self.clock()))
         self.operation_acks[identity[0]] = ack
         while len(self.operation_acks) > OPERATION_ACK_CACHE:
             self.operation_acks.popitem(last=False)
         self.transport.publish(self.topics['OPERATION_ACK'], full_protocol.canonical(ack))
         if not accepted:
             raise Rejected(status)
-
-    def _emergency_pause(self, params):
-        """Stop Nav2/patrol, lock motion, emit EMERGENCY_PAUSED STEP_RESULT for the in-flight command."""
-        session_id = params.get('sessionId')
-        if not isinstance(session_id, str) or not session_id:
-            raise Rejected('CONFIG_INVALID')
-        checkpoint = self.ros.emergency_pause(params)
-        self.emergency_lock = {
-            'sessionId': session_id,
-            'missionId': params.get('missionId'),
-            'alertId': params.get('alertId'),
-            'checkpoint': checkpoint,
-            'pausedAt': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
-        }
-        # Persist lock across gateway restart (best-effort JSON beside the journal).
-        path = self._emergency_lock_path()
-        if path is not None:
-            try:
-                path.write_text(json.dumps(self.emergency_lock), encoding='utf-8')
-            except OSError:
-                pass
-        rows = self.journal.rows('IN_FLIGHT') or self.journal.rows('RECEIVED', limit=1)
-        if rows:
-            row = rows[0]
-            command = json.loads(row['command'])
-            output = {
-                'action': 'EMERGENCY_PAUSED',
-                'sessionId': session_id,
-                'checkpoint': checkpoint,
-            }
-            if params.get('alertId') is not None:
-                output['alertId'] = params['alertId']
-            # Record a successful STEP_RESULT without failing sibling RECEIVED steps (Phase 4 resume).
-            self.journal.result(row['id'], self.message(command, 'STEP_RESULT', status='SUCCEEDED', output=output))
-            self.publish('STEP_RESULT', json.loads(self.journal.get(row['id'])['result']))
-            self.started.pop(row['id'], None)
-        elif params.get('noMission'):
-            return 'EMERGENCY_LOCKED_NO_MISSION'
-        # Robot-initiated safe selection after pause (pose + config cache on device).
-        # No-mission path never receives BE SELECT/RETREAT (no mission_step); auto-retreat here.
-        try:
-            if self.emergency_lock:
-                selection = self.ros.emergency_select_safe(params)
-                detail = selection.to_detail(session_id, self.emergency_lock.get('missionId'))
-                self.emergency_lock['safeSelection'] = detail
-                self._persist_emergency_lock()
-                if selection.status == 'SAFE_SELECTED' and params.get('noMission'):
-                    try:
-                        status, endpoint = self.ros.emergency_retreat(params)
-                        from robot_agent.emergency.safe_point_selector import SafeSelectionResult
-                        wire_id = SafeSelectionResult._wire_id(endpoint.endpoint_id)
-                        retreat = dict(sessionId=session_id, status=status, selectedSafeEndpointId=wire_id,
-                                       missionId=self.emergency_lock.get('missionId'), auto=True)
-                        self.emergency_lock['retreat'] = retreat
-                        self.emergency_lock['phase'] = 'RETREAT_SUCCEEDED'
-                        self._persist_emergency_lock()
-                    except Rejected as retreat_exc:
-                        self.emergency_lock['retreat'] = dict(
-                            sessionId=session_id, status=retreat_exc.args[0], auto=True,
-                            missionId=self.emergency_lock.get('missionId'))
-                        self._persist_emergency_lock()
-        except Rejected:
-            pass
-        return 'EMERGENCY_PAUSED'
-
-    def _persist_emergency_lock(self):
-        path = self._emergency_lock_path()
-        if path is not None and self.emergency_lock is not None:
-            try:
-                path.write_text(json.dumps(self.emergency_lock), encoding='utf-8')
-            except OSError:
-                pass
-
-    def _emergency_select_safe(self, params):
-        if not self.emergency_lock:
-            raise Rejected('EMERGENCY_NOT_LOCKED')
-        session_id = params.get('sessionId')
-        if session_id != self.emergency_lock.get('sessionId'):
-            raise Rejected('EMERGENCY_SESSION_MISMATCH')
-        selection = self.ros.emergency_select_safe(params)
-        detail = selection.to_detail(session_id, self.emergency_lock.get('missionId'))
-        self.emergency_lock['safeSelection'] = detail
-        self._persist_emergency_lock()
-        return selection.status, detail
-
-    def _emergency_retreat(self, params):
-        if not self.emergency_lock:
-            raise Rejected('EMERGENCY_NOT_LOCKED')
-        session_id = params.get('sessionId')
-        if session_id != self.emergency_lock.get('sessionId'):
-            raise Rejected('EMERGENCY_SESSION_MISMATCH')
-        from robot_agent.emergency.safe_point_selector import SafeSelectionResult
-        selection = self.ros._emergency_safe_selection
-        selected = (SafeSelectionResult._wire_id(selection.selected.endpoint_id)
-                    if selection is not None and selection.selected is not None else None)
-        try:
-            status, endpoint = self.ros.emergency_retreat(params)
-        except Rejected as exc:
-            detail = dict(sessionId=session_id, status=exc.args[0], selectedSafeEndpointId=selected,
-                          missionId=self.emergency_lock.get('missionId'))
-            self.emergency_lock['retreat'] = detail
-            self._persist_emergency_lock()
-            return exc.args[0], detail
-        wire_id = SafeSelectionResult._wire_id(endpoint.endpoint_id)
-        detail = dict(sessionId=session_id, status=status, selectedSafeEndpointId=wire_id,
-                      missionId=self.emergency_lock.get('missionId'))
-        self.emergency_lock['retreat'] = detail
-        self.emergency_lock['phase'] = 'RETREAT_SUCCEEDED'
-        self._persist_emergency_lock()
-        return status, detail
-
-    def _emergency_resume(self, params):
-        session_id = params.get('sessionId')
-        if not isinstance(session_id, str) or not session_id:
-            raise Rejected('CONFIG_INVALID')
-        if not self.emergency_lock or self.emergency_lock.get('sessionId') != session_id:
-            raise Rejected('EMERGENCY_SESSION_MISMATCH')
-        checkpoint = params.get('checkpoint') or self.emergency_lock.get('checkpoint')
-        command_id = params.get('commandId')
-        row = self.journal.get(command_id) if command_id is not None else None
-        if row is None:
-            rows = self.journal.rows('RESULT', 'ACKED', 'IN_FLIGHT')
-            row = rows[0] if rows else None
-        if row is None:
-            raise Rejected('EMERGENCY_RESUME_NO_COMMAND')
-        command = json.loads(row['command'])
-        if command.get('action') != 'PATROL_ZONE':
-            raise Rejected('EMERGENCY_RESUME_UNSUPPORTED')
-        self.journal.reopen_for_resume(row['id'])
-        self.ros.emergency_resume_patrol(self.request(row), checkpoint)
-        output = {'action': 'MISSION_RESUMED', 'sessionId': session_id}
-        if params.get('alertId') is not None:
-            output['alertId'] = params['alertId']
-        self.journal.result(row['id'], self.message(command, 'STEP_RESULT', status='SUCCEEDED', output=output))
-        self.publish('STEP_RESULT', json.loads(self.journal.get(row['id'])['result']))
-        self.started[row['id']] = self.monotonic()
-        return 'MISSION_RESUMED'
-
-    def _emergency_unlock(self, params):
-        session_id = params.get('sessionId')
-        if not isinstance(session_id, str) or not session_id:
-            raise Rejected('CONFIG_INVALID')
-        if self.emergency_lock and self.emergency_lock.get('sessionId') != session_id:
-            raise Rejected('EMERGENCY_SESSION_MISMATCH')
-        self._clear_emergency_lock()
-        return 'EMERGENCY_UNLOCKED'
-
-    def _clear_emergency_lock(self):
-        self.emergency_lock = None
-        self.ros.emergency_motion_lock = False
-        self.ros._last_emergency_checkpoint = None
-        path = self._emergency_lock_path()
-        if path is not None and path.is_file():
-            try:
-                path.unlink()
-            except OSError:
-                pass
 
     def receive_one(self, topic, raw, qos, retained, epoch):
         self.fence_pending()

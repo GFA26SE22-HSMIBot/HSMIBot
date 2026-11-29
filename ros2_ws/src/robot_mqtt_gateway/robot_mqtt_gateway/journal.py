@@ -173,15 +173,6 @@ class Journal:
         with self.db:
             self.db.execute('UPDATE commands SET state=? WHERE id=?', (state, ident))
 
-    def reopen_for_resume(self, ident):
-        """After EMERGENCY_PAUSED RESULT is ACKed, resume patrol on the same journal row."""
-        with self.db:
-            changed = self.db.execute(
-                "UPDATE commands SET state='IN_FLIGHT', result=NULL WHERE id=? AND state IN ('RESULT','ACKED')",
-                (ident,))
-            if changed.rowcount != 1:
-                raise Rejected('RESUME_OWNERSHIP_MISMATCH')
-
     def attempted(self, ident, now):
         row = self.get(ident)
         delay = min(5.0, 0.5 * 2 ** min(row['attempts'], 4))
