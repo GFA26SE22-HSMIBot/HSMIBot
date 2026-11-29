@@ -158,14 +158,18 @@ class FullRos:
             value = json.loads(msg.data)
             required = {'deadline', 'execution', 'faulted', 'graph_ready'}
             optional = {'fault_reason', 'readiness_reason'}
+            now = time.monotonic()
+            # Motor bridge stamps deadline=now+0.3 every 50 ms. Under Nav2 load a delayed DDS
+            # delivery can land after that absolute window; rejecting it clears status and
+            # isolation_lost aborts an otherwise healthy patrol. Allow a short lag either side.
             if (not required <= set(value) or set(value) - required - optional or
                     type(value['deadline']) not in (int, float) or
-                    not time.monotonic() < value['deadline'] <= time.monotonic() + 0.3 or
+                    not now - 0.5 < value['deadline'] <= now + 0.5 or
                     type(value['faulted']) is not bool or type(value['graph_ready']) is not bool or
                     any(value.get(key) is not None and not isinstance(value.get(key), str)
                         for key in optional)):
                 raise ValueError()
-            self.status = value
+            self.status = dict(value, _observed=now)
         except (ValueError, TypeError):
             self.status = {}
 
@@ -269,9 +273,10 @@ class FullRos:
                         clients.append(name)
             if sorted(clients) not in (['robot_agent_nav2_adapter'], ['bt_navigator', 'robot_agent_nav2_adapter']):
                 return False
+            observed = self.status.get('_observed', 0)
             return (self.status.get('faulted') is False and
                     self.status.get('graph_ready') is True and
-                    time.monotonic() < self.status.get('deadline', 0))
+                    time.monotonic() - observed < 1.0)
         except Exception:
             return False
 
@@ -303,9 +308,10 @@ class FullRos:
             )
             if not all(owner(self.node, *check) for check in checks):
                 return False
+            observed = self.status.get('_observed', 0)
             return (self.status.get('faulted') is False and
                     self.status.get('graph_ready') is True and
-                    time.monotonic() < self.status.get('deadline', 0))
+                    time.monotonic() - observed < 1.0)
         except Exception:
             return False
 

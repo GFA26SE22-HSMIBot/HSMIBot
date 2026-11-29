@@ -493,6 +493,19 @@ class EngineTests(GatewayCase):
         self.engine.tick()
         self.assertEqual(self.stored()['error'], 'ROS_GRAPH_ISOLATION_LOST')
 
+    def test_dwell_only_patrol_survives_effects_agent_loss(self):
+        dwell = dwell_input()
+        self.seconds = full_protocol.patrol_seconds(dwell)
+        self.cmd = command(self.clock, stepType='NAVIGATE', action='PATROL_ZONE', input=dwell,
+                           expiresAt=self.expires(self.seconds + 10))
+        self.receive()
+        self.engine.tick()
+        self.assertTrue(self.ros.requests)
+        self.ros.effects_ok = False
+        self.engine.tick()
+        self.assertEqual(self.journal.get(1)['state'], 'IN_FLIGHT')
+        self.assertIsNone(self.journal.get(1).get('result'))
+
 
 
 class FullRosDwellPatrolTests(unittest.TestCase):

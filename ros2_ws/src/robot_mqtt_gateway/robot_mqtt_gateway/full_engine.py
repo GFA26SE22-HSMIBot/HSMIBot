@@ -49,6 +49,12 @@ class FullEngine(Engine):
     def required_seconds(self, command):
         return full_protocol.action(command).seconds(command['input'])
 
+    def _patrol_needs_effects(self, row):
+        """Match FullRos._dispatch: dwell-only PATROL_ZONE never touches robot_agent_effects."""
+        command = json.loads(row['command'])
+        return (self.kind(command) == 'patrol'
+                and not full_protocol.patrol_dwell_only(command.get('input') or {}))
+
     def dispatchable(self, row=None):
         # Strict workflow order: only the oldest queued step may start, never a later one that happens to be ready.
         oldest = self.journal.rows('RECEIVED', limit=1)
@@ -57,14 +63,17 @@ class FullEngine(Engine):
         # A canceled goal's worker must exit before another goal may start.
         kind = None if row is None else self.row_kind(row)
         if kind in (None, 'navigation', 'patrol'):
-            return self.ros.ready() and self.ros.idle() and (kind != 'patrol' or self.ros.effects_ready())
+            return (self.ros.ready() and self.ros.idle()
+                    and (row is None or not self._patrol_needs_effects(row) or self.ros.effects_ready()))
         return self.ros.local_ready(kind)
 
     def isolation_lost(self, row=None):
         # The execution's own failure latch must not relabel its actual Nav2 result.
         kind = None if row is None else self.row_kind(row)
         if kind in (None, 'navigation', 'patrol'):
-            return not self.ros.graph_ready() or (kind == 'patrol' and not self.ros.effects_ready())
+            # Dwell-only patrol must not die when effects ownership flaps under Nav2 load.
+            return (not self.ros.graph_ready()
+                    or (row is not None and self._patrol_needs_effects(row) and not self.ros.effects_ready()))
         return kind == 'effect' and not self.ros.effects_ready()
 
     def request(self, row):
@@ -285,9 +294,11 @@ class FullEngine(Engine):
                 self.fence_pending()
                 if self.journal.get(row['id'])['state'] == 'IN_FLIGHT':
                     command = json.loads(row['command'])
-                    # MOVE_TO_POINT keeps a short repeating lease for the whole Nav2 run.
-                    # The lease is not a maximum travel time; renew stops when the step ends or this loop dies.
-                    if command.get('action') == 'MOVE_TO_POINT':
+                    # MOVE_TO_POINT / PATROL_ZONE keep a short repeating lease for the whole Nav2 run.
+                    # Do not shrink the lease window from remaining step budget: near the end that
+                    # publishes deadline<=now and the motor bridge latches LEASE_TIMEOUT, which then
+                    # looks like ROS_GRAPH_ISOLATION_LOST. Step timeout still ends the command above.
+                    if command.get('action') in ('MOVE_TO_POINT', 'PATROL_ZONE'):
                         left = 1.0
                     else:
                         left = self.required_seconds(command) - (self.monotonic() - self.started[row['id']])
