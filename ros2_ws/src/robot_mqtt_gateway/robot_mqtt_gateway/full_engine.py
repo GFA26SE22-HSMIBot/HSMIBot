@@ -10,7 +10,6 @@ next Mission clears the latch once Nav2 is idle.
 
 from collections import OrderedDict
 import json
-import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -90,21 +89,8 @@ class FullEngine(Engine):
         # The execution's own failure latch must not relabel its actual Nav2 result.
         kind = None if row is None else self.row_kind(row)
         if kind in (None, 'navigation', 'patrol'):
-            reason = ('NAVIGATION_GRAPH_NOT_READY' if not self.ros.graph_ready() else
-                      'EFFECTS_GRAPH_NOT_READY' if kind == 'patrol' and not self.ros.effects_ready() else None)
-        else:
-            reason = 'EFFECTS_GRAPH_NOT_READY' if kind == 'effect' and not self.ros.effects_ready() else None
-        if reason:
-            # Preserve the fail-closed wire error; record which readiness gate actually failed.
-            status = getattr(self.ros, 'status', None)
-            status = status if isinstance(status, dict) else {}
-            logging.getLogger(__name__).warning(
-                'ROS_GRAPH_ISOLATION_LOST commandId=%s missionId=%s missionStepId=%s reason=%s '
-                'adapterReadiness=%s adapterFault=%s',
-                row.get('id') if row else None, row.get('workflow') if row else None,
-                row.get('step') if row else None, reason,
-                status.get('readiness_reason'), status.get('fault_reason'))
-        return reason is not None
+            return not self.ros.graph_ready() or (kind == 'patrol' and not self.ros.effects_ready())
+        return kind == 'effect' and not self.ros.effects_ready()
 
     def request(self, row):
         command = json.loads(row['command'])

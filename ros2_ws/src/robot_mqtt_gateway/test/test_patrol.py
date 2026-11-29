@@ -490,10 +490,8 @@ class EngineTests(GatewayCase):
     def test_effects_agent_loss_fails_the_patrol(self):
         self.dispatch()
         self.ros.effects_ok = False
-        with self.assertLogs('robot_mqtt_gateway.full_engine', level='WARNING') as logs:
-            self.engine.tick()
+        self.engine.tick()
         self.assertEqual(self.stored()['error'], 'ROS_GRAPH_ISOLATION_LOST')
-        self.assertIn('reason=EFFECTS_GRAPH_NOT_READY', logs.output[0])
 
 
 

@@ -23,7 +23,7 @@ class Nav2ComputePathAdapter:
 
     def __init__(
         self,
-        action_name: str = "/compute_path_to_pose",
+        action_name: str = "/full/compute_path_to_pose",
         server_timeout: float = 5.0,
         result_timeout: float = 15.0,
     ) -> None:
