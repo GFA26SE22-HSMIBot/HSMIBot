@@ -97,9 +97,9 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaises(Rejected):
             full_protocol.validate(self.cmd({k: v for k, v in patrol_input().items() if k != 'person'}), 'COMMAND')
 
-    def test_budget_covers_every_leg_the_way_back_and_every_stop(self):
+    def test_budget_covers_waypoint_legs_and_every_stop_by_default(self):
         self.assertEqual(full_protocol.patrol_effect_seconds(patrol_input()), (5, 48))
-        self.assertEqual(full_protocol.patrol_seconds(patrol_input(3)), 4 * 30 + 3 * 53)
+        self.assertEqual(full_protocol.patrol_seconds(patrol_input(3)), 3 * 30 + 3 * 53)
         self.assertEqual(full_protocol.patrol_seconds(patrol_input(1)), 30 + 53)  # nothing to return to
 
     def test_success_output_matches_the_schema_and_its_rules(self):
@@ -192,7 +192,7 @@ class FullRosPatrolTests(unittest.TestCase):
         self.addCleanup(release.set)
         return release
 
-    def test_endpoints_are_patrolled_in_order_and_the_robot_returns_to_the_first(self):
+    def test_endpoints_are_patrolled_in_order_and_robot_stays_at_last_by_default(self):
         self.ros.dispatch(self.request)
         self.assertEqual(self.adapter.move_to_point.call_args.kwargs,
                          dict(x=1.0, y=2.0, yaw=0.5, timeout_seconds=30, frame_id='map', max_speed=0.15))
@@ -210,9 +210,8 @@ class FullRosPatrolTests(unittest.TestCase):
                                                 max_age_seconds=2, on_detect=dict(capture_mode='BEST_SHOT',
                                                 duration_seconds=3, max_images=1, media_ids=[40])))
         self.assertIsNone(self.deliver(vision_raw()))
-        self.assertIsNone(self.visit(media_id=41))
-        result = self.arrive()  # back at the first Endpoint, no reads there
-        self.assertEqual([call.kwargs['x'] for call in self.adapter.move_to_point.call_args_list], [1.0, 2.0, 1.0])
+        result = self.visit(media_id=41)
+        self.assertEqual([call.kwargs['x'] for call in self.adapter.move_to_point.call_args_list], [1.0, 2.0])
         self.assertEqual(result, dict(workflow_id='mission-2', step_id='step-3', status='SUCCEEDED', error=None,
                                       output=dict(action='PATROL_ZONE', person_detected=True,
                                                   stops=[dict(stop(), air_quality_raw=230),
@@ -531,8 +530,8 @@ class FullRosDwellPatrolTests(unittest.TestCase):
         self.assertIsNone(self.arrive())
         self.now[0] += 5
         self.assertIsNone(self.ros.poll())
-        result = self.arrive()  # back at the first Endpoint, no dwell there
-        self.assertEqual([call.kwargs['x'] for call in self.adapter.move_to_point.call_args_list], [1.0, 2.0, 1.0])
+        result = self.ros.poll()  # final dwell completes at the last Endpoint
+        self.assertEqual([call.kwargs['x'] for call in self.adapter.move_to_point.call_args_list], [1.0, 2.0])
         empty = stop(None, None, None, None)
         self.assertEqual(result, dict(workflow_id='mission-2', step_id='step-3', status='SUCCEEDED', error=None,
                                       output=dict(action='PATROL_ZONE', person_detected=False, stops=[empty, empty])))

@@ -95,10 +95,10 @@ class ProtocolTests(unittest.TestCase):
 
     def test_return_to_start_controls_only_the_way_back(self):
         points = patrol_input(3)['waypoints']
-        self.assertEqual(full_protocol.patrol_route(patrol_input(3)), points + points[:1], 'default unchanged')
+        self.assertEqual(full_protocol.patrol_route(patrol_input(3)), points)
         self.assertEqual(full_protocol.patrol_route(patrol_input(3, return_to_start=True)), points + points[:1])
         self.assertEqual(full_protocol.patrol_route(patrol_input(3, return_to_start=False)), points)
-        self.assertEqual(full_protocol.patrol_seconds(patrol_input(3, return_to_start=False)), 3 * 30 + 3 * 53)
+        self.assertEqual(full_protocol.patrol_seconds(patrol_input(3)), 3 * 30 + 3 * 53)
         for value in (1, 'false', None):
             with self.subTest(value=value), self.assertRaises(Rejected):
                 full_protocol.patrol_parameters(patrol_input(return_to_start=value))
