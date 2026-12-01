@@ -52,7 +52,7 @@ class DefaultConfigurationTests(unittest.TestCase):
         for name, costmap in costmaps(self.params).items():
             inflation = costmap['inflation_layer']
             with self.subTest(costmap=name):
-                self.assertEqual((inflation['inflation_radius'], inflation['cost_scaling_factor']), (0.28, 1.8))
+                self.assertEqual((inflation['inflation_radius'], inflation['cost_scaling_factor']), (0.28, 1.0))
                 self.assertGreaterEqual(inflation['inflation_radius'], CIRCUMSCRIBED)
 
     def test_default_inflation_covers_the_collision_stop_zone(self):

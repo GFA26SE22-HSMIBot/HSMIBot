@@ -139,6 +139,12 @@ class FullRos:
                              if pose_type is not None else None)
         self.nomotion = (node.create_client(empty_type, NOMOTION_SERVICE)
                          if empty_type is not None else None)
+        # After a blocked wait, clear costmaps so the next Navfn plan can take a longer open
+        # detour around a person instead of reusing the short wall-hug that just stuck.
+        self.clear_local = (node.create_client(empty_type, '/local_costmap/clear_entirely_local_costmap')
+                            if empty_type is not None else None)
+        self.clear_global = (node.create_client(empty_type, '/global_costmap/clear_entirely_global_costmap')
+                             if empty_type is not None else None)
         self.nomotion_remaining = 0
         if self.nomotion is not None:
             node.create_timer(NOMOTION_INTERVAL, self._nomotion_tick)
@@ -434,11 +440,30 @@ class FullRos:
         self.lease.publish(self.string_type(data='{}'))
         self.obstacle.wait_until = time.monotonic() + full_protocol.BLOCKED_WAIT_SECONDS
 
+    def _request_costmap_clear_for_open_replan(self):
+        """Fire-and-forget costmap clear so the retry ComputePath sees current free space.
+
+        Soft inflation (scale 1.0) then biases Navfn to a longer open corridor instead of the
+        short squeeze that just failed. LiDAR re-marks people within one scan cycle.
+        """
+        if self.empty_type is None:
+            return
+        for client in (self.clear_local, self.clear_global):
+            if client is None:
+                continue
+            try:
+                if not client.service_is_ready():
+                    continue
+                client.call_async(self.empty_type.Request())
+            except Exception:
+                pass
+
     def _retry_blocked_goal(self):
         """Resume the same goal after BLOCKED_WAIT; caller already drained the previous Nav2 outcome."""
         attempt = self.obstacle
         attempt.wait_until = None
         attempt.retries_left -= 1
+        self._request_costmap_clear_for_open_replan()
         if not self.execution.clear_fault():
             return False
         try:

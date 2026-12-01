@@ -27,6 +27,9 @@ class NavigationGate:
         self.faulted = False
         self.fault_reason = None
         self.on_fault = on_fault or (lambda _reason: None)
+        # True after a zero cmd_vel: Humble Collision Monitor then goes silent while stop_zone
+        # is occupied. Holding that stop must not latch COMMAND_TIMEOUT and kill the Mission.
+        self._holding_stop = True
         self.send(0.0, 0.0, 0.0)
 
     def _latch_fault(self, reason):
@@ -99,6 +102,7 @@ class NavigationGate:
         if speed > self.max_linear_speed:
             x, y = self.max_linear_speed * (x / speed), self.max_linear_speed * (y / speed)
         z = max(-MAX_ANGULAR_SPEED, min(MAX_ANGULAR_SPEED, z))
+        self._holding_stop = abs(x) < 1e-12 and abs(y) < 1e-12 and abs(z) < 1e-12
         self.last_command = self.clock()
         self.send(float(x), float(y), float(z))
 
@@ -116,8 +120,12 @@ class NavigationGate:
         return True
 
     def _command_timeout(self):
-        # Humble's Collision Monitor publishes one zero and then nothing while its stop zone is occupied,
-        # so a Teleop press that drives into it times out here.
+        # Humble Collision Monitor: while stop_zone is hit it publishes zeros briefly then goes
+        # silent (stop_pub_timeout). That silence must not latch a Mission that already stopped.
+        if self._holding_stop:
+            self.send(0.0, 0.0, 0.0)
+            self.last_command = self.clock()
+            return
         self.not_ready('COMMAND_TIMEOUT')
 
     def not_ready(self, reason):
@@ -126,6 +134,22 @@ class NavigationGate:
         Only a Mission latches. A Teleop press is retired without latching, so a transient stale TF/scan
         (e.g. while a mode switch relaunches the stack) or an obstacle never needs a relaunch; readiness is
         still checked before every velocity, and only a new press after STOP can re-arm.
+
+        While already holding an intentional stop (Collision Monitor stop_zone), a brief SCAN_/ODOM_
+        staleness must not latch the Mission either — otherwise obstacle wait/replan dies as
+        ROS_GRAPH_ISOLATION_LOST before PATH_BLOCKED can fire.
         """
+        text = reason or ''
+        # Transient DDS / BT cancel can briefly mis-report topic owners (Mission 58 Backup halt).
+        # Soft-hold zeros without latching so Nav2 can finish as PATH_BLOCKED instead of
+        # ROS_GRAPH_ISOLATION_LOST.
+        soft_graph = (text.startswith('TOPIC_OWNERSHIP') or text.startswith('ROS_GRAPH_UNAVAILABLE') or
+                      text.startswith('COLLISION_MONITOR'))
+        soft_scan = text.startswith('SCAN_') or text.startswith('ODOM_')
+        if (self.execution is not None and
+                (soft_graph or (self._holding_stop and soft_scan))):
+            self.send(0.0, 0.0, 0.0)
+            self.last_command = self.clock()
+            return
         teleop = self.execution is not None and self.execution.startswith(TELEOP_PREFIX)
         self.disarm(fault=self.execution is not None and not teleop, reason=reason)
