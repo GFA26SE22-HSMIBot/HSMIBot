@@ -1,9 +1,9 @@
 {
   "active_map": {
-    "image_name": "map_apartment_20261104.pgm",
-    "image_sha256": "c34e51ff0e9a47ee8e635f32214d578c50c94f7769a27ac9e03965b0eaf21a73",
-    "map_name": "map_apartment_20261104.yaml",
-    "yaml_sha256": "28542bc8f6621b0310babc9ec0ef7f6b8afdc257129359fa8b49f394fcf1a166"
+    "image_name": "home_20261114_01.pgm",
+    "image_sha256": "7e8ce90bfa39688791a3a040e2603dd0168a2825b7e886a7bf1577b42bff0796",
+    "map_name": "home_20261114_01.yaml",
+    "yaml_sha256": "22e33dfd1afd6c3600ac71faaa9261e9a825ed4cb8847a69a515a9a6656f4fe6"
   },
   "schema_version": "1.0"
 }

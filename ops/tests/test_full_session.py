@@ -1866,7 +1866,7 @@ class RegisteredMapAndReadinessTests(FullSessionTestCase):
         self.assertEqual(host.mutations(), [])
         self.out = io.StringIO()
         self.assertEqual(self.up(host, approved=False), 0)
-        self.assertIn('START_POSE_UNCONFIGURED on map_apartment_20261104.yaml: subsystems may start', self.out.getvalue())
+        self.assertIn( f"START_POSE_UNCONFIGURED on {OFFICIAL_REGISTRATION['map_name']}: subsystems may start", self.out.getvalue())
         self.assertIn('LOCALIZATION_NOT_ASSERTED', self.out.getvalue())
         self.assertFalse(any('confirm-localization' in call[-1] for call in host.calls))
 
@@ -1933,9 +1933,11 @@ class RegisteredMapAndReadinessTests(FullSessionTestCase):
         text = self.out.getvalue()
         self.assertIn('READINESS=MOTION_READY (SUBSYSTEM_READY = map_server/AMCL lifecycle active', text)
         self.assertIn('SUBSYSTEM_READY=true MOTION_READY=true', text)
-        self.assertIn('active map: map_apartment_20261104.yaml (image sha256 ' + OFFICIAL_REGISTRATION['image_sha256'],
-                      text)
-
+        self.assertIn(
+        f"active map: {OFFICIAL_REGISTRATION['map_name']} "
+        f"(image sha256 {OFFICIAL_REGISTRATION['image_sha256']}",
+        text
+        )
     def test_probe_verifies_the_registry_and_accepts_any_hash_verified_map(self):
         import shutil
         root = self.tmp / 'ros'
@@ -2253,7 +2255,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(monitor[zone]['points'], [x, y, x, -y, -x, -y, -x, y])
             self.assertAlmostEqual(x - 0.15, y - 0.125)  # same margin on every side of 0.30 x 0.25 m
         active = json.loads((ROOT / 'ros2_ws/src/navigation/config/active-map.json').read_text())
-        self.assertEqual(active['active_map']['map_name'], fs.EXPECTED_MAP)
+        self.assertEqual(active['active_map']['map_name'],OFFICIAL_REGISTRATION['map_name'])
         from robot_agent import start_pose
         self.assertEqual(start_pose.OFFICIAL_MAP, fs.EXPECTED_MAP)
 

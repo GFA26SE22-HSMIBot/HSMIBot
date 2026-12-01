@@ -1,0 +1,7 @@
+image: home_20261114_01.pgm
+mode: trinary
+resolution: 0.05000000074505806
+origin: [-0.7206199193484177, -1.7831573007192676, 0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.196
