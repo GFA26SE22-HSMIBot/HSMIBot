@@ -501,9 +501,9 @@ def patrol_vision(params, point):
 
 
 def patrol_route(params):
-    """Every waypoint in order, then back to the first unless return_to_start is false; one waypoint is visited once."""
+    """Visit all waypoints in order; return to the first only when explicitly requested."""
     points = params['waypoints']
-    return points + points[:1] if len(points) > 1 and params.get('return_to_start', True) else list(points)
+    return points + points[:1] if len(points) > 1 and params.get('return_to_start', False) else list(points)
 
 
 def patrol_dwell_only(params):
@@ -534,7 +534,7 @@ def patrol_parameters(value):
             or not (_integer(value['dwell_seconds'], 0, PATROL_DWELL_MAX_SECONDS) if dwell_only
                     else _sensors(value['sensors']))
             or not _integer(value['leg_timeout_seconds'], 1, PATROL_LEG_MAX_TIMEOUT_SECONDS)
-            or type(value.get('return_to_start', True)) is not bool):
+            or type(value.get('return_to_start', False)) is not bool):
         raise Rejected('INVALID_PATROL_PARAMETERS')
     if 'speed_zones' in value:
         speed_zones(value['speed_zones'])

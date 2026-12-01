@@ -111,7 +111,7 @@ fresh pose every zone applies. `max_angular` below the static FULL ceiling 0.65 
 behavior_server `max_rotational_vel`) is refused with `SPEED_ZONE_ANGULAR_UNENFORCEABLE`. A limit that cannot be
 published stops the step (`SPEED_LIMIT_NOT_APPLIED` for PATROL_ZONE).
 
-`return_to_start` (optional boolean, PATROL_ZONE, default `true`): `false` ends the patrol at the last waypoint so
+`return_to_start` (optional boolean, PATROL_ZONE, default `false`): `false` ends the patrol at the last waypoint so
 consecutive patrols form one route (A1..A4 → B1..B3) without revisiting the first waypoint.
 
 Success outputs (fixed keys, `null` when not measured):
