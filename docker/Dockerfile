@@ -75,7 +75,7 @@ RUN if ! id ubuntu >/dev/null 2>&1; then \
       groupadd -g 1000 ubuntu && \
       useradd -m -u 1000 -g 1000 -s /bin/bash ubuntu; \
     fi && \
-    usermod -aG sudo,dialout,video ubuntu && \
+    usermod -aG sudo,dialout,video,audio ubuntu && \
     echo "ubuntu ALL=(ALL) NOPASSWD:ALL" \
     > /etc/sudoers.d/ubuntu
 
