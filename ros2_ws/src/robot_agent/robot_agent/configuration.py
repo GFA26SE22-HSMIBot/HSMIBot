@@ -223,13 +223,13 @@ class AppliedConfiguration:
                     raise ConfigurationError('CONFIG_INVALID')
                 ids.add(item['id']); names.add(item['key'])
                 if kind == 'zones':
-                    if item['type'] not in ('KEEP_OUT', 'SPEED', 'NO_STOP') or type(item['wallFollowingEnabled']) is not bool:
+                    if item['type'] not in ('KEEP_OUT', 'SPEED', 'FREE_SPEED') or type(item['wallFollowingEnabled']) is not bool:
                         raise ConfigurationError('ZONE_INVALID')
                     points = polygon(item['polygon'], local_map, item['wallFollowingEnabled'])
                     if item['enabled']:
                         zones.append(ZoneModel(item['id'], document['mapId'], item['name'], item['type'], points))
                 else:
-                    if item['type'] not in ('WAYPOINT', 'CHARGER', 'PARK') or not finite(item['yaw']):
+                    if item['type'] not in ('WAYPOINT', 'CHARGER', 'PARK', 'EXIT') or not finite(item['yaw']):
                         raise ConfigurationError('WAYPOINT_INVALID')
                     local_map.point(item['x'], item['y'], free=item['enabled'])
                     if item['enabled']:
