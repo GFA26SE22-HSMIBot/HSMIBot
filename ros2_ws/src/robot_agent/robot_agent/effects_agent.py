@@ -94,6 +94,24 @@ def _node_class():
             from robot_agent.evidence_capture import EvidenceCapture, EvidencePolicy
             self._camera = RosCameraAdapter(self)
             start_live_stream(self._camera, self.get_logger())
+            self._ir_camera = None
+            if os.environ.get('HSMIBOT_IR_STREAM_ENABLED', 'false') == 'true':
+                try:
+                    host, _ = self._camera._stream_address()
+                    secret = self._camera._stream_secret()
+                    port = int(os.environ.get('HSMIBOT_IR_STREAM_PORT', '8082'))
+                    if not 1024 <= port <= 65535 or port == self._camera._stream_address()[1]:
+                        raise ValueError('IR stream port must differ from RGB and be 1024..65535')
+                    ir = RosCameraAdapter(self, topic='/aurora/ir/image_raw')
+                    try:
+                        ir.serve_stream_at(host, secret, port)
+                    except Exception:
+                        ir.close()
+                        raise
+                    self._ir_camera = ir
+                    self.get_logger().info(f'IR MJPEG listener on http://{host}:{port}/stream')
+                except (OSError, ValueError, RuntimeError) as exc:
+                    self.get_logger().error(f'IR stream unavailable: {exc}')
             try:
                 uploader = MediaUploader.from_env()
             except (OSError, ValueError) as exc:
@@ -146,8 +164,10 @@ def _node_class():
             return admission_error(payload, request)
 
         def close(self):
-            for adapter in (self._vision, self._face, self._recognition, self._motion, self._camera):
-                adapter.close()
+            for adapter in (self._vision, self._face, self._recognition, self._motion,
+                            self._camera, self._ir_camera):
+                if adapter is not None:
+                    adapter.close()
             if self._faces is not None:
                 self._faces.close()
             self._worker.shutdown(wait=True, cancel_futures=True)

@@ -368,6 +368,10 @@ class RosCameraAdapter:
         """
         host, port = self._stream_address()
         secret = self._stream_secret()
+        return self.serve_stream_at(host, secret, port)
+
+    def serve_stream_at(self, host, secret, port):
+        """Start an authenticated listener for this adapter's existing ROS topic."""
         with self._condition:
             if self._closed:
                 raise RuntimeError("Camera adapter is closed")
