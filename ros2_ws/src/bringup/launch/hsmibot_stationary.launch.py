@@ -21,6 +21,7 @@ ROS_ROOT = '/home/ubuntu/ros2_ws'
 def generate_launch_description():
     lidar = LaunchConfiguration('lidar')
     camera = LaunchConfiguration('camera')
+    ir_enable = LaunchConfiguration('ir_enable')
     vision = LaunchConfiguration('vision')
     ekf_config = ReplaceString(
         source_file=ROS_ROOT + '/src/driver/controller/config/ekf.yaml',
@@ -33,6 +34,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('lidar', default_value='true'),
         DeclareLaunchArgument('camera', default_value='true'),
+        DeclareLaunchArgument('ir_enable', default_value='false'),
         DeclareLaunchArgument('vision', default_value='true'),
         Node(package='tf2_ros', executable='static_transform_publisher',
              name='hsmibot_tf_footprint_base',
@@ -74,7 +76,7 @@ def generate_launch_description():
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(camera_launch),
             condition=IfCondition(camera),
-            launch_arguments={'rgb_enable': 'true', 'ir_enable': 'false',
+            launch_arguments={'rgb_enable': 'true', 'ir_enable': ir_enable,
                               'depth_enable': 'true', 'rgbd_enable': 'false'}.items()),
         TimerAction(period=7.0, actions=[
             Node(package='rf2o_laser_odometry', executable='rf2o_laser_odometry_node',

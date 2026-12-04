@@ -73,10 +73,12 @@ def generate_launch_description():
              if capture_flag == 'true' else [])
     return LaunchDescription([
         DeclareLaunchArgument('camera', default_value='true'),
+        DeclareLaunchArgument('ir_enable', default_value='false'),
         DeclareLaunchArgument('vision', default_value='true'),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(ROS_ROOT + '/src/bringup/launch/hsmibot_stationary.launch.py'),
             launch_arguments={'lidar': 'true', 'camera': LaunchConfiguration('camera'),
+                              'ir_enable': LaunchConfiguration('ir_enable'),
                               'vision': LaunchConfiguration('vision')}.items()),
         TimerAction(period=NAV2_DELAY_SECONDS, actions=[IncludeLaunchDescription(
             PythonLaunchDescriptionSource(ROS_ROOT + '/src/navigation/launch/hsmibot_registered_map.launch.py'),
