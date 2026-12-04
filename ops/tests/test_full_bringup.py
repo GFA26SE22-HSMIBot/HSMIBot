@@ -195,8 +195,9 @@ class FullLaunchTests(unittest.TestCase):
         arguments = dict(include.kwargs['launch_arguments'])
         self.assertEqual(arguments['lidar'], 'true')
         self.assertEqual({arguments['camera'].name, arguments['vision'].name}, {'camera', 'vision'})
+        self.assertEqual(arguments['ir_enable'].name, 'ir_enable')
         defaults = {a.args[0]: a.kwargs['default_value'] for a in self.actions if 'default_value' in a.kwargs}
-        self.assertEqual(defaults, dict(camera='true', vision='true'))
+        self.assertEqual(defaults, dict(camera='true', vision='true', ir_enable='false'))
 
     def test_nav2_waits_for_odometry_then_autostarts_on_the_full_graph(self):
         (nav2,) = self.timers[14.0]
