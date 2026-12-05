@@ -197,6 +197,31 @@ class StateTests(unittest.TestCase):
         state.on_environment(json.dumps(dict(available=False)))
         self.assertIsNone(state.snapshot('b' * 32, 7, 1800000000.25)['batteryMillivolts'])
 
+    def test_a3_battery_ema_resets_after_outage_or_stale_gap(self):
+        state = TelemetryState(monotonic=lambda: self.now, environment_source=True)
+
+        def sample(millivolts):
+            state.on_environment(json.dumps(dict(available=True, mq2RawAdc=1, mq135RawAdc=2,
+                                                 temperatureC=27.4, humidityPct=61.0,
+                                                 uptimeMs=2000, batteryMillivolts=millivolts)))
+
+        def battery():
+            return state.snapshot('b' * 32, 7, 1800000000.25)['batteryMillivolts']
+
+        sample(10000)
+        self.assertEqual(battery(), 10000)
+        self.now += 0.5
+        sample(9000)
+        self.assertEqual(battery(), 9900)
+        state.on_environment(json.dumps(dict(available=False)))
+        self.assertIsNone(battery())
+        sample(9000)
+        self.assertEqual(battery(), 9000)
+        self.now += ENVIRONMENT_FRESH_SECONDS + 0.01
+        self.assertIsNone(battery())
+        sample(8000)
+        self.assertEqual(battery(), 8000)
+
     def test_environment_unavailable_invalid_and_stale_are_null(self):
         state = TelemetryState(monotonic=lambda: self.now, environment_source=True)
         valid = json.dumps(dict(available=True, mq2RawAdc=1, mq135RawAdc=2,
