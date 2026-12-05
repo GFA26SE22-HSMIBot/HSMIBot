@@ -18,7 +18,7 @@ class FullMqttTransport(MqttTransport):
         self.config_events = queue.Queue(maxsize=8)
         self.fire_alarm = fire_alarm
         if fire_alarm is not None:
-            self.topics['EMERGENCY'] = config.topic_prefix + '/emergency/events'
+            self.topics['EMERGENCY'] = self.topics['COMMAND'].rsplit('/', 1)[0] + '/emergency/events'
             self.SUBSCRIPTIONS = self.SUBSCRIPTIONS + ('EMERGENCY',)
 
     def on_message(self, client, userdata, msg):
