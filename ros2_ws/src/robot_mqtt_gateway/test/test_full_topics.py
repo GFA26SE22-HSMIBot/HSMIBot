@@ -84,6 +84,19 @@ class FullTopicTests(unittest.TestCase):
         self.client.ack.assert_called_once_with(7, 1)
         self.assertTrue(transport.events.empty())
 
+    def test_fire_gateway_subscribes_to_robot_scoped_emergency_topic(self):
+        config = replace(Config.load(ROOT / 'ops/mqtt/gateway.full.json.example'),
+                         password_file=str(self.password))
+        with mock.patch('ssl.create_default_context', return_value=ssl.create_default_context()):
+            transport = FullMqttTransport(config, mqtt=self.api, fire_alarm=mock.Mock())
+        transport.on_connect(self.client, None, None, SimpleNamespace(is_failure=False), None)
+        subscribed = [topic for topic, _ in self.client.subscribe.call_args.args[0]]
+        expected = 'hsmibot/v2/robots/hsmibot/emergency/events'
+        self.assertEqual(subscribed[-1], expected)
+        self.assertEqual(transport.topics['EMERGENCY'], expected)
+        for path in ACLS:
+            self.assertIn(expected, topics(grants(path), 'hsmibot-robot', 'read'))
+
     def test_wait_only_gateway_and_telemetry_use_granted_topics(self):
         _, subscribed = self.gateway(MqttTransport, 'gateway.c8.json.example')
         config = replace(TelemetryConfig.load(ROOT / 'ops/mqtt/telemetry.json.example'), password_file=str(self.password))
