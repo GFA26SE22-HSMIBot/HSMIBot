@@ -68,7 +68,10 @@ class FullTopicTests(unittest.TestCase):
         for path in ACLS:
             with self.subTest(acl=path.name):
                 acl = grants(path)
-                self.assertEqual(set(subscribed), topics(acl, 'hsmibot-robot', 'read'), 'a denied SUBACK keeps FULL never ready')
+                expected = set(subscribed)
+                expected.add(root + 'emergency/events')
+                self.assertEqual({root + 'emergency/events'}, topics(acl, 'hsmibot-ai-fire', 'write'))
+                self.assertEqual(expected, topics(acl, 'hsmibot-robot', 'read'), 'a denied SUBACK keeps FULL never ready')
                 self.assertEqual(set(subscribed), topics(acl, 'hsmibot-backend-active', 'write'))
                 self.assertEqual({transport.topics['COMMAND_ACK'], transport.topics['STEP_RESULT'],
                                   transport.topics['TELEOP_ACK'], transport.topics['OPERATION_ACK']},

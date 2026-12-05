@@ -107,10 +107,10 @@ class DeploymentTests(unittest.TestCase):
             if words[0]=='user':user=words[1];grants[user]=set()
             elif words[0]=='topic':grants[user].add(tuple(words[1:]))
         root='hsmibot/v2/robots/hsmibot/'
-        self.assertEqual(set(grants),{'hsmibot-robot','hsmibot-backend-active','hsmibot-robot-telemetry'})
+        self.assertEqual(set(grants),{'hsmibot-robot','hsmibot-backend-active','hsmibot-robot-telemetry','hsmibot-ai-fire'})
         self.assertEqual(grants['hsmibot-robot'],{('read',root+'commands'),('read',root+'result-acks'),
             ('read',root+'cancels'),('read',root+'teleop'),('read',root+'config-sync/requests'),
-            ('read',root+'operations'),
+            ('read',root+'operations'),('read',root+'emergency/events'),
             ('write',root+'command-acks'),('write',root+'step-results'),('write',root+'teleop-acks'),
             ('write',root+'operation-acks')})
         self.assertEqual(grants['hsmibot-backend-active'],{('write',root+'commands'),('write',root+'result-acks'),
@@ -119,6 +119,7 @@ class DeploymentTests(unittest.TestCase):
             ('read',root+'command-acks'),('read',root+'step-results'),('read',root+'telemetry'),
             ('read',root+'teleop-acks'),('read',root+'operation-acks')})
         self.assertEqual(grants['hsmibot-robot-telemetry'],{('write',root+'telemetry')})
+        self.assertEqual(grants['hsmibot-ai-fire'],{('write',root+'emergency/events')})
 
 class ManualConfigurationDeploymentTests(unittest.TestCase):
     def test_full_only_private_settings_and_persistent_state_are_represented(self):
