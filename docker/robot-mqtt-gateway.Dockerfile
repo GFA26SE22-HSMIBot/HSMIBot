@@ -5,7 +5,7 @@ FROM ${ROS_BASE_IMAGE}
 
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3-pip python3-yaml python3-numpy ros-humble-rclpy ros-humble-std-msgs ros-humble-rmw-cyclonedds-cpp \
+    python3-pip python3-yaml python3-numpy alsa-utils ros-humble-rclpy ros-humble-std-msgs ros-humble-rmw-cyclonedds-cpp \
     ros-humble-tf2-ros ros-humble-geometry-msgs ros-humble-sensor-msgs ros-humble-lifecycle-msgs ros-humble-std-srvs \
     ros-humble-action-msgs ros-humble-nav2-msgs ros-humble-nav-msgs \
     && rm -rf /var/lib/apt/lists/*

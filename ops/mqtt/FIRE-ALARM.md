@@ -1,0 +1,11 @@
+# Direct fire siren deployment
+
+The source WAV is `ros2_ws/src/robot_mqtt_gateway/robot_mqtt_gateway/resources/fire_alarm.wav` (15 seconds, PCM 16-bit mono, 24 kHz). The FULL MQTT gateway receives `hsmibot/v2/robots/hsmibot/emergency/events` directly, outside its mission queue. The AI service keeps the existing HTTP event path.
+
+1. Verify the amplifier model, GPIO wiring, power and speaker polarity on the Pi. With the robot powered down, finish wiring. On the Pi, run `aplay -l`, `aplay -L`, and `aplay -D default <path-to-fire_alarm.wav>`. Confirm the speaker actually sounds for 15 seconds. If the gateway runs in a container, provide `/dev/snd` and the matching audio group/device permission.
+2. Add broker ACL grants to the deployed ACL: `topic read hsmibot/v2/robots/hsmibot/emergency/events` under `user hsmibot-robot`; create a dedicated `user hsmibot-ai-fire` with only `topic write hsmibot/v2/robots/hsmibot/emergency/events`. Provision its separate password and broker trust certificate. Restart/reload the broker using the deployment procedure.
+3. On the Robot FULL gateway, set `HSMIBOT_FIRE_ALARM_ROBOT_ID` to the numeric Backend robot ID (same as `LIVE_ROBOT_ID` on AI). Optionally set `HSMIBOT_FIRE_ALARM_DEVICE` and `HSMIBOT_FIRE_ALARM_WAV`. The package includes the WAV by default. Restart the FULL gateway and confirm its emergency subscription is granted.
+4. On AI, set `LIVE_FIRE_MQTT_HOST`, `LIVE_FIRE_MQTT_CA_FILE`, `LIVE_FIRE_MQTT_USERNAME`, `LIVE_FIRE_MQTT_PASSWORD_FILE`, and matching `LIVE_FIRE_MQTT_TOPIC_PREFIX`. Mount the CA and password file read-only into the AI container. A blank MQTT host disables this optional path. Restart AI after broker and Robot are ready.
+5. Test a confirmed fire while Backend is unavailable, while a mission runs, and after MQTT reconnect. Check first alert, duplicate event ID, repeated events in one episode within 60 seconds, and another valid event after cooldown. Measure actual speaker onset with a microphone if verifying the 500 ms target; logs only measure software milestones.
+
+Emergency messages use MQTT 5, TLS port 8883, QoS 1, non-retained, 10-second broker expiry and a 10-second robot freshness check. No secrets belong in Git. This deployment has not been validated on the physical robot or broker.
