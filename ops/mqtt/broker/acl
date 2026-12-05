@@ -21,6 +21,7 @@ topic read hsmibot/v2/robots/hsmibot/cancels
 topic read hsmibot/v2/robots/hsmibot/teleop
 topic read hsmibot/v2/robots/hsmibot/config-sync/requests
 topic read hsmibot/v2/robots/hsmibot/operations
+topic read hsmibot/v2/robots/hsmibot/emergency/events
 topic write hsmibot/v2/robots/hsmibot/command-acks
 topic write hsmibot/v2/robots/hsmibot/step-results
 topic write hsmibot/v2/robots/hsmibot/teleop-acks
@@ -28,3 +29,6 @@ topic write hsmibot/v2/robots/hsmibot/operation-acks
 
 user hsmibot-robot-telemetry
 topic write hsmibot/v2/robots/hsmibot/telemetry
+
+user hsmibot-ai-fire
+topic write hsmibot/v2/robots/hsmibot/emergency/events

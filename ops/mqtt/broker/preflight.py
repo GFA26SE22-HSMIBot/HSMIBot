@@ -15,7 +15,7 @@ import yaml
 
 from verify_image_pin import ROOT, verify
 
-USERS = {'hsmibot-backend-active', 'hsmibot-robot', 'hsmibot-robot-telemetry'}
+USERS = {'hsmibot-backend-active', 'hsmibot-robot', 'hsmibot-robot-telemetry', 'hsmibot-ai-fire'}
 BROKER_IP = '100.118.254.28'
 TLS_NAME = 'hsmibot-vps.tailefcec3.ts.net'
 KEYS = {'C6_BROKER_' + suffix for suffix in (
@@ -83,8 +83,9 @@ def expected_acl():
                ('read', root + 'operation-acks')}
     return {'hsmibot-backend-active': command | {('read', root + 'telemetry')},
             'hsmibot-robot': {('read' if direction == 'write' else 'write', topic)
-                             for direction, topic in command},
-            'hsmibot-robot-telemetry': {('write', root + 'telemetry')}}
+                             for direction, topic in command} | {('read', root + 'emergency/events')},
+            'hsmibot-robot-telemetry': {('write', root + 'telemetry')},
+            'hsmibot-ai-fire': {('write', root + 'emergency/events')}}
 
 
 def static_check(root=ROOT):

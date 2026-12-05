@@ -6,7 +6,9 @@ The Broker now runs on the VPS beside the Backend, reachable only over Tailscale
 bind `100.118.254.28:8883`, TLS name `hsmibot-vps.tailefcec3.ts.net`, image
 `linux/amd64` digest `sha256:888af343…a8b4` from the same pinned 2.1.2-alpine index
 (`image-lock.json`, `evidence/registry-amd64-*.json`, `verify_image_pin.py`).
-Topics are `hsmibot/v2/...`; the three principals and ACL are unchanged in shape.
+Topics are `hsmibot/v2/...`; the fire alarm extension adds a fourth principal
+`hsmibot-ai-fire` with write access only to `emergency/events`. The Robot principal
+gets read access to that one topic. Existing command and telemetry grants stay scoped.
 Sections below that mention the Pi address, ARM64 or `/srv/hsmibot/c6-broker` on the
 Pi describe the earlier Pi deployment and its evidence.
 

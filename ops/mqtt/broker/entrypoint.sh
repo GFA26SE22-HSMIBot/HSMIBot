@@ -25,15 +25,16 @@ LC_ALL=C awk -F: '
       body !~ /[^A-Za-z0-9+\/]/ && substr(body,86,1) ~ /^[AQgw]$/;
   }
   NF!=2 {bad=1}
-  $1!="hsmibot-backend-active" && $1!="hsmibot-robot" && $1!="hsmibot-robot-telemetry" {bad=1}
+  index($0,sprintf("%c",0))>0 {bad=1}
+  $1!="hsmibot-backend-active" && $1!="hsmibot-robot" && $1!="hsmibot-robot-telemetry" && $1!="hsmibot-ai-fire" {bad=1}
   {
     count=split($2,fields,/\$/);
     if(count!=5 || fields[1]!="" || fields[2]!~/^7$/ || fields[3]!~/^210000$/ ||
       !b64_64(fields[4]) || !b64_64(fields[5])) bad=1;
   }
   seen[$1]++ || hashes[$2]++ {bad=1}
-  END {if(bad || NR!=3 || seen["hsmibot-backend-active"]!=1 || seen["hsmibot-robot"]!=1 ||
-    seen["hsmibot-robot-telemetry"]!=1) exit 1}
+  END {if(bad || NR!=4 || seen["hsmibot-backend-active"]!=1 || seen["hsmibot-robot"]!=1 ||
+    seen["hsmibot-robot-telemetry"]!=1 || seen["hsmibot-ai-fire"]!=1) exit 1}
 ' /run/broker/passwords || { echo 'C6_BROKER_CREDENTIALS_REFUSED' >&2; exit 2; }
 [ -r /run/broker/tls/server-chain.pem ] && [ -r /run/broker/tls/server.key ] &&
 [ -r /run/broker/tls/ca.pem ] && [ -w /mosquitto/data ] || {

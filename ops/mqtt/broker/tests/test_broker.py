@@ -251,7 +251,7 @@ class StaticTests(TestCase):
         source=(ROOT/'entrypoint.sh').read_text()
         self.assertLess(source.index('C6_BROKER_DISABLED'),source.index('exec /usr/sbin/mosquitto'))
         self.assertIn('1883:1883',source)
-        self.assertIn('NR!=3',source)
+        self.assertIn('NR!=4',source)
         self.assertIn('sha256sum -c',source)
         self.assertNotIn('chown',source)
         self.assertNotIn('docker ',source)
@@ -279,7 +279,7 @@ class ArtifactTests(TestCase):
         for name in ('localhost','mosquitto','broker.staging.example','thing.invalid','100.101.102.103','https://pi.ts.net','*.tail.ts.net','different.ts.net'):
             with self.subTest(name=name),self.assertRaises(ValueError):pf.network_settings(dict(self.env,C6_BROKER_TLS_NAME=name))
 
-    def test_exact_three_encoded_password_principals(self):
+    def test_exact_four_encoded_password_principals(self):
         for label,raw in valid_password_files().items():
             with self.subTest(label=label):self.assertEqual(pf.password_users(raw),pf.USERS)
 
