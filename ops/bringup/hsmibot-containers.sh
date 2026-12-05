@@ -54,13 +54,22 @@ create() {
     if [ -n "${HSMIBOT_MAX_LINEAR_SPEED:-}" ]; then
         SPEED=(-e "HSMIBOT_MAX_LINEAR_SPEED=$HSMIBOT_MAX_LINEAR_SPEED")
     fi
+    FIRE_ALARM=()
+    if [ -n "${HSMIBOT_FIRE_ALARM_ROBOT_ID:-}" ]; then
+        require /dev/snd/controlC2 /dev/snd/pcmC2D0p
+        FIRE_ALARM=(--group-add 29
+                    --device /dev/snd/controlC2:/dev/snd/controlC2
+                    --device /dev/snd/pcmC2D0p:/dev/snd/pcmC2D0p
+                    -e "HSMIBOT_FIRE_ALARM_ROBOT_ID=$HSMIBOT_FIRE_ALARM_ROBOT_ID"
+                    -e "HSMIBOT_FIRE_ALARM_DEVICE=plughw:CARD=MAX98357A")
+    fi
     if [ -d "$MODE_DIR" ]; then
         MODE=(-e "HSMIBOT_MODE_DIR=$MODE_DIR" -v "$MODE_DIR:$MODE_DIR")
         TELEMETRY_MODE=(-v "$MODE_DIR:$MODE_DIR:ro")
     fi
     docker rm "$GATEWAY" "$TELEMETRY" >/dev/null 2>&1 || true
 
-    docker create --name "$GATEWAY" "${HARDENED[@]}" --user 10001:10001 --workdir /home/ubuntu "${DDS[@]}" "${CONFIG_SYNC[@]}" "${SPEED[@]}" \
+    docker create --name "$GATEWAY" "${HARDENED[@]}" --user 10001:10001 --workdir /home/ubuntu "${DDS[@]}" "${CONFIG_SYNC[@]}" "${SPEED[@]}" "${FIRE_ALARM[@]}" \
         -e PYTHONPATH=/opt/full-src/robot_mqtt_gateway:/opt/full-src/robot_agent \
         -v "$FULL_DIR/gateway.full.json:/run/mqtt/gateway.full.json:ro" \
         -v "$FULL_DIR/robot-password:/run/mqtt/robot-password:ro" \
