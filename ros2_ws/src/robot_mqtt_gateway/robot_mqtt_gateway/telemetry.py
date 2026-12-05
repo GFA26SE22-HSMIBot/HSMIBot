@@ -29,6 +29,7 @@ NAVIGATION_FRESH_SECONDS = 1.0
 # Nav2 replans about once per second while a goal is active; an older plan is a finished or abandoned goal.
 PLAN_FRESH_SECONDS = 3.0
 ENVIRONMENT_FRESH_SECONDS = 5.0
+BATTERY_EMA_ALPHA = 0.1
 # The Gateway publishes its localization status every second; LocalizationGuard.MAX_AGE is 3 s.
 LOCALIZATION_FRESH_SECONDS = 3.0
 LOCALIZATION_STATUS = {
@@ -197,6 +198,7 @@ class TelemetryState:
         self.mode_status_path = mode_status_path
         self.pose = self.battery = self.navigation = self.plan = None
         self.sensor_battery = None
+        self.sensor_battery_filtered = None
         self.sensor_battery_seen = False
         self.environment_source = environment_source
         self.environment = None
@@ -277,6 +279,7 @@ class TelemetryState:
                     raise ValueError
                 self.environment = None
                 self.sensor_battery = None
+                self.sensor_battery_filtered = None
                 return
             required = {'available', 'mq2RawAdc', 'mq135RawAdc', 'temperatureC', 'humidityPct', 'uptimeMs'}
             optional = {'mq2', 'mq135', 'batteryMillivolts'}
@@ -306,11 +309,21 @@ class TelemetryState:
             self.environment = (sample, self.monotonic())
             if sensor_mv is not None:
                 self.sensor_battery_seen = True
-            self.sensor_battery = (sensor_mv, self.monotonic()) if sensor_mv is not None else None
+                now = self.monotonic()
+                if (self.sensor_battery is None or
+                        now - self.sensor_battery[1] > ENVIRONMENT_FRESH_SECONDS):
+                    self.sensor_battery_filtered = float(sensor_mv)
+                else:
+                    self.sensor_battery_filtered += BATTERY_EMA_ALPHA * (sensor_mv - self.sensor_battery_filtered)
+                self.sensor_battery = (round(self.sensor_battery_filtered), now)
+            else:
+                self.sensor_battery = None
+                self.sensor_battery_filtered = None
         except (TypeError, ValueError, json.JSONDecodeError):
             # A malformed or unavailable source must never preserve an older healthy sample.
             self.environment = None
             self.sensor_battery = None
+            self.sensor_battery_filtered = None
 
     def _fresh(self, item, limit):
         if item is None:

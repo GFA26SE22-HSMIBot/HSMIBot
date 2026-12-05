@@ -55,24 +55,24 @@ The source change must be flashed to the Arduino during a later attended hardwar
 offline implementation does not flash or access the device.
 
 The 0–25 V voltage module's `S` output connects to Mega A3 and its ground connects to Mega ground;
-the module input terminals connect across the robot battery. The firmware adds `battery_voltage_v`,
-`battery_millivolts`, and `battery_percent` to each Arduino JSON line. It assumes the module's 30 kΩ/7.5 kΩ divider
-(`S = battery voltage / 5`) and a 5.0 V ADC reference. Compare `battery_voltage_v` against a
-multimeter and adjust `ADC_REFERENCE_V` if the Mega rail differs from 5.0 V.
+the module input terminals connect across the robot battery. The firmware discards the first A3 ADC read
+after switching from A1, averages 20 reads, then emits `battery_adc_raw`, `battery_voltage_v`, and
+`battery_millivolts` in each Arduino JSON line. It assumes a 5:1 divider and a 5.0 V ADC reference.
+Compare both the module input and the Mega 5 V rail against a multimeter before adjusting
+`VOLTAGE_DIVIDER_RATIO`, `ADC_REFERENCE_V`, or `BATTERY_CALIBRATION_FACTOR`. The raw ADC field is for local
+calibration; it does not enter MQTT. Keep the highest possible battery or charger voltage below the
+module's 25 V input limit.
 
-`battery_percent = clamp((battery_voltage_v - BATTERY_EMPTY_V) /
-(BATTERY_FULL_V - BATTERY_EMPTY_V) * 100, 0, 100)` is a relative voltage indicator, not measured
-remaining capacity. Firmware defaults of 12.8 V empty and 16.8 V full are **only for a 4S Li-ion pack**;
-set both constants to the actual pack's under-load endpoints before flashing. A 4S4P pack still uses
-4S voltage endpoints because the parallel groups increase capacity, not voltage. A reading around 7 V
-cannot represent the entire normally operating 4S Li-ion pack; verify the A3 circuit with a multimeter.
-Keep the highest possible battery or charger voltage below the module's
-25 V input limit. The Pi monitor forwards `battery_millivolts` to the MQTT telemetry publisher.
-After its first valid A3 sample, the publisher uses fresh A3 voltage for `batteryMillivolts` and
-reports null during an A3 outage instead of reverting to the older board reading. The backend
-converts this voltage into `batteryVoltage`; its `batteryLevel` remains null until
-`MQTT_BATTERY_EMPTY_MILLIVOLTS` and `MQTT_BATTERY_FULL_MILLIVOLTS` are configured to verified pack
-endpoints. The Arduino `battery_percent` field remains available in serial JSON for local diagnostics.
+The Pi monitor forwards `battery_millivolts` to the MQTT publisher. After its first valid A3 sample,
+the publisher uses fresh A3 readings and reports null during an A3 outage instead of reverting to the
+older board reading. A 0.1 EMA reduces short display fluctuations and resets after missing or stale
+samples; it cannot correct an incorrectly calibrated voltage. The backend converts the voltage to
+`batteryVoltage`. It computes a relative `batteryLevel` from verified empty and full endpoints configured
+as `MQTT_BATTERY_EMPTY_MILLIVOLTS` and `MQTT_BATTERY_FULL_MILLIVOLTS`; until then it returns null.
+The firmware does not output a percentage because it has no verified battery endpoints. A 4S4P pack
+uses 4S voltage endpoints, but its chemistry and actual connection must be checked before setting them.
+The earlier approximately 7 V board reading and approximately 9 V A3 reading came from different
+measurement sources; neither alone establishes the true full-pack voltage.
 
 ## Configuration and live verification
 
