@@ -22,7 +22,7 @@ class FullMqttTransport(MqttTransport):
             self.SUBSCRIPTIONS = self.SUBSCRIPTIONS + ('EMERGENCY',)
 
     def on_message(self, client, userdata, msg):
-        if msg.topic == self.topics.get('EMERGENCY'):
+        if msg.topic == getattr(self, 'topics', {}).get('EMERGENCY'):
             try:
                 if self.connected and self.fire_alarm is not None:
                     self.fire_alarm.handle(bytes(msg.payload), qos=msg.qos, retained=msg.retain)
