@@ -54,6 +54,26 @@ After a failed DHT transaction the firmware now writes `null` instead of retaini
 The source change must be flashed to the Arduino during a later attended hardware maintenance window; this
 offline implementation does not flash or access the device.
 
+The 0–25 V voltage module's `S` output connects to Mega A3 and its ground connects to Mega ground;
+the module input terminals connect across the robot battery. The firmware adds `battery_voltage_v`,
+`battery_millivolts`, and `battery_percent` to each Arduino JSON line. It assumes the module's 30 kΩ/7.5 kΩ divider
+(`S = battery voltage / 5`) and a 5.0 V ADC reference. Compare `battery_voltage_v` against a
+multimeter and adjust `ADC_REFERENCE_V` if the Mega rail differs from 5.0 V.
+
+`battery_percent = clamp((battery_voltage_v - BATTERY_EMPTY_V) /
+(BATTERY_FULL_V - BATTERY_EMPTY_V) * 100, 0, 100)` is a relative voltage indicator, not measured
+remaining capacity. Firmware defaults of 12.8 V empty and 16.8 V full are **only for a 4S Li-ion pack**;
+set both constants to the actual pack's under-load endpoints before flashing. A 4S4P pack still uses
+4S voltage endpoints because the parallel groups increase capacity, not voltage. A reading around 7 V
+cannot represent the entire normally operating 4S Li-ion pack; verify the A3 circuit with a multimeter.
+Keep the highest possible battery or charger voltage below the module's
+25 V input limit. The Pi monitor forwards `battery_millivolts` to the MQTT telemetry publisher.
+After its first valid A3 sample, the publisher uses fresh A3 voltage for `batteryMillivolts` and
+reports null during an A3 outage instead of reverting to the older board reading. The backend
+converts this voltage into `batteryVoltage`; its `batteryLevel` remains null until
+`MQTT_BATTERY_EMPTY_MILLIVOLTS` and `MQTT_BATTERY_FULL_MILLIVOLTS` are configured to verified pack
+endpoints. The Arduino `battery_percent` field remains available in serial JSON for local diagnostics.
+
 ## Configuration and live verification
 
 Telemetry config accepts `environment_topic` (default `/environment/telemetry`); setting it to JSON `null`

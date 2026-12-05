@@ -184,6 +184,19 @@ class StateTests(unittest.TestCase):
                                            temperatureC=None, humidityPct=61.0))
         self.assertEqual(set(environment), {'ageMs', 'mq2RawAdc', 'mq135RawAdc', 'temperatureC', 'humidityPct'})
 
+    def test_a3_battery_overrides_board_and_expires_on_disconnect(self):
+        state = TelemetryState(monotonic=lambda: self.now, environment_source=True)
+        state.on_battery(7010)
+        state.on_environment(json.dumps(dict(available=True, mq2RawAdc=1, mq135RawAdc=2,
+                                             temperatureC=27.4, humidityPct=61.0,
+                                             uptimeMs=2000, batteryMillivolts=14800)))
+        self.assertEqual(state.snapshot('b' * 32, 7, 1800000000.25)['batteryMillivolts'], 14800)
+        self.assertNotIn('batteryMillivolts', state.snapshot('b' * 32, 7, 1800000000.25)['environment'])
+        self.now += ENVIRONMENT_FRESH_SECONDS + 0.01
+        self.assertIsNone(state.snapshot('b' * 32, 7, 1800000000.25)['batteryMillivolts'])
+        state.on_environment(json.dumps(dict(available=False)))
+        self.assertIsNone(state.snapshot('b' * 32, 7, 1800000000.25)['batteryMillivolts'])
+
     def test_environment_unavailable_invalid_and_stale_are_null(self):
         state = TelemetryState(monotonic=lambda: self.now, environment_source=True)
         valid = json.dumps(dict(available=True, mq2RawAdc=1, mq135RawAdc=2,

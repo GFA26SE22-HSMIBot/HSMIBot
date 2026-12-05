@@ -21,6 +21,18 @@ def test_parse_valid_environment_payload():
     assert sample.uptime_ms == 5000
 
 
+def test_parse_battery_voltage_from_a3():
+    sample = SerialEnvironmentAdapter.parse_payload({
+        "mq2_raw": 261,
+        "mq135_raw": 66,
+        "temperature_c": 29.4,
+        "humidity_pct": 61.0,
+        "battery_millivolts": 14800,
+        "uptime_ms": 5000,
+    })
+    assert sample.battery_millivolts == 14800
+
+
 def test_parse_accepts_null_dht_values():
     sample = SerialEnvironmentAdapter.parse_payload({
         "mq2_raw": 261,

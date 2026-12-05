@@ -115,7 +115,17 @@ class SerialEnvironmentAdapter(EnvironmentAdapter):
                 payload,
                 "uptime_ms",
             ),
+            battery_millivolts=SerialEnvironmentAdapter._nullable_battery(payload),
         )
+
+    @staticmethod
+    def _nullable_battery(payload: dict) -> Optional[int]:
+        value = payload.get("battery_millivolts")
+        if value is None:
+            return None
+        if type(value) is not int or not 0 < value <= 25000:
+            raise ValueError("Arduino battery_millivolts must be a 1..25000 integer or null")
+        return value
 
     def _ensure_serial(self):
         if self._serial is not None:

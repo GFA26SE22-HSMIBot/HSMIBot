@@ -29,7 +29,7 @@ ENVIRONMENT_TOPIC = "/environment/telemetry"
 ENVIRONMENT_FRESH_SECONDS = 5.0
 
 _REQUIRED = {"available", "mq2RawAdc", "mq135RawAdc", "temperatureC", "humidityPct", "uptimeMs"}
-_OPTIONAL = {"mq2", "mq135"}
+_OPTIONAL = {"mq2", "mq135", "batteryMillivolts"}
 _CALIBRATION = {
     READY, UNCALIBRATED, WARMING_UP, MISSING_HARDWARE_CONFIG, INVALID_ADC, OUT_OF_RANGE,
     CALIBRATED, INVALID, BELOW_RANGE,
@@ -62,6 +62,8 @@ def encode_sample(sample: EnvironmentSample | None) -> str:
             value["mq2"] = mq2
         if mq135 is not None:
             value["mq135"] = mq135
+        if sample.battery_millivolts is not None:
+            value["batteryMillivolts"] = sample.battery_millivolts
     return json.dumps(value, separators=(",", ":"), allow_nan=False)
 
 
@@ -149,6 +151,9 @@ def decode_sample(raw: str) -> EnvironmentSample | None:
             raise ValueError("invalid environment ADC")
     if type(value["uptimeMs"]) is not int or value["uptimeMs"] < 0:
         raise ValueError("invalid environment uptime")
+    battery = value.get("batteryMillivolts")
+    if battery is not None and (type(battery) is not int or not 0 < battery <= 25000):
+        raise ValueError("invalid environment battery voltage")
     for key, lower, upper in (("temperatureC", -50, 150), ("humidityPct", 0, 100)):
         item = value[key]
         if item is not None and (type(item) not in (int, float) or not math.isfinite(item)
@@ -161,6 +166,7 @@ def decode_sample(raw: str) -> EnvironmentSample | None:
         value["uptimeMs"],
         _decode_gas(value.get("mq2")),
         _decode_gas(value.get("mq135")),
+        battery,
     )
 
 
