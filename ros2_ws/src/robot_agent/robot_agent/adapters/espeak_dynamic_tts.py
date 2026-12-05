@@ -19,7 +19,12 @@ class EspeakDynamicTTSAdapter:
 
     def __init__(self, device=None, voice=None, runner=None):
         """Allow injection of the playback device and subprocess runner."""
-        self._device = device or os.environ.get("HSMIBOT_TTS_ALSA_DEVICE", "default")
+        # Pi has HDMI devices before the attached MAX98357A speaker in ALSA order.
+        # Pin the default by card name so successful playback is sent to the speaker,
+        # not silently to an unconnected HDMI output. Deployments may still override it.
+        self._device = device or os.environ.get(
+            "HSMIBOT_TTS_ALSA_DEVICE", "plughw:CARD=MAX98357A,DEV=0"
+        )
         self._voice = voice or os.environ.get("HSMIBOT_TTS_VOICE", "auto")
         if self._voice not in ("auto", "en", "vi"):
             raise ValueError("HSMIBOT_TTS_VOICE must be auto, en, or vi")

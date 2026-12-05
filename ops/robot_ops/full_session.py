@@ -282,7 +282,7 @@ def _failing(rows):
 # Capabilities that are genuinely DEGRADED when they fail but are not motion gates: they touch no
 # Nav2 lifecycle node, localization, motor watchdog, execution lease, geofence or command
 # authorization. Only add a name here when losing it cannot make motion less safe.
-MOTION_NEUTRAL_EXTRA = ('environment', 'media_capture')
+MOTION_NEUTRAL_EXTRA = ('camera', 'vision', 'effects', 'environment', 'media_capture', 'telemetry')
 
 
 def capture_health(runtime, managed):
@@ -368,11 +368,14 @@ def motion_ready(result):
         return True
     if result['state'] != 'DEGRADED':
         return False
-    # DEGRADED already proves: no conflict, a managed session, no core failure, no UNKNOWN row.
-    # The state chain stops at 'extra', so the motion and backend groups are still unchecked here.
+    # DEGRADED proves no conflict and no core failure. Optional capability rows may be FAIL or
+    # UNKNOWN without blocking navigation; motion and backend gates are still checked below.
     if result['failing']['motion'] or result['failing']['backend']:
         return False
-    return not [name for name in result['failing']['extra'] if name not in MOTION_NEUTRAL_EXTRA]
+    blocking_extra = [name for name in result['failing']['extra'] if name not in MOTION_NEUTRAL_EXTRA]
+    blocking_unknown = [r['name'] for r in result['rows'] if r['status'] == 'UNKNOWN' and
+                        (r['group'] != 'extra' or r['name'] not in MOTION_NEUTRAL_EXTRA)]
+    return not blocking_extra and not blocking_unknown
 
 
 def readiness(result):
@@ -585,6 +588,8 @@ def evaluate(obs, phase='full'):
             '; endpoint mismatch: ' + ', '.join(foreign) if foreign else '; exact endpoint ownership'))
     failing = _failing(rows)
     unknown = [r['name'] for r in rows if r['status'] == 'UNKNOWN']
+    blocking_unknown = [r['name'] for r in rows if r['status'] == 'UNKNOWN' and
+                        (r['group'] != 'extra' or r['name'] not in MOTION_NEUTRAL_EXTRA)]
     statuses = {r['name']: r['status'] for r in rows}
     navigation_subsystem = bool(
         not conflicts and session is not None and runtime is not None and
@@ -603,8 +608,11 @@ def evaluate(obs, phase='full'):
         state = 'UNVERIFIED'
     elif failing['core']:
         state = 'FAILED'
-    elif unknown:
+    elif blocking_unknown:
         state = 'UNVERIFIED'
+    elif (any(name not in MOTION_NEUTRAL_EXTRA for name in failing['extra']) or
+          any(name in MOTION_NEUTRAL_EXTRA for name in unknown)):
+        state = 'DEGRADED'
     elif failing['extra']:
         state = 'DEGRADED'
     elif phase == 'local' or failing['backend']:
@@ -1304,8 +1312,10 @@ class FullSession:
                 raise Failed('LAUNCH_EXITED')
             if names.get('singletons', {}).get('status') == 'FAIL':
                 raise Failed('SINGLETON_VIOLATION: ' + names['singletons']['detail'])
-            if result['state'] == 'LOCAL_READY':
-                self.say('LOCAL_READY: sensors, Nav2, RRC Lite watchdog, READY_IDLE bridge, camera, vision, effects')
+            if result['state'] in ('LOCAL_READY', 'DEGRADED') and not result['failing']['core'] and not core_unverified(result):
+                self.say(('DEGRADED' if result['state'] == 'DEGRADED' else 'LOCAL_READY') +
+                         ': navigation core and motor path ready; optional camera/vision/effects/telemetry '
+                         'do not delay Mission readiness')
                 return result
             if self.clock() >= deadline:
                 if result['state'] == 'DEGRADED':
