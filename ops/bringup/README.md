@@ -111,6 +111,11 @@ Both containers are recreated from the image named by `HSMIBOT_GATEWAY_IMAGE` in
 `/etc/hsmibot-full/bringup.env`. They are `restart no`, and `create` refuses while they run, so
 the session must be down first.
 
+For the local fire siren, set `HSMIBOT_FIRE_ALARM_ROBOT_ID` to the numeric Robot ID and use an
+image containing `alsa-utils` (for example `hsmibot-robot-mqtt-gateway:fire-alarm`). The Gateway
+then gets the MAX98357A playback devices and plays its packaged WAV when a valid AI fire event
+arrives. The telemetry container does not receive sound devices.
+
 ```bash
 robot-down                                           # stops the units and both containers
 sudo sed -i 's#^HSMIBOT_GATEWAY_IMAGE=.*#HSMIBOT_GATEWAY_IMAGE=<new image tag>#' /etc/hsmibot-full/bringup.env
