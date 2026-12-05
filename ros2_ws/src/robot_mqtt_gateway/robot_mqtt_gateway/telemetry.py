@@ -196,6 +196,8 @@ class TelemetryState:
         self.monotonic = monotonic
         self.mode_status_path = mode_status_path
         self.pose = self.battery = self.navigation = self.plan = None
+        self.sensor_battery = None
+        self.sensor_battery_seen = False
         self.environment_source = environment_source
         self.environment = None
         self.localization_source = localization_source
@@ -274,9 +276,10 @@ class TelemetryState:
                 if set(value) != {'available'}:
                     raise ValueError
                 self.environment = None
+                self.sensor_battery = None
                 return
             required = {'available', 'mq2RawAdc', 'mq135RawAdc', 'temperatureC', 'humidityPct', 'uptimeMs'}
-            optional = {'mq2', 'mq135'}
+            optional = {'mq2', 'mq135', 'batteryMillivolts'}
             keys = set(value)
             if not required.issubset(keys) or not keys.issubset(required | optional):
                 raise ValueError
@@ -285,6 +288,9 @@ class TelemetryState:
                 if item is not None and (type(item) is not int or not 0 <= item <= 65535):
                     raise ValueError
             if type(value['uptimeMs']) is not int or value['uptimeMs'] < 0:
+                raise ValueError
+            sensor_mv = value.get('batteryMillivolts')
+            if sensor_mv is not None and (type(sensor_mv) is not int or not 0 < sensor_mv <= 25000):
                 raise ValueError
             for key, lower, upper in (('temperatureC', -50, 150), ('humidityPct', 0, 100)):
                 item = value[key]
@@ -298,9 +304,13 @@ class TelemetryState:
                 if gas_key in value:
                     sample[gas_key] = _validate_gas_estimate(value[gas_key])
             self.environment = (sample, self.monotonic())
+            if sensor_mv is not None:
+                self.sensor_battery_seen = True
+            self.sensor_battery = (sensor_mv, self.monotonic()) if sensor_mv is not None else None
         except (TypeError, ValueError, json.JSONDecodeError):
             # A malformed or unavailable source must never preserve an older healthy sample.
             self.environment = None
+            self.sensor_battery = None
 
     def _fresh(self, item, limit):
         if item is None:
@@ -311,6 +321,9 @@ class TelemetryState:
     def snapshot(self, boot_id, sequence, wall):
         pose, age = self._fresh(self.pose, POSE_FRESH_SECONDS)
         battery, _ = self._fresh(self.battery, BATTERY_FRESH_SECONDS)
+        sensor_battery, _ = self._fresh(self.sensor_battery, ENVIRONMENT_FRESH_SECONDS)
+        if self.sensor_battery_seen:
+            battery = sensor_battery
         navigation, _ = self._fresh(self.navigation, NAVIGATION_FRESH_SECONDS)
         if pose is not None:
             pose = dict(pose, ageMs=int(age * 1000))

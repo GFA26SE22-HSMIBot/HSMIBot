@@ -26,6 +26,11 @@ def test_topic_round_trip_and_per_sensor_null():
     assert decode_sample(encode_sample(None)) is None
 
 
+def test_topic_round_trip_battery_voltage():
+    original = EnvironmentSample(213, 198, 27.4, 61.0, 2000, battery_millivolts=14800)
+    assert decode_sample(encode_sample(original)) == original
+
+
 def test_depth_one_buffer_drops_oldest_and_returns_latest():
     buffer = LatestEnvironmentBuffer()
     buffer.update(encode_sample(EnvironmentSample(1, 2, 3.0, 4.0, 1)))
