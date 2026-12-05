@@ -46,11 +46,19 @@ def run(config, authority):
     def terminate(_signum, _frame):
         raise KeyboardInterrupt
     previous = signal.signal(signal.SIGTERM, terminate)
-    journal = transport = node = adapter = ros = engine = sync = None
+    journal = transport = node = adapter = ros = engine = sync = fire_alarm = None
     try:
         journal = Journal(config)  # Same namespace/journal as C8; prevents ID replay.
         from robot_mqtt_gateway.sim_runtime import maybe_loopback, maybe_seed_snapshot
-        transport = maybe_loopback(config) or FullMqttTransport(config)
+        if os.getenv('HSMIBOT_FIRE_ALARM_ROBOT_ID'):
+            from robot_mqtt_gateway.fire_alarm import FireAlarmController
+            from pathlib import Path
+            sound = os.getenv('HSMIBOT_FIRE_ALARM_WAV') or str(
+                Path(__file__).parent / 'resources' / 'fire_alarm.wav')
+            fire_alarm = FireAlarmController(
+                os.environ['HSMIBOT_FIRE_ALARM_ROBOT_ID'], sound,
+                device=os.getenv('HSMIBOT_FIRE_ALARM_DEVICE', 'default'))
+        transport = maybe_loopback(config) or FullMqttTransport(config, fire_alarm=fire_alarm)
         rclpy.init(args=[])
         signal.signal(signal.SIGTERM, terminate)
         from robot_mqtt_gateway.full_ros import execution_mode
@@ -118,6 +126,8 @@ def run(config, authority):
             callbacks.append(adapter.close)
         if transport is not None:
             callbacks.append(transport.close)
+        if fire_alarm is not None:
+            callbacks.append(fire_alarm.shutdown)
         if node is not None:
             callbacks.append(node.destroy_node)
         callbacks.append(lambda: rclpy.shutdown() if rclpy.ok() else None)

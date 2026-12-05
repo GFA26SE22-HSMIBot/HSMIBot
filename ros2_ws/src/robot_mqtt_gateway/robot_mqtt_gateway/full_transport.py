@@ -2,6 +2,7 @@
 
 import time
 import queue
+import logging
 
 from robot_mqtt_gateway import full_protocol
 from robot_mqtt_gateway.mqtt_transport import MqttTransport
@@ -10,13 +11,27 @@ from robot_mqtt_gateway.mqtt_transport import MqttTransport
 class FullMqttTransport(MqttTransport):
     SUBSCRIPTIONS = ('COMMAND', 'RESULT_ACK', 'CANCEL', 'TELEOP', 'CONFIG_SYNC', 'OPERATION')
 
-    def __init__(self, config, mqtt=None):
+    def __init__(self, config, mqtt=None, fire_alarm=None):
         super().__init__(config, mqtt)
         self.topics = full_protocol.topics(config.topic_prefix)
         self.config_topic = self.topics['CONFIG_SYNC']
         self.config_events = queue.Queue(maxsize=8)
+        self.fire_alarm = fire_alarm
+        if fire_alarm is not None:
+            self.topics['EMERGENCY'] = config.topic_prefix + '/emergency/events'
+            self.SUBSCRIPTIONS = self.SUBSCRIPTIONS + ('EMERGENCY',)
 
     def on_message(self, client, userdata, msg):
+        if msg.topic == getattr(self, 'topics', {}).get('EMERGENCY'):
+            try:
+                if self.connected and self.fire_alarm is not None:
+                    self.fire_alarm.handle(bytes(msg.payload), qos=msg.qos, retained=msg.retain)
+            except Exception:
+                logging.getLogger(__name__).exception('Emergency fire event handling failed')
+            finally:
+                if msg.qos == 1:
+                    client.ack(msg.mid, msg.qos)
+            return
         if msg.topic != getattr(self, 'config_topic', None):
             return super().on_message(client, userdata, msg)
         # A notification is only a hint. HTTP recovery authenticates the persisted manual request.
