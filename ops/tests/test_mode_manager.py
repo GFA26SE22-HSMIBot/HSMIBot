@@ -219,6 +219,19 @@ class RequestValidationTests(ModeManagerCase):
         self.assertEqual(self.status()['lastRequestId'], request_id)
         self.assertEqual(self.manager.mode, 'MAPPING')
 
+    def test_restart_gateway_restarts_only_the_gateway_container(self):
+        self.activate()
+        request_id = self.request('RESTART_GATEWAY')
+        self.manager.tick()
+        self.assertEqual(self.status()['lastResult'], 'GATEWAY_RESTART_REQUESTED')
+        self.assertEqual(self.status()['lastRequestId'], request_id)
+        self.assertEqual(self.manager.mode, 'NAVIGATION')
+        self.assertEqual(self.launch, (7, FULL))
+        restarted = [call for call in self.calls if call[-1:] == ['restart-gateway']]
+        self.assertEqual(len(restarted), 1)
+        self.assertTrue(restarted[0][0].endswith('hsmibot-containers.sh'))
+        self.assertFalse(any('hsmibot-stop-launch.sh' in part for call in self.calls for part in call))
+
     def test_malformed_unknown_and_path_like_requests_are_rejected(self):
         cases = [dict(operation='REBOOT'), dict(operation='SHELL', params={'cmd': 'rm -rf /'}),
                  dict(operation='SAVE_MAP', params={'name': '../../etc/passwd'}),

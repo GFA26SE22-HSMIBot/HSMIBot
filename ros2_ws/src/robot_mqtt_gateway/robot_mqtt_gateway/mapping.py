@@ -453,6 +453,9 @@ class MappingSupport:
             if status['previousMap'] is None:
                 raise Rejected('NO_PREVIOUS_MAP')
             code = 'MAP_ROLLBACK_REQUESTED'
+        elif operation == 'RESTART_GATEWAY':
+            # Idle check is the caller's. The host restarts only the gateway container.
+            code = 'GATEWAY_RESTART_REQUESTED'
         else:
             raise Rejected('INVALID_OPERATION')
         self.enqueue(operation, dict(params), request_id)
