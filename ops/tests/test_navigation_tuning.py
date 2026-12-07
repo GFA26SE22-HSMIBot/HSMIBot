@@ -122,7 +122,7 @@ class DefaultConfigurationTests(unittest.TestCase):
         self.assertEqual((stop['action_type'], slow['action_type']), ('stop', 'slowdown'))
         self.assertTrue(stop['enabled'])
         self.assertTrue(slow['enabled'])
-        self.assertEqual(slow['slowdown_ratio'], 0.4)
+        self.assertEqual(slow['slowdown_ratio'], 0.75)
         for zone, (x, y) in ((stop, (0.20, 0.175)), (slow, (0.40, 0.30))):
             self.assertEqual(zone['points'], [x, y, x, -y, -x, -y, -x, y])
         self.assertEqual(monitor['scan']['topic'], '/scan_raw')

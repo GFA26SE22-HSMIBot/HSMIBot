@@ -99,7 +99,7 @@ class FullNavigationLaunchTests(unittest.TestCase):
             zone = params[name]
             self.assertEqual(zone['max_points'], 0)  # Humble triggers at points_inside > max_points.
             self.assertEqual(zone['points'], [x, y, x, -y, -x, -y, -x, y])
-        self.assertEqual(params['slowdown_zone']['slowdown_ratio'], 0.4)
+        self.assertEqual(params['slowdown_zone']['slowdown_ratio'], 0.75)
 
     def test_zone_contract_stops_and_scales_holonomic_xy_and_yaw(self):
         params = yaml.safe_load((NAV / 'config/nav2_params.yaml').read_bytes())['collision_monitor']['ros__parameters']
