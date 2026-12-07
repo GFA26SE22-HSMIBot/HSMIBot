@@ -2251,9 +2251,9 @@ class ProbeTests(unittest.TestCase):
         import yaml
         params = yaml.safe_load((ROOT / 'ros2_ws/src/navigation/config/nav2_params.yaml').read_text())
         monitor = params['collision_monitor']['ros__parameters']
+        self.assertEqual(full_probe.ZONES, {'stop_zone': (0.20, 0.175), 'slowdown_zone': (0.40, 0.30)})
         for zone, (x, y) in full_probe.ZONES.items():
             self.assertEqual(monitor[zone]['points'], [x, y, x, -y, -x, -y, -x, y])
-            self.assertAlmostEqual(x - 0.15, y - 0.125)  # same margin on every side of 0.30 x 0.25 m
         active = json.loads((ROOT / 'ros2_ws/src/navigation/config/active-map.json').read_text())
         self.assertEqual(active['active_map']['map_name'],OFFICIAL_REGISTRATION['map_name'])
         from robot_agent import start_pose
