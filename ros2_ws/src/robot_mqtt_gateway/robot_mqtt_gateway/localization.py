@@ -71,6 +71,7 @@ class LocalizationGuard:
         self.state = LocalizationState()
         self.config, self.fingerprint = 'START_POSE_UNCONFIGURED', None
         self.lifecycle_checked = self.scan_received = float('-inf')
+        self.lifecycle_requested = float('-inf')
         self.active = self.pose_seen = False
         self.pose_owner = None
         self.last_pose = None
@@ -141,6 +142,9 @@ class LocalizationGuard:
         self.pose_seen = self._pose_valid(msg, owner)
 
     def _lifecycle(self, future):
+        # Dropped requests must not revive ACTIVE after _poll already failed closed.
+        if future is not self.future:
+            return
         try:
             self.active = future.result().current_state.id == 3
         except Exception:
@@ -151,17 +155,27 @@ class LocalizationGuard:
 
     def _poll(self):
         try:
-            if self.future is not None and not self.future.done():
-                # A stuck lifecycle service cannot retain last session's ACTIVE.
-                if self.clock() - self.lifecycle_checked > MAX_AGE:
+            in_flight = self.future is not None and not self.future.done()
+            if in_flight and self.clock() - self.lifecycle_requested <= MAX_AGE:
+                # Still waiting on a timely answer; never keep a prior ACTIVE forever if the
+                # service hangs, but do not open a second overlapping GetState either.
+                pass
+            elif self.client.service_is_ready():
+                if in_flight:
+                    # LIVE: a hung /amcl/get_state left future.done() false, so the old branch
+                    # cleared ACTIVE once then never issued another call — FE saw AMCL_INACTIVE
+                    # and CONFIRM_LOCALIZATION returned LOCALIZATION_EVIDENCE_MISSING until a
+                    # Gateway relaunch. Abandon the stuck request and poll again.
                     self.active = False
                     self._reset()
-            elif self.client.service_is_ready():
+                    self.future = None
                 self.future = self.client.call_async(self.GetState.Request())
+                self.lifecycle_requested = self.clock()
                 self.future.add_done_callback(self._lifecycle)
             else:
                 self.active = False
                 self._reset()
+                self.future = None
             self.ready()
         except Exception:
             self._reset()
