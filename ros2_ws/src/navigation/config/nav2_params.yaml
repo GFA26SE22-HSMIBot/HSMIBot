@@ -58,7 +58,11 @@ bt_navigator:
     global_frame: map
     robot_base_frame: base_footprint
     odom_topic: /odom
-    bt_loop_duration: 10
+    # The controller runs at 10 Hz; a 100 Hz BT loop adds CPU load without
+    # improving command cadence and was overrunning under Pi load, coinciding
+    # with stale LiDAR stamps. Keep the BT responsive at 20 Hz while leaving
+    # ScanSafety and Collision Monitor freshness limits unchanged.
+    bt_loop_duration: 50
     default_server_timeout: 20
     #enable_groot_monitoring: True
     #groot_zmq_publisher_port: 1666
