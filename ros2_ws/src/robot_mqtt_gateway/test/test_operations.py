@@ -577,6 +577,86 @@ class GuardConfirmTests(unittest.TestCase):
         self.assertFalse(state.ready())
 
 
+class GuardLifecyclePollTests(unittest.TestCase):
+    """ROS-free coverage of the /amcl/get_state poll; hung futures must not brick AMCL_ACTIVE."""
+
+    def setUp(self):
+        self.now = 10.0
+        self.published = []
+        self.guard = LocalizationGuard.__new__(LocalizationGuard)
+        self.guard.state = LocalizationState()
+        self.guard.config = 'START_POSE_CONFIGURED'
+        self.guard.fingerprint = 'fp'
+        self.guard.clock = lambda: self.now
+        self.guard.lifecycle_checked = self.now
+        self.guard.lifecycle_requested = self.now
+        self.guard.active = True
+        self.guard.pose_seen = False
+        self.guard.pose_owner = None
+        self.guard.last_pose = None
+        self.guard.scan_stamp = None
+        self.guard.last_scan = None
+        self.guard.scan_received = float('-inf')
+        self.guard.future = None
+        self.guard.GetState = SimpleNamespace(Request=lambda: 'get_state')
+        self.guard.client = Mock()
+        self.guard.client.service_is_ready.return_value = True
+        self.guard.string_type = lambda data: SimpleNamespace(data=data)
+        self.guard.publisher = SimpleNamespace(publish=lambda msg: self.published.append(msg.data))
+        self.guard.ready = Mock(return_value=False)
+        self.guard._reset = Mock()
+
+    def test_stuck_get_state_is_abandoned_and_repolled(self):
+        stuck = Mock()
+        stuck.done.return_value = False
+        replacement = Mock()
+        replacement.done.return_value = False
+        self.guard.future = stuck
+        self.guard.lifecycle_requested = self.now - 3.1  # past MAX_AGE
+        self.guard.client.call_async.return_value = replacement
+
+        self.guard._poll()
+
+        self.assertFalse(self.guard.active)
+        self.guard._reset.assert_called()
+        self.guard.client.call_async.assert_called_once()
+        self.assertIs(self.guard.future, replacement)
+        self.assertEqual(self.guard.lifecycle_requested, self.now)
+        replacement.add_done_callback.assert_called_once_with(self.guard._lifecycle)
+        # Late answer from the abandoned request must not revive ACTIVE.
+        checked = self.guard.lifecycle_checked
+        self.guard.active = False
+        self.guard._lifecycle(stuck)
+        self.assertFalse(self.guard.active)
+        self.assertEqual(self.guard.lifecycle_checked, checked)
+
+    def test_timely_in_flight_get_state_is_not_replaced(self):
+        pending = Mock()
+        pending.done.return_value = False
+        self.guard.future = pending
+        self.guard.lifecycle_requested = self.now - 1.0
+
+        self.guard._poll()
+
+        self.guard.client.call_async.assert_not_called()
+        self.assertTrue(self.guard.active)
+        self.guard._reset.assert_not_called()
+        self.assertIs(self.guard.future, pending)
+
+    def test_current_future_callback_updates_active(self):
+        future = Mock()
+        future.result.return_value = SimpleNamespace(current_state=SimpleNamespace(id=3))
+        self.guard.future = future
+        self.guard.active = False
+        self.guard.lifecycle_checked = 0.0
+
+        self.guard._lifecycle(future)
+
+        self.assertTrue(self.guard.active)
+        self.assertEqual(self.guard.lifecycle_checked, self.now)
+        self.guard._reset.assert_not_called()
+
+
 class TelemetryLocalizationTests(unittest.TestCase):
     def setUp(self):
         self.now = 100.0
