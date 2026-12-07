@@ -6,9 +6,9 @@ import math
 class ScanSafety:
     """Require a recent, stamped, usable scan before FULL motion is admitted."""
 
-    # LiDAR ~6.8 Hz: allow almost three frames so Nav2 recovery under CPU load (BT tick
-    # overrun) does not latch SCAN_STAMP_STALE at ~0.37–0.38 s and kill the mission.
-    SOURCE_TIMEOUT = 0.43
+    # LiDAR ~6.8 Hz: allow ~four frames so brief BT/CPU hiccups (previously latching at
+    # 0.432 s with a 0.43 s budget) do not kill the mission on a single late stamp.
+    SOURCE_TIMEOUT = 0.60
     FUTURE_TOLERANCE = 0.10
 
     def __init__(self):

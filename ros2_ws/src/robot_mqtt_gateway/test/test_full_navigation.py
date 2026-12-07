@@ -377,14 +377,14 @@ class BridgeDiagnosticTests(unittest.TestCase):
 
     def test_scan_diagnostics_include_receive_and_source_stamp_age(self):
         scan = ScanSafety()
-        scan.observe(self.scan(stamp=99.56), 10.0)
+        scan.observe(self.scan(stamp=99.35), 10.0)
         self.assertEqual(scan.unready_reason(10.0, 100.0),
-                         'SCAN_STAMP_STALE age=0.440s limit=0.430s')
+                         'SCAN_STAMP_STALE age=0.650s limit=0.600s')
         scan.observe(self.scan(stamp=100.2), 10.0)
         self.assertTrue(scan.unready_reason(10.0, 100.0).startswith('SCAN_STAMP_FUTURE'))
         scan.observe(self.scan(), 10.0)
-        self.assertEqual(scan.unready_reason(10.431, 100.0),
-                         'SCAN_RECEIVE_STALE age=0.431s limit=0.430s')
+        self.assertEqual(scan.unready_reason(10.61, 100.0),
+                         'SCAN_RECEIVE_STALE age=0.610s limit=0.600s')
 
     def test_topic_owner_and_tf_failures_are_distinguished(self):
         node, scan, tf = self.ready_inputs()

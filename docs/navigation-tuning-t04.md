@@ -76,7 +76,7 @@ limit is taken against.
   footprint, circumradius 0.2234 m), inflation 0.225 m. On map `home_20261111_mvp` the cells ≥ the threshold from a
   wall/unknown rose from 30.0 % to 43.9 % of the free cells (5 cm grid).
 - 2026-11-23 (prefer open paths + SCAN_STALE): inflation 0.28 m / scale 1.8, stop ±0.20 × ±0.175 m,
-  progress allowance 25 s, ScanSafety/collision `source_timeout` 0.43 s, BT recovery clear-local → BackUp
+  progress allowance 25 s, ScanSafety/collision `source_timeout` 0.60 s (~four LiDAR frames), BT recovery clear-local → BackUp
   **without Spin** (spin under load latched `SCAN_STAMP_STALE` and killed missions). Navfn prefers open
   corridors even when longer; no global costmap clear.
 - Upper side: the previous 0.28 m / 4.0 inflated the whole width of a ~0.56 m opening, so the planner/DWB avoided or
