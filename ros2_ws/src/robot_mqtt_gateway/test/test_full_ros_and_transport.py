@@ -79,10 +79,10 @@ class ScanSafetyTests(unittest.TestCase):
         guard = ScanSafety()
         self.assertTrue(guard.observe(self.scan(), 10.0))
         self.assertTrue(guard.fresh(10.2, 100.0))
-        self.assertTrue(guard.fresh(10.351, 100.0))  # still inside ~3-frame budget
-        self.assertFalse(guard.fresh(10.431, 100.0))
-        self.assertGreater(guard.SOURCE_TIMEOUT, 2 / 6.8)
-        self.assertLess(guard.SOURCE_TIMEOUT, 3 / 6.8)
+        self.assertTrue(guard.fresh(10.55, 100.0))  # still inside ~four-frame budget
+        self.assertFalse(guard.fresh(10.61, 100.0))
+        self.assertGreater(guard.SOURCE_TIMEOUT, 3 / 6.8)
+        self.assertLess(guard.SOURCE_TIMEOUT, 5 / 6.8)
 
     def test_stale_future_or_malformed_scan_cannot_retain_prior_evidence(self):
         guard = ScanSafety()

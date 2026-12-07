@@ -331,9 +331,9 @@ collision_monitor:
     cmd_vel_in_topic: "/full/cmd_vel_smoothed"
     cmd_vel_out_topic: "/full/cmd_vel_safe"
     transform_tolerance: 0.2
-    # LiDAR ~6.8 Hz: match ScanSafety.SOURCE_TIMEOUT (almost three frames) so recovery load
+    # LiDAR ~6.8 Hz: match ScanSafety.SOURCE_TIMEOUT (~four frames) so recovery load
     # does not ignore scan then fight the motor bridge latch.
-    source_timeout: 0.43
+    source_timeout: 0.60
     base_shift_correction: True
     stop_pub_timeout: 1.0
     polygons: ["stop_zone", "slowdown_zone"]
