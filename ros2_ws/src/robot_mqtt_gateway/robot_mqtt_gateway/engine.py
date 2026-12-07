@@ -105,11 +105,14 @@ class Engine:
         self.clock_origin = (clock(), monotonic())
         # Receipt without result is ambiguous even if the last process crashed
         # before ROS publication. Availability is sacrificed to prevent replay.
+        # MOVE_TO_POINT / other unbounded work must still STEP_RESULT after restart:
+        # silent REVIEW leaves Backend Mission RUNNING with the robot stopped.
         for row in journal.rows('RECEIVED', 'IN_FLIGHT'):
-            if self.now() < Decimal(row['deadline']):
-                self.failure(row, 'GATEWAY_RESTART_EXECUTION_UNCERTAIN')
-            else:
+            command = json.loads(row['command'])
+            if self.execution_bounded(command) and self.now() >= Decimal(row['deadline']):
                 journal.mark(row['id'], 'REVIEW')
+            else:
+                self.failure(row, 'GATEWAY_RESTART_EXECUTION_UNCERTAIN')
 
     def now(self):
         return Decimal(str(self.clock()))

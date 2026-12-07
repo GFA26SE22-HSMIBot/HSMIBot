@@ -610,6 +610,25 @@ class FullRosTests(unittest.TestCase):
         self.ros.configuration.world_model = object()
         self.ros.renew('step', 2)
         self.assertEqual(json.loads(self.ros.lease.publish.call_args.args[0].data), {})
+        result = self.ros.poll()
+        self.assertEqual((result['status'], result['error']),
+                         ('FAILED', 'PATROL_NAVIGATION_NOT_READY'))
+        self.assertIsNone(self.ros.active)
+        self.assertTrue(self.ros.faulted)
+
+    def test_losing_readiness_while_driving_reports_move_failure(self):
+        """renew() must not abandon MOVE_TO_POINT without a STEP_RESULT (journal would stay IN_FLIGHT)."""
+        self.ros.active = dict(workflow_id='mission', step_id='step', type='NAVIGATE', params={})
+        self.ros.admitted_model = self.ros.configuration.world_model
+        self.adapter.has_active_goal.return_value = True
+        self.localization.ready.return_value = False
+        self.ros.renew('step', 2)
+        self.assertEqual(json.loads(self.ros.lease.publish.call_args.args[0].data), {})
+        result = self.ros.poll()
+        self.assertEqual((result['status'], result['error']),
+                         ('FAILED', 'PATROL_NAVIGATION_NOT_READY'))
+        self.assertIsNone(self.ros.active)
+        self.assertIsNone(self.ros.poll())
 
     def real_motor_chain(self):
         """The actual gate, chassis conversion and RRC watchdog behind the Gateway's motor lease."""
