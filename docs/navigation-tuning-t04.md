@@ -23,11 +23,11 @@ The FULL chain is `controller_server`/`behavior_server`/Gateway Teleop → `/ful
 
 | Layer | Parameter | Linear (m/s) | Angular (rad/s) | Notes |
 | --- | --- | --- | --- | --- |
-| MQTT MOVE_TO_POINT contract | `input.max_speed` | (0, 0.20], Gateway default 0.20, Backend default 0.10 | — | Published per goal as an **absolute** Nav2 `SpeedLimit` on `/full/speed_limit` (`percentage=false`) |
+| MQTT MOVE_TO_POINT contract | `input.max_speed` | (0, 0.20], Gateway default 0.20, Backend default 0.20 | — | Published per goal as an **absolute** Nav2 `SpeedLimit` on `/full/speed_limit` (`percentage=false`) |
 | MQTT PATROL_ZONE contract | `input.max_speed` | ≤ 0.20 | — | Same per-leg SpeedLimit |
-| DWB `FollowPath` | `max_vel_x` / `max_speed_xy` | 0.20 / 0.20 (`max_vel_y` 0) | `max_vel_theta` 0.65 | `nav2_controller_dwb.yaml` |
+| DWB `FollowPath` | `max_vel_x` / `max_speed_xy` | 0.20 / 0.20 (`max_vel_y` 0) | `max_vel_theta` 0.5 | `nav2_controller_dwb.yaml` |
 | DWB `FollowPath` floor | `min_speed_xy` / `min_speed_theta` | 0.05 | 0.2 | A sample is rejected only when under both (motor deadband, section 7) |
-| behavior_server | `max_rotational_vel` | — | 0.65 | spin/backup recoveries |
+| behavior_server | `max_rotational_vel` | — | 0.5 | spin/backup recoveries |
 | velocity_smoother | `max_velocity` / `min_velocity` | ±0.50 | ±0.50 | Mechanical ceiling, `max_accel` 2.5 / 3.2 |
 | collision_monitor stop zone | `stop_zone` polygon | 0 inside | 0 inside | 0.05 m beyond each footprint edge (±0.20 × ±0.175 m), `max_points: 0` |
 | collision_monitor slowdown zone | `slowdown_ratio` 0.4 | ×0.4 inside (0.08 at 0.20) | ×0.4 | **enabled**; 0.33 m beyond each edge (±0.48 × ±0.455 m) |
@@ -37,9 +37,9 @@ The FULL chain is `controller_server`/`behavior_server`/Gateway Teleop → `/ful
 | MotorWatchdog | `timeout` 0.35 s, wheel value \|v\| ≤ 2.0 | — | — | Zeroes all four motors when commands stop |
 
 **Effective limit today:** Missions 0.20 m/s linear (the minimum of the MQTT `max_speed`, DWB 0.20 and the bridge
-0.20), usually 0.10 m/s because the Backend default is 0.10; 0.08 m/s inside the slowdown zone; 0 inside the stop
-zone. Mission angular 0.65 rad/s everywhere (raised 30% from 0.5 for in-place turns; `full_protocol.NAV_MAX_ANGULAR_SPEED`
-and the Backend's restricted angular limit follow it). Teleop 0.20 m/s / 0.5 rad/s.
+0.20); SPEED zones 0.15 m/s linear; 0.08 m/s inside the collision-monitor slowdown zone; 0 inside the stop
+zone. Mission angular 0.5 rad/s everywhere (`full_protocol.NAV_MAX_ANGULAR_SPEED` and the Backend normal/
+restricted angular limits). Teleop 0.20 m/s / 0.5 rad/s.
 
 Consequence for the 0.30 m/s profile: because each goal's `max_speed` (≤ 0.20 by contract) is applied as an
 absolute Nav2 SpeedLimit, selecting the DWB 0.30 profile **does not make Missions faster** while the MQTT contract
