@@ -40,6 +40,14 @@ class NavigationGate:
             # Diagnostics must never prevent the zero command below.
             pass
 
+    def clear_fault(self):
+        """Re-open admission once idle. Callers must have verified sensor readiness separately."""
+        if self.execution is not None:
+            return False
+        self.faulted = False
+        self.fault_reason = None
+        return True
+
     def disarm(self, fault=False, reason=None, send=True):
         if self.execution is not None:
             self.retired.add(self.execution)
@@ -123,9 +131,13 @@ class NavigationGate:
     def not_ready(self, reason):
         """A failed readiness check or command timeout: zero and retire the execution.
 
-        Only a Mission latches. A Teleop press is retired without latching, so a transient stale TF/scan
-        (e.g. while a mode switch relaunches the stack) or an obstacle never needs a relaunch; readiness is
-        still checked before every velocity, and only a new press after STOP can re-arm.
+        Mission leases still stop immediately. Transient LiDAR/TF freshness blips
+        (SCAN_*/ODOM_TF_*) do not permanent-latch: under Nav2 load a single late
+        stamp used to FAULT the bridge until relaunch, which FE/BE look like the
+        robot went offline and blocked every later Mission. Hard faults (lease /
+        ownership / invalid command) still latch. Teleop never latches.
         """
         teleop = self.execution is not None and self.execution.startswith(TELEOP_PREFIX)
-        self.disarm(fault=self.execution is not None and not teleop, reason=reason)
+        transient = isinstance(reason, str) and reason.startswith(('SCAN_', 'ODOM_TF_'))
+        latch = self.execution is not None and not teleop and not transient
+        self.disarm(fault=latch, reason=reason)

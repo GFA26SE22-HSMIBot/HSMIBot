@@ -359,18 +359,26 @@ class ClearFaultTests(unittest.TestCase):
         self.assertTrue(execution.unverified)
         self.assertFalse(execution.clear_fault())
 
-    def test_a_restart_never_recovers_a_goal_this_process_never_owned(self):
-        # FullEngine fences on construction when the journal still holds uncertain rows; the fresh
-        # adapter cannot observe the previous process's goal, so nothing may clear it.
+    def test_a_restart_fence_clears_only_after_nav2_shows_no_active_goal(self):
+        # FullEngine fences on construction when the journal still holds uncertain rows. The fresh
+        # process cannot prove the previous goal ended, so clear_fault stays closed while the
+        # adapter still owns a goal; once Nav2 is idle the next Mission may run without relaunch.
+        active = {'v': True}
         adapter = SimpleNamespace(move_to_point=Mock(), cancel_current_goal=Mock(), close=Mock(),
-                                  has_active_goal=lambda: False)
+                                  has_active_goal=lambda: active['v'])
         execution = NavigationExecution(adapter)
         execution.cancel()
         self.assertTrue(execution.faulted)
         self.assertTrue(execution.unverified)
-        self.assertFalse(execution.clear_fault())
+        self.assertFalse(execution.clear_fault(), 'orphan Nav2 goal still blocks admission')
         with self.assertRaises(RuntimeError):
             execution.start({})
+        active['v'] = False
+        self.assertTrue(execution.clear_fault())
+        self.assertFalse(execution.faulted)
+        self.assertFalse(execution.unverified)
+        execution.start({})  # next Mission after a Gateway restart fence
+
 
     def test_clearing_the_latch_never_blocks_on_the_adapter(self):
         entered, release = threading.Event(), threading.Event()

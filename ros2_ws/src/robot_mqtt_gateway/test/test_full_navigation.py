@@ -276,13 +276,25 @@ class GateTests(unittest.TestCase):
         self.assertEqual(gate.fault_reason, 'SCAN_STAMP_STALE age=0.410s limit=0.430s')
         self.assertEqual(faults, ['SCAN_STAMP_STALE age=0.410s limit=0.430s'])
 
-    def test_readiness_loss_faults_only_an_active_execution(self):
+    def test_readiness_loss_stops_a_mission_lease_without_permanent_scan_latch(self):
         self.gate.not_ready('SCAN_RECEIVE_STALE')
         self.assertFalse(self.gate.faulted)
         self.arm()
         self.gate.not_ready('SCAN_RECEIVE_STALE')
+        self.assertIsNone(self.gate.execution)
+        self.assertFalse(self.gate.faulted, 'transient SCAN_* must not require a relaunch')
+        self.arm(sequence=1, execution='next-mission')
+        self.assertEqual(self.gate.execution, 'next-mission')
+
+    def test_hard_lease_fault_still_latches_and_clears_when_idle(self):
+        self.arm()
+        self.gate.not_ready('LEASE_TIMEOUT')
         self.assertTrue(self.gate.faulted)
-        self.assertEqual(self.gate.fault_reason, 'SCAN_RECEIVE_STALE')
+        self.assertEqual(self.gate.fault_reason, 'LEASE_TIMEOUT')
+        self.assertTrue(self.gate.clear_fault())
+        self.assertFalse(self.gate.faulted)
+        self.arm(sequence=1, execution='after-clear')
+        self.assertEqual(self.gate.execution, 'after-clear')
 
     def test_readiness_loss_during_a_teleop_press_retires_it_without_latching(self):
         """LIVE: a 0.377 s stale odom TF right after the MAPPING relaunch latched the bridge mid-press."""
@@ -767,6 +779,9 @@ class FullEngineTests(GatewayCase):
     def test_graph_loss_cancels_inflight(self):
         self.dispatch()
         self.ros.is_ready = False
+        self.engine.tick()
+        self.assertEqual(self.journal.get(1)['state'], 'IN_FLIGHT', 'brief graph flaps get a grace window')
+        self.clock.advance(1.0)
         self.engine.tick()
         self.assertEqual(json.loads(self.journal.get(1)['result'])['error'], 'ROS_GRAPH_ISOLATION_LOST')
 
