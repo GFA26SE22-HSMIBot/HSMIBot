@@ -107,6 +107,14 @@ class CancelEngineTests(GatewayCase):
         self.assertEqual(len(self.ros.requests), 1)
         self.assertEqual(self.published('STEP_RESULT')[-1]['error'], CANCELED)
 
+    def test_cancel_tombstone_keeps_backend_code_when_graph_flaps(self):
+        # CANCEL commits before the gate; a concurrent fence must not report ROS_GRAPH_ISOLATION_LOST.
+        self.dispatch()
+        self.journal.cancel(cancel_of(self.cmd))
+        self.ros.graph_ready = lambda: False
+        self.engine.tick()
+        self.assertEqual(self.result()['error'], CANCELED)
+
     def test_cancel_before_command_prevents_any_later_dispatch(self):
         self.receive_cancel()
         self.assertIsNone(self.journal.get(1))

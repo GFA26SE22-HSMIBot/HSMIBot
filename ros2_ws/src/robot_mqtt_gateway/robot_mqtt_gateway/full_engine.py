@@ -76,6 +76,13 @@ class FullEngine(Engine):
                     or (row is not None and self._patrol_needs_effects(row) and not self.ros.effects_ready()))
         return kind == 'effect' and not self.ros.effects_ready()
 
+    def isolation_failure_code(self, row):
+        # CANCEL commits its tombstone before acquiring the transport gate; a concurrent fence must
+        # keep CANCELED_BY_BACKEND so Backend can finish CANCELLED instead of waiting on graph loss.
+        if self.journal.canceled(row['id']):
+            return full_protocol.CANCELED_BY_BACKEND
+        return 'ROS_GRAPH_ISOLATION_LOST'
+
     def request(self, row):
         command = json.loads(row['command'])
         spec = full_protocol.action(command)

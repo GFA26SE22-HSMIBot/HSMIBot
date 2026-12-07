@@ -77,6 +77,9 @@ class Engine:
     def isolation_lost(self, row=None):
         return not self.ros.ready()
 
+    def isolation_failure_code(self, row):
+        return 'ROS_GRAPH_ISOLATION_LOST'
+
     def success_output(self, row, value):
         out = value['output']
         seconds = json.loads(row['command'])['input']['duration_seconds']
@@ -239,7 +242,8 @@ class Engine:
             elif not self.authority.permits() or not self.clock_consistent():
                 code = 'EXECUTION_AUTHORITY_OR_CLOCK_LOST'
             elif row['state'] == 'IN_FLIGHT' and self.isolation_lost(row):
-                code = 'ROS_GRAPH_ISOLATION_LOST'
+                # A Backend CANCEL tombstone must not be relabeled as graph loss if stop flaps readiness.
+                code = self.isolation_failure_code(row)
             if code:
                 self.failure(row, code)
                 self.started.pop(row['id'], None)
