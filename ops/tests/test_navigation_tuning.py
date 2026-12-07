@@ -122,13 +122,9 @@ class DefaultConfigurationTests(unittest.TestCase):
         self.assertEqual((stop['action_type'], slow['action_type']), ('stop', 'slowdown'))
         self.assertTrue(stop['enabled'])
         self.assertTrue(slow['enabled'])
-        self.assertEqual(slow['slowdown_ratio'], 0.4)
-        for zone, margin in ((stop, 0.05), (slow, 0.33)):
-            xs, ys = zone['points'][0::2], zone['points'][1::2]
-            self.assertAlmostEqual(max(xs), HALF_LENGTH + margin)
-            self.assertAlmostEqual(max(ys), HALF_WIDTH + margin)
-            self.assertAlmostEqual(min(xs), -(HALF_LENGTH + margin))
-            self.assertAlmostEqual(min(ys), -(HALF_WIDTH + margin))
+        self.assertEqual(slow['slowdown_ratio'], 0.75)
+        for zone, (x, y) in ((stop, (0.20, 0.175)), (slow, (0.40, 0.30))):
+            self.assertEqual(zone['points'], [x, y, x, -y, -x, -y, -x, y])
         self.assertEqual(monitor['scan']['topic'], '/scan_raw')
 
     def test_lidar_mount_and_base_link_transforms_are_as_documented(self):

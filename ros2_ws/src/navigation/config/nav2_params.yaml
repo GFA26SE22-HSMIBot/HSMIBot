@@ -351,14 +351,14 @@ collision_monitor:
       enabled: True
     slowdown_zone:
       type: "polygon"
-      # Slowdown begins 0.33 m beyond each footprint edge.
-      points: [0.48, 0.455, 0.48, -0.455, -0.48, -0.455, -0.48, 0.455]
+      # From base_footprint: 0.40 m front/rear and 0.30 m left/right.
+      points: [0.40, 0.30, 0.40, -0.30, -0.40, -0.30, -0.40, 0.30]
       action_type: "slowdown"
       max_points: 0
-      slowdown_ratio: 0.4
+      slowdown_ratio: 0.75
       visualize: True
       polygon_pub_topic: "/full/collision_slowdown_polygon"
-      # On: approach people/obstacles at 40% speed before the hard stop zone.
+      # Keep 75% of the incoming velocity in the slowdown zone.
       enabled: True
     observation_sources: ["scan"]
     scan:

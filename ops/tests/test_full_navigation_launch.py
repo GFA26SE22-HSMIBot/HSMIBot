@@ -95,14 +95,11 @@ class FullNavigationLaunchTests(unittest.TestCase):
         self.assertNotIn('min_points', str(params))
         self.assertTrue(params['stop_zone']['enabled'])
         self.assertTrue(params['slowdown_zone']['enabled'])
-        for name, clearance in (('stop_zone', 0.05), ('slowdown_zone', 0.33)):
+        for name, (x, y) in (('stop_zone', (0.20, 0.175)), ('slowdown_zone', (0.40, 0.30))):
             zone = params[name]
             self.assertEqual(zone['max_points'], 0)  # Humble triggers at points_inside > max_points.
-            points = list(zip(zone['points'][::2], zone['points'][1::2]))
-            self.assertEqual(len(points), 4)
-            self.assertEqual({round(abs(x), 3) for x, _ in points}, {round(0.15 + clearance, 3)})
-            self.assertEqual({round(abs(y), 3) for _, y in points}, {round(0.125 + clearance, 3)})
-        self.assertEqual(params['slowdown_zone']['slowdown_ratio'], 0.4)
+            self.assertEqual(zone['points'], [x, y, x, -y, -x, -y, -x, y])
+        self.assertEqual(params['slowdown_zone']['slowdown_ratio'], 0.75)
 
     def test_zone_contract_stops_and_scales_holonomic_xy_and_yaw(self):
         params = yaml.safe_load((NAV / 'config/nav2_params.yaml').read_bytes())['collision_monitor']['ros__parameters']
@@ -126,6 +123,8 @@ class FullNavigationLaunchTests(unittest.TestCase):
         self.assertFalse(inside('stop_zone', (0.22, 0.0)))
         self.assertTrue(inside('slowdown_zone', (0.30, 0.0)))
         self.assertEqual(configured_action((0.30, 0.0)), tuple(round(v * ratio, 3) for v in velocity))
+        for point in ((0.42, 0.0), (-0.42, 0.0), (0.0, 0.35), (0.0, -0.35)):
+            self.assertEqual(configured_action(point), velocity)
         for point in ((-0.18, 0.0), (0.0, 0.16), (0.0, -0.16)):
             self.assertTrue(inside('stop_zone', point))
 
