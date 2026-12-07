@@ -315,6 +315,13 @@ class FullEngine(Engine):
             with self.transport.gate:
                 self.fence_pending()
                 if self.journal.get(row['id'])['state'] == 'IN_FLIGHT':
+                    # Recover a MOVE_TO_POINT that lost ROS ownership without a STEP_RESULT
+                    # (silent renew abort, or Gateway restart while the journal row stayed IN_FLIGHT).
+                    if (self.row_kind(row) == 'navigation' and self.ros.active is None
+                            and self.ros.nav_result is None and self.ros.obstacle is None
+                            and self.ros.patrol is None):
+                        Engine.failure(self, row, 'PATROL_NAVIGATION_NOT_READY')
+                        return
                     command = json.loads(row['command'])
                     # MOVE_TO_POINT / PATROL_ZONE keep a short repeating lease for the whole Nav2 run.
                     # Do not shrink the lease window from remaining step budget: near the end that

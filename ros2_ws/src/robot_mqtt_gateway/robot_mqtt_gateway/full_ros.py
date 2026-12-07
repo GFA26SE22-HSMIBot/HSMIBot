@@ -101,6 +101,8 @@ class FullRos:
         self.obstacle = None
         # PATROL_ZONE owns the navigation execution and the effects agent until it reports; one stop result waits here.
         self.patrol = self.patrol_result = None
+        # MOVE_TO_POINT abort from renew()/policy must still publish a terminal result (else journal stays IN_FLIGHT).
+        self.nav_result = None
         # Spatial speed zones of the navigation step in progress; the published limit follows the localized pose.
         self.policy = self.policy_step = self.policy_base = self.applied_limit = None
         self.sequence = 0
@@ -648,6 +650,9 @@ class FullRos:
             return  # MOVE_TO_POINT blocked-wait: hold ownership without arming the motor
         if (self.active is None or self.active['step_id'] != step or not self.ready() or
                 self.configuration.world_model is not self.admitted_model):
+            # Same as patrol: zero the lease and report FAILED. Silent stop left MQTT IN_FLIGHT forever.
+            if self.patrol is None and self.active is not None and self.active['step_id'] == step:
+                self._fail_move('PATROL_NAVIGATION_NOT_READY')
             self.stop(step, fault=True)
             return
         if not self.execution.adapter.has_active_goal():
@@ -659,6 +664,8 @@ class FullRos:
             # A speed limit that cannot be applied must not keep motor authority.
             if self.patrol is not None and self.patrol.step == step:
                 self.patrol_result = self._end_patrol('FAILED', error='SPEED_LIMIT_NOT_APPLIED')
+            elif self.active is not None and self.active['step_id'] == step:
+                self._fail_move('SPEED_LIMIT_NOT_APPLIED')
             self.stop(step, fault=True)
             return
         execution = self.session + ':' + step
@@ -946,9 +953,20 @@ class FullRos:
     def mapping_tick(self):
         self.mapping.tick(self.node)
 
+    def _fail_move(self, error):
+        """Queue a MOVE_TO_POINT terminal failure before stop() clears active ownership."""
+        active = self.active
+        if active is None or self.nav_result is not None:
+            return
+        self.nav_result = dict(workflow_id=active['workflow_id'], step_id=active['step_id'],
+                               status='FAILED', output={}, error=error)
+
     def poll(self):
         if self.patrol_result is not None:
             result, self.patrol_result = self.patrol_result, None
+            return result
+        if self.nav_result is not None:
+            result, self.nav_result = self.nav_result, None
             return result
         if self.patrol is not None:
             return self._poll_patrol()
