@@ -33,7 +33,8 @@ from robot_ops import active_map
 
 DEFAULT_MODE_DIR = '/var/lib/hsmibot-mode'
 MODES = ('NAVIGATION', 'MAPPING')
-OPERATIONS = ('START_MAPPING', 'STOP_MAPPING', 'SAVE_MAP', 'APPLY_MAP', 'ROLLBACK_MAP', 'SAVE_START')
+OPERATIONS = ('START_MAPPING', 'STOP_MAPPING', 'SAVE_MAP', 'APPLY_MAP', 'ROLLBACK_MAP', 'SAVE_START',
+              'RESTART_GATEWAY')
 NAME = re.compile(r'[a-z][a-z0-9_]{2,47}\Z')
 STEM = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,63}\Z')
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z')
@@ -190,7 +191,7 @@ def validate_request(raw, filename, now):
             not isinstance(value['params'], dict) or not _number(value['created_at'], 1e11)):
         return request_id, 'REQUEST_INVALID'
     params, operation = value['params'], value['operation']
-    if operation in ('START_MAPPING', 'STOP_MAPPING', 'ROLLBACK_MAP'):
+    if operation in ('START_MAPPING', 'STOP_MAPPING', 'ROLLBACK_MAP', 'RESTART_GATEWAY'):
         valid = not params
     elif operation == 'SAVE_MAP':
         valid = set(params) == {'name'} and isinstance(params['name'], str) and NAME.fullmatch(params['name'])
@@ -701,7 +702,18 @@ class ModeManager:
             return self.apply_map(params['name'], params['imageSha256'], request_id)
         if operation == 'ROLLBACK_MAP':
             return self.rollback_map(request_id)
+        if operation == 'RESTART_GATEWAY':
+            return self.restart_gateway(request_id)
         return self.save_start(params)
+
+    def restart_gateway(self, request_id):
+        """Restart only the gateway container. The navigation launch stays up."""
+        if self.state == 'SWITCHING':
+            raise Refused('MODE_SWITCH_IN_PROGRESS')
+        self._require_restarts(1)
+        self._record_restart()
+        self.job(self.runner, [[self.bringup / 'hsmibot-containers.sh', 'restart-gateway']])
+        return 'GATEWAY_RESTART_REQUESTED'
 
     def _requests(self):
         try:

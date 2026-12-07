@@ -56,7 +56,8 @@ def topics(prefix):
 # docs/contracts/navigation-ops-v1.md section 2: one short-lived, non-motion localization operation.
 LOCALIZATION_OPERATIONS = ('SET_INITIAL_POSE', 'CONFIRM_LOCALIZATION', 'AUTO_LOCALIZE')
 # docs/contracts/mapping-studio-v1.md section 2: host requests to the Mode Manager; never motion.
-MAPPING_OPERATIONS = ('START_MAPPING', 'STOP_MAPPING', 'SAVE_MAP', 'APPLY_MAP', 'ROLLBACK_MAP')
+MAPPING_OPERATIONS = ('START_MAPPING', 'STOP_MAPPING', 'SAVE_MAP', 'APPLY_MAP', 'ROLLBACK_MAP',
+                      'RESTART_GATEWAY')
 OPERATIONS = LOCALIZATION_OPERATIONS + MAPPING_OPERATIONS
 MAPPING_NAME = re.compile(r'[a-z][a-z0-9_]{2,47}')
 # docs/contracts/multi-map-v1.md section 4: APPLY_MAP names any catalog map stem, pinned by its PGM hash.
