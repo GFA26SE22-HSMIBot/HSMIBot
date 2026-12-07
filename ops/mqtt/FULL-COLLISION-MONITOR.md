@@ -44,15 +44,12 @@ applied to forward, reverse, lateral mecanum motion and rotation.
 
 | Zone | Polygon half extents | Distance beyond footprint edge | Action |
 | --- | --- | --- | --- |
-| slowdown | x=0.48 m, y=0.455 m | 0.33 m | multiply x/y/yaw by 0.4 |
-| stop | x=0.35 m, y=0.325 m | 0.20 m | output zero |
+| slowdown | x=0.40 m, y=0.30 m | 0.25 m front/rear, 0.175 m laterally | multiply x/y/yaw by 0.4 |
+| stop | x=0.20 m, y=0.175 m | 0.05 m | output zero |
 
-At the configured 0.20 m/s cap, slowdown limits linear speed to 0.08 m/s. The stop
-boundary is deliberately not 0.10 m: its additional 0.10 m is an unverified design
-reserve for 6.8 Hz scan sampling, processing, command propagation and physical
-braking. Actual braking distance, LiDAR blind regions, obstacle reflectivity and
-floor conditions must be measured with motor power controlled before claiming a
-10 cm minimum.
+At the configured 0.20 m/s cap, slowdown limits linear speed to 0.08 m/s.
+Physical clearance at a stop depends on scan timing, command propagation,
+braking, LiDAR blind regions, obstacle reflectivity and floor conditions.
 
 Humble uses `max_points`; action triggers when points inside a polygon are greater
 than `max_points`. Both zones use `max_points: 0` (one valid point triggers). Do not
