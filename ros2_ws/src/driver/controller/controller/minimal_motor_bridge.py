@@ -150,6 +150,10 @@ def main(args=None):
         graph_ready, reason = readiness()
         if not graph_ready:
             gate.not_ready(reason)
+        elif gate.faulted and gate.execution is None:
+            # A prior Mission fault must not require robot-down: once sensors are
+            # fresh again the next Backend Mission can arm without a relaunch.
+            gate.clear_fault()
         gate.tick()
         status.publish(String(data=json.dumps(dict(deadline=time.monotonic() + 0.3,
             execution=gate.execution, faulted=gate.faulted, graph_ready=graph_ready,

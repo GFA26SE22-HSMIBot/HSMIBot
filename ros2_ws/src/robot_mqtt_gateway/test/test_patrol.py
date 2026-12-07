@@ -490,6 +490,9 @@ class EngineTests(GatewayCase):
         self.dispatch()
         self.ros.effects_ok = False
         self.engine.tick()
+        self.assertEqual(self.journal.get(1)['state'], 'IN_FLIGHT')
+        self.clock.advance(1.0)
+        self.engine.tick()
         self.assertEqual(self.stored()['error'], 'ROS_GRAPH_ISOLATION_LOST')
 
     def test_dwell_only_patrol_survives_effects_agent_loss(self):

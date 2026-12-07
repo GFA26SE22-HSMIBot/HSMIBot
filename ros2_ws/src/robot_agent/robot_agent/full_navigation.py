@@ -84,26 +84,34 @@ class NavigationExecution:
         """
         Clear the failure latch, only with evidence that Nav2 holds no goal any more.
 
-        A goal worker or cancel confirmation still running, an execution that ended without a
-        terminal Nav2 outcome, and an adapter that still owns a goal handle each keep the latch:
-        an unverified goal is never cleared automatically, including after a restart. Returns
-        whether the owner may run the next Mission.
+        A goal worker or cancel confirmation still running, and an execution this process
+        started without a terminal Nav2 outcome, keep the latch closed. A restart fence
+        (cancel before this process ever ran) stays closed only while the adapter still
+        reports an active goal; once Nav2 is idle the next Mission / localization may run
+        without another Gateway relaunch. Returns whether the owner may run again.
         """
         with self.lock:
-            if self.thread is not None or self.confirming or self.unverified:
+            if self.thread is not None or self.confirming:
+                return False
+            # This process started a goal whose end was never observed: never auto-clear.
+            if self.unverified and self.ran:
                 return False
             revision = self.revision
+            restart_fence = self.unverified and not self.ran
         # Re-checked outside the lock: the adapter takes its own, and a slow answer must not
         # block cancellation, shutdown or the motor lease loop.
         if self._goal_possibly_active():
             return False
         with self.lock:
-            # A cancel, a restart fence or a new outcome that landed while the adapter was
-            # answering invalidates that answer: never clear on stale evidence.
-            if (self.revision == revision and self.thread is None and not self.confirming
-                    and not self.unverified):
-                self.faulted = False
-            return not self.faulted
+            # A cancel or a new outcome that landed while the adapter was answering invalidates
+            # that answer: never clear on stale evidence.
+            if (self.revision != revision or self.thread is not None or self.confirming
+                    or (self.unverified and self.ran)):
+                return False
+            self.faulted = False
+            if restart_fence:
+                self.unverified = False
+            return True
 
     def stop_cleanly(self):
         """Backend CANCEL after the caller revoked the motor lease.
@@ -137,8 +145,8 @@ class NavigationExecution:
         # is best effort and must never block the authority/watchdog timer.
         with self.lock:
             if self.thread is None and not self.ran:
-                # Fencing a goal this process never owned (a restart with uncertain journal rows):
-                # nothing here can observe it ending, so it must stay unverified.
+                # Fencing a goal this process never owned (GATEWAY_RESTART with uncertain journal
+                # rows): mark unverified until clear_fault sees Nav2 idle via has_active_goal().
                 self.unverified = True
             self.revision += 1
             if self.stopped:

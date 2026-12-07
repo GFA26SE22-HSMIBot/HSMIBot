@@ -18,6 +18,9 @@ from robot_mqtt_gateway.protocol import Rejected, canonical, decode
 
 # Recent OPERATION requestIds; a broker redelivery inside the 10 s window re-sends the original ACK.
 OPERATION_ACK_CACHE = 128
+# Brief DDS/graph_ready flaps under Nav2 load must not abort a healthy Mission as
+# ROS_GRAPH_ISOLATION_LOST (which then fences the Gateway until a relaunch).
+ISOLATION_GRACE_SECONDS = 1.0
 
 
 def observed(wall):
@@ -36,6 +39,7 @@ class FullEngine(Engine):
         super().__init__(*args, **kwargs)
         self.topics = full_protocol.topics(self.config.topic_prefix)
         self.operation_acks = OrderedDict()
+        self._isolation_since = {}
         if uncertain:
             self.ros.stop(None, fault=True)
 
@@ -72,9 +76,20 @@ class FullEngine(Engine):
         kind = None if row is None else self.row_kind(row)
         if kind in (None, 'navigation', 'patrol'):
             # Dwell-only patrol must not die when effects ownership flaps under Nav2 load.
-            return (not self.ros.graph_ready()
+            lost = (not self.ros.graph_ready()
                     or (row is not None and self._patrol_needs_effects(row) and not self.ros.effects_ready()))
-        return kind == 'effect' and not self.ros.effects_ready()
+        else:
+            lost = kind == 'effect' and not self.ros.effects_ready()
+        key = None if row is None else row['id']
+        if not lost:
+            self._isolation_since.pop(key, None)
+            return False
+        now = self.monotonic()
+        started = self._isolation_since.get(key)
+        if started is None:
+            self._isolation_since[key] = now
+            return False
+        return now - started >= ISOLATION_GRACE_SECONDS
 
     def isolation_failure_code(self, row):
         # CANCEL commits its tombstone before acquiring the transport gate; a concurrent fence must
