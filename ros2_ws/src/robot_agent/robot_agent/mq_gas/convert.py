@@ -278,9 +278,9 @@ class MqConverter:
             voltage=voltage,
         )
 
-    def estimate(self, sensor: str, adc: int | None) -> GasEstimate:
+    def estimate(self, sensor: str, adc: int | None, *, relative_only: bool = False) -> GasEstimate:
         cfg = self._sensor_cfg(sensor)
-        gas = cfg.target_gas
+        gas = 'RELATIVE_RESPONSE' if relative_only else cfg.target_gas
         if adc is None or type(adc) is not int:
             return self._estimate_shell(gas, INVALID)
         full_scale = (1 << self.config.adc_bits) - 1
@@ -306,6 +306,9 @@ class MqConverter:
             return self._estimate_shell(gas, INVALID, voltage=voltage)
 
         ratio = rs / cfg.r0_ohm
+        if relative_only:
+            return self._estimate_shell(
+                gas, CALIBRATED, rs_ohm=rs, ratio=ratio, voltage=voltage)
         curve = (MQ2_CURVES if sensor == 'mq2' else MQ135_CURVES).get(gas)
         if curve is None:
             return self._estimate_shell(

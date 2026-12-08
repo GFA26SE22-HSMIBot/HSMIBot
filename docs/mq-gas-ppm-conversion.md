@@ -1,8 +1,11 @@
-# MQ-2 / MQ-135: ADC → ppm (HSMIBot)
+# MQ-2 / MQ-135 trong HSMIBot
 
 Luồng duy nhất: **Sensor → Arduino Mega → Raspberry Pi → MQTT → Backend → Frontend**.
 
-Không còn `demo_mode`, auto-baseline session, hay ppm giả lập.
+MQ-2 cung cấp một tín hiệu chung phản ứng với khói, LPG và các khí dễ cháy.
+MQ-135 cung cấp tín hiệu tương đối để theo dõi biến động thành phần không khí.
+Arduino gửi một giá trị ADC 10 bit (0–1023) cho mỗi cảm biến. Web hiển thị
+giá trị ADC và tỷ số Rs/R0 khi có hiệu chuẩn. Các ngưỡng vận hành dùng đơn vị ADC_COUNT.
 
 ## Cấu hình
 
@@ -10,10 +13,8 @@ Không còn `demo_mode`, auto-baseline session, hay ppm giả lập.
 
 - Cần `vref_volts`, `vcc_volts`, `rl_ohm` theo board thật.
 - **Bắt buộc** `r0_ohm` đã persist qua `calibrate_cli` — không tự tạo R0 khi start.
-- Chưa cal → `calibrationStatus=UNCALIBRATED`, `ppm=null`; FE hiện `--` ppm, ADC chỉ ở dòng debug.
-- Ngoài dải curve → vẫn trả **ppm đã tính** với `measurementStatus=BELOW_RANGE` / `OUT_OF_RANGE` (ngoại suy, độ tin cậy thấp). **Không clamp**, không `ppm=null` chỉ vì ngoài dải.
-- `ppm=null` chỉ khi thiếu R0 / ADC không hợp lệ / không tính được.
-- Cảnh báo ADC giữ nguyên. PPM alerts **chỉ** khi measurement READY (bỏ qua ngoại suy).
+- Chưa có R0 thì vẫn có ADC. Khối phản hồi tương đối báo `UNCALIBRATED` và bỏ tỷ số Rs/R0.
+- Telemetry hiện tại gửi `ppm=null`. Backend đọc được payload ppm từ Robot phiên bản cũ để tương thích với dữ liệu đã có.
 
 Tắt chuyển đổi: `HSMIBOT_MQ_DISABLE=1`.
 
@@ -41,25 +42,25 @@ sudo systemctl restart hsmibot-robot.service
 V = ADC / (2^n - 1) * Vref
 Rs = RL * (Vcc - V) / V
 ratio = Rs / R0
-ppm = curve(ratio)   # null + BELOW_RANGE/OUT_OF_RANGE nếu ngoài [ppm_min, ppm_max]
 ```
 
-| Sensor | Default gas | R0 reference | Curve |
-|--------|-------------|--------------|-------|
-| MQ-2 | SMOKE | Hanwei Fig.3 / 1000 ppm H₂ (`Rs_clean/9.8`) | power-law digitize |
-| MQ-135 | CO2_EQ | Clean-air Rs | `110.47 * ratio^-2.862` (proxy) |
+| Cảm biến | Mốc R0 mặc định |
+|---|---|
+| MQ-2 | Hanwei Fig. 3, 1.000 ppm H₂ (`Rs_clean / 9.8`) |
+| MQ-135 | Điện trở trong không khí tham chiếu |
 
 ## Wire
 
 ```json
 "mq2": {
-  "gas": "SMOKE",
-  "calibrationStatus": "READY",
-  "measurementStatus": "READY",
-  "ppm": 420.5,
+  "gas": "RELATIVE_RESPONSE",
+  "calibrationStatus": "CALIBRATED",
+  "measurementStatus": "UNAVAILABLE",
+  "ppm": null,
   "rsOhm": 12000.1,
   "rsOverR0": 1.2
 }
 ```
 
-`calibrationStatus=READY` trên wire = calibrated + in-band (tương thích BE cũ).
+`measurementStatus=UNAVAILABLE` trong ví dụ áp dụng cho trường ppm.
+Trạng thái cập nhật của giá trị ADC được báo riêng.

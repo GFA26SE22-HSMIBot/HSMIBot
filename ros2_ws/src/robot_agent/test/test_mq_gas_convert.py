@@ -203,6 +203,25 @@ def test_warmup_before_ready():
     assert est.ppm is None
 
 
+def test_relative_mq_telemetry_preserves_adc_and_resistance_without_ppm():
+    converter = MqConverter(_cfg(), monotonic=lambda: 1.0)
+    sample = EnvironmentSample(199, 178, 26.0, 61.0, 1).with_gas(
+        converter.estimate('mq2', 199, relative_only=True),
+        converter.estimate('mq135', 178, relative_only=True),
+    )
+    message = encode_sample(sample)
+    payload = json.loads(message)
+    assert (payload['mq2RawAdc'], payload['mq135RawAdc']) == (199, 178)
+    for sensor, expected_ratio in (('mq2', 2.0704), ('mq135', 2.3736)):
+        gas = payload[sensor]
+        assert gas['gas'] == 'RELATIVE_RESPONSE'
+        assert gas['calibrationStatus'] == CALIBRATED
+        assert gas['measurementStatus'] == 'UNAVAILABLE'
+        assert gas['ppm'] is None
+        assert gas['rsOverR0'] == expected_ratio
+    assert decode_sample(message) is not None
+
+
 def test_smoke_curve_at_reference_point():
     assert abs(MQ2_CURVES['SMOKE'].ppm_from_ratio(3.4) - 200.0) < 1e-6
     status, ppm = classify_ppm(MQ2_CURVES['SMOKE'], 9.8)
