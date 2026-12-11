@@ -18,7 +18,7 @@ OWNER_LOCK = "/tmp/hsmibot-environment-serial.lock"
 
 
 class ConvertingEnvironmentAdapter(EnvironmentAdapter):
-    """Decorates a serial adapter with optional MQ ADC→ppm conversion."""
+    """Adds optional MQ resistance and calibration data to serial samples."""
 
     def __init__(self, inner: EnvironmentAdapter, converter: MqConverter | None):
         self._inner = inner
@@ -29,8 +29,8 @@ class ConvertingEnvironmentAdapter(EnvironmentAdapter):
         if self._converter is None:
             return sample
         return sample.with_gas(
-            self._converter.estimate('mq2', sample.mq2_raw),
-            self._converter.estimate('mq135', sample.mq135_raw),
+            self._converter.estimate('mq2', sample.mq2_raw, relative_only=True),
+            self._converter.estimate('mq135', sample.mq135_raw, relative_only=True),
         )
 
     def close(self) -> None:
