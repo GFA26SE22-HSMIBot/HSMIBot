@@ -52,7 +52,8 @@ _GAS_MEASUREMENT = {'READY', 'BELOW_RANGE', 'OUT_OF_RANGE', 'UNAVAILABLE'}
 def _validate_gas_estimate(raw):
     """Optional MQ ppm block: additive on TELEMETRY.environment; reject malformed values.
 
-    In-band READY and extrapolated CALIBRATED+BELOW/OUT_OF_RANGE may carry ppm.
+    In-band READY requires ppm. Older robots may send an extrapolated value
+    with CALIBRATED+BELOW/OUT_OF_RANGE; newer robots send null in that case.
     ppm is forbidden for UNCALIBRATED / WARMING_UP / INVALID*.
     """
     if not isinstance(raw, dict):
@@ -68,13 +69,7 @@ def _validate_gas_estimate(raw):
         raise ValueError
     in_band = status == 'READY' or (status == 'CALIBRATED' and measurement in (None, 'READY'))
     extrapolated = status == 'CALIBRATED' and measurement in ('BELOW_RANGE', 'OUT_OF_RANGE')
-    if in_band:
-        if ppm is None:
-            raise ValueError
-    elif extrapolated:
-        if ppm is None:
-            raise ValueError
-    elif ppm is not None:
+    if (in_band and ppm is None) or (not in_band and not extrapolated and ppm is not None):
         raise ValueError
     out = dict(gas=gas, calibrationStatus=status, ppm=None if ppm is None else round(float(ppm), 1))
     if measurement is not None:

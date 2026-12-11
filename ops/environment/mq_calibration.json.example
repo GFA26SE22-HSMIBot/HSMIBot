@@ -1,6 +1,6 @@
 {
   "warmup_seconds": 180,
-  "comment": "Copy to /etc/hsmibot/mq_calibration.json or ~/.config/hsmibot/mq_calibration.json. Set measured vref/vcc/rl, then: python3 -m robot_agent.mq_gas.calibrate_cli --config <path> --mq2-adc N --mq135-adc M",
+  "comment": "Set measured vref/vcc/rl and follow docs/mq-gas-ppm-conversion.md to calibrate and verify each model.",
   "hardware": {
     "adc_bits": 10,
     "vref_volts": 5.0,
@@ -8,14 +8,16 @@
     "mq2": {
       "rl_ohm": 5000,
       "r0_ohm": null,
-      "target_gas": "SMOKE",
+      "target_gas": "LPG",
+      "verified_ppm_model": null,
       "r0_reference": "DATASHEET_H2_1000PPM"
     },
     "mq135": {
       "rl_ohm": 10000,
       "r0_ohm": null,
       "target_gas": "CO2_EQ",
-      "r0_reference": "CLEAN_AIR"
+      "verified_ppm_model": null,
+      "r0_reference": "CO2_REFERENCE"
     }
   }
 }

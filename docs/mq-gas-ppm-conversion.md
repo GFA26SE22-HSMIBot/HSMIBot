@@ -1,66 +1,42 @@
-# MQ-2 / MQ-135 trong HSMIBot
+# Ước tính ppm cho MQ-2 và MQ-135
 
-Luồng duy nhất: **Sensor → Arduino Mega → Raspberry Pi → MQTT → Backend → Frontend**.
+Arduino Mega gửi ADC 10 bit (0–1023) cho MQ-2 ở A0 và MQ-135 ở A1. Raspberry Pi chuyển ADC sang điện áp, Rs, tỷ số Rs/R0 và ppm ước tính. MQTT giữ ADC gốc cùng khối `mq2` và `mq135` hiện có. Mỗi kênh dùng ngưỡng ADC cho đến khi OWNER bật cấu hình ppm tương ứng.
 
-MQ-2 cung cấp một tín hiệu chung phản ứng với khói, LPG và các khí dễ cháy.
-MQ-135 cung cấp tín hiệu tương đối để theo dõi biến động thành phần không khí.
-Arduino gửi một giá trị ADC 10 bit (0–1023) cho mỗi cảm biến. Web hiển thị
-giá trị ADC và tỷ số Rs/R0 khi có hiệu chuẩn. Các ngưỡng vận hành dùng đơn vị ADC_COUNT.
+| Cảm biến | Mô hình | Quy ước hiệu chuẩn |
+|---|---|---|
+| MQ-2 | `LPG`, dùng đường LPG hiện có trong `curves.py` | `DATASHEET_H2_1000PPM`. CLI lấy Rs trong không khí tham chiếu chia cho 9,8 để xấp xỉ R0 theo đường Hanwei. Đối chiếu kết quả với thiết bị thử khí chuẩn trong điều kiện kiểm soát. |
+| MQ-135 | `CO2_EQ`, hệ số 110,47 và −2,862 từ hồi quy MQSensorsLib | `CO2_REFERENCE`. CLI tính `R0 = Rs / (ppm_ref / 110.47)^(1 / -2.862)` từ ADC và ppm đo cùng lúc bằng thiết bị CO₂ tham chiếu. Đối chiếu tại nhiều mức sau khi hiệu chuẩn. |
 
-## Cấu hình
+Winsen công bố dải MQ-2 cho khí dễ cháy và dải MQ-135 cho nhóm khí thử có amoniac, toluene, hydro và khói. CO₂ tương đương là kết quả hồi quy trên một cảm biến đáp ứng nhiều chất khí. [Winsen MQ-2](https://www.winsen-sensor.com/product/mq-2.html) · [Winsen MQ-135](https://www.winsen-sensor.com/manual/mq135.html) · [MQSensorsLib](https://github.com/miguel5612/MQSensorsLib/blob/master/examples/MQ-135-ALL/MQ-135-ALL.ino).
 
-`ops/environment/mq_calibration.json` (hoặc `/etc/hsmibot/…` / `~/.config/hsmibot/…`):
+## Cấu hình trên Raspberry Pi
 
-- Cần `vref_volts`, `vcc_volts`, `rl_ohm` theo board thật.
-- **Bắt buộc** `r0_ohm` đã persist qua `calibrate_cli` — không tự tạo R0 khi start.
-- Chưa có R0 thì vẫn có ADC. Khối phản hồi tương đối báo `UNCALIBRATED` và bỏ tỷ số Rs/R0.
-- Telemetry hiện tại gửi `ppm=null`. Backend đọc được payload ppm từ Robot phiên bản cũ để tương thích với dữ liệu đã có.
+Dùng `ops/environment/mq_calibration.json.example` làm mẫu. Cập nhật `vref_volts`, `vcc_volts` và `rl_ohm` theo số đo thực tế. Với cấu hình đang sử dụng, chọn `target_gas: LPG` cho MQ-2 và `target_gas: CO2_EQ` cho MQ-135. Chờ bộ gia nhiệt ổn định theo hướng dẫn của module rồi lấy nhiều mẫu ADC và dùng giá trị đại diện cho từng điều kiện đo.
 
-Tắt chuyển đổi: `HSMIBOT_MQ_DISABLE=1`.
-
-## Hiệu chuẩn trên Raspberry Pi
+Sau khi nạp môi trường ROS của robot, chạy CLI với file cấu hình mà monitor thực sự đọc và điền số đo thay cho các biến dưới đây.
 
 ```bash
-mkdir -p ~/.config/hsmibot
-cp /home/hsmibot/GFA26SE22-HSMIBot/ops/environment/mq_calibration.json.example \
-   ~/.config/hsmibot/mq_calibration.json
-
-# Sửa vref/vcc/rl nếu đo được. Đợi warm-up ~180 s, lấy ADC sạch.
-cd /home/hsmibot/GFA26SE22-HSMIBot/ros2_ws
-source /opt/ros/*/setup.bash && source install/setup.bash
 python3 -m robot_agent.mq_gas.calibrate_cli \
-  --config ~/.config/hsmibot/mq_calibration.json \
-  --mq2-adc <ADC_MQ2_CLEAN> \
-  --mq135-adc <ADC_MQ135_CLEAN>
-
-sudo systemctl restart hsmibot-robot.service
+  --config "$MQ_CONFIG_PATH" \
+  --mq2-adc "$MQ2_CLEAN_ADC" \
+  --mq135-adc "$MQ135_REFERENCE_ADC" \
+  --mq135-reference-ppm "$METER_CO2_PPM"
 ```
 
-## Công thức
+CLI lưu `r0_ohm` riêng từng kênh và xóa xác nhận mô hình của kênh vừa hiệu chuẩn. Với MQ-135, `--mq135-adc` chạy riêng vẫn lưu được mốc điện trở trong không khí tham chiếu, dùng cho tín hiệu tương đối. Dùng `--mq135-reference-ppm` để lưu mốc `CO2_REFERENCE` cho ppm tương đương. Số đo ppm tham chiếu được lưu trong `r0_reference_ppm`.
 
-```
-V = ADC / (2^n - 1) * Vref
-Rs = RL * (Vcc - V) / V
-ratio = Rs / R0
-```
+Sau khi đối chiếu với thiết bị tham chiếu, đặt `verified_ppm_model` thành `LPG` hoặc `CO2_EQ` tương ứng cho kênh đã kiểm chứng. Monitor nạp cấu hình khi khởi động. Triển khai Gateway cùng bản cập nhật hoặc trước monitor để Gateway giữ được ADC khi khối ppm báo ngoài dải. Nếu thay thiết bị hay điều chỉnh thông số điện thì hiệu chuẩn và đối chiếu lại với cấu hình mới. Đặt `HSMIBOT_MQ_DISABLE=1` để tắt khối chuyển đổi MQ và tiếp tục gửi ADC.
 
-| Cảm biến | Mốc R0 mặc định |
-|---|---|
-| MQ-2 | Hanwei Fig. 3, 1.000 ppm H₂ (`Rs_clean / 9.8`) |
-| MQ-135 | Điện trở trong không khí tham chiếu |
+## Kết quả truyền
 
-## Wire
+- Mẫu trong dải của mô hình đã kiểm chứng gửi `calibrationStatus: CALIBRATED`, `measurementStatus: READY`, tỷ số Rs/R0 và ppm ước tính. Token `calibrationStatus: READY` thuộc các payload cũ và chỉ được dùng để hiển thị tương thích.
+- Mẫu dưới hoặc trên dải gửi `BELOW_RANGE` hoặc `OUT_OF_RANGE`, với `ppm: null`.
+- Khi đang làm nóng, thiếu R0, mô hình chưa kiểm chứng hoặc ADC không hợp lệ/bão hòa, ppm là `null`. ADC gốc có thể vẫn xuất hiện phục vụ chẩn đoán. Khi nguồn Serial mất kết nối, Gateway gửi `environment: null`.
 
-```json
-"mq2": {
-  "gas": "RELATIVE_RESPONSE",
-  "calibrationStatus": "CALIBRATED",
-  "measurementStatus": "UNAVAILABLE",
-  "ppm": null,
-  "rsOhm": 12000.1,
-  "rsOverR0": 1.2
-}
-```
+## Cảnh báo theo ppm
 
-`measurementStatus=UNAVAILABLE` trong ví dụ áp dụng cho trường ppm.
-Trạng thái cập nhật của giá trị ADC được báo riêng.
+OWNER cấu hình `LPG_PPM` và `AIR_QUALITY_PPM` tại trang ngưỡng cảm biến hoặc API ngưỡng theo nhà. Hai cấu hình độc lập. Khi một cấu hình ppm được bật, Backend chỉ xét ngưỡng nồng độ của kênh đó bằng mẫu đã kiểm chứng còn mới. Ngưỡng ADC tương ứng có thể tiếp tục sử dụng bằng cách tắt lại cấu hình ppm. Ngưỡng 1.000 và 2.000 ppm dùng trong kiểm thử nghiệp vụ. Cơ sở quy đổi của hai module nằm trong tài liệu hãng và hồi quy ở đầu trang.
+
+MQ-2 tạo `GAS`, mức WARNING sau 5 giây và CRITICAL ngay khi chạm ngưỡng nghiêm trọng. MQ-135 tạo `AIR_QUALITY`, mức WARNING hoặc HIGH sau xác nhận. Khi cảnh báo đang mở, lần nâng mức cập nhật cùng bản ghi và làm mới thông báo. Sau 10 giây có số đo mới dưới ngưỡng trừ khoảng chênh hồi phục, trạng thái chuyển sang đã hồi phục. Sau một đợt gửi thông báo, cooldown của kênh mặc định là 600 giây. Mẫu lỗi, mất dữ liệu và bản tin lặp không xác nhận hồi phục. ADC bão hòa phát cảnh báo tín hiệu riêng.
+
+Backend ước tính thời điểm nhận mẫu tại Gateway từ `sentAt − ageMs`, với dung sai làm tròn 5 ms để nhận biết bản tin gửi lại cùng mẫu ROS. Chu kỳ đọc Arduino hiện tại là 500 ms. Giữ đồng hồ Pi và Backend đồng bộ. Khu vực xuất hiện khi Alert Engine khớp được vị trí và bản đồ với thời điểm đo.
