@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from robot_agent.mq_gas.calibrate_cli import main as calibrate
 
 from robot_agent.mq_gas.convert import (
     BELOW_RANGE,
@@ -56,6 +57,58 @@ def _cfg(**overrides):
     }
     base['hardware'].update({k: v for k, v in overrides.items() if k in ('adc_bits', 'vref_volts', 'vcc_volts')})
     return parse_config(base)
+
+
+def test_lpg_telemetry_requires_matching_verified_model_and_range():
+    cfg = default_config()
+    cfg.warmup_seconds = 0
+    cfg.mq2.r0_ohm = 10000
+    converter = MqConverter(cfg)
+
+    assert converter.estimate('mq2', 512, telemetry=True).ppm is None
+    cfg.mq2.verified_ppm_model = 'LPG'
+    in_range = converter.estimate('mq2', 512, telemetry=True)
+    assert in_range.gas == 'LPG'
+    assert in_range.measurement_status == MEASUREMENT_READY
+    assert in_range.as_wire()['calibrationStatus'] == CALIBRATED
+    assert in_range.ppm == pytest.approx(MQ2_CURVES['LPG'].ppm_from_ratio(in_range.ratio))
+    for adc, status in [(100, BELOW_RANGE), (1022, OUT_OF_RANGE)]:
+        estimate = converter.estimate('mq2', adc, telemetry=True)
+        assert estimate.measurement_status == status
+        assert estimate.ppm is None
+
+
+def test_co2_reference_calibration_persists_and_requires_verification(tmp_path):
+    path = tmp_path / 'mq.json'
+    save_r0(path, mq135_r0=10000)
+    raw = json.loads(path.read_text())
+    raw['warmup_seconds'] = 0
+    raw['hardware']['mq135']['verified_ppm_model'] = 'CO2_EQ'
+    path.write_text(json.dumps(raw))
+    assert load_converter(path).estimate('mq135', 512, telemetry=True).ppm is None
+
+    assert calibrate(['--config', str(path), '--mq135-adc', '512',
+                      '--mq135-reference-ppm', '650']) == 0
+    raw = json.loads(path.read_text())
+    sensor = raw['hardware']['mq135']
+    assert sensor['r0_reference_ppm'] == 650
+    assert 'verified_ppm_model' not in sensor
+    assert load_converter(path).estimate('mq135', 512, telemetry=True).ppm is None
+
+    sensor['verified_ppm_model'] = 'CO2_EQ'
+    path.write_text(json.dumps(raw))
+    estimate = load_converter(path).estimate('mq135', 512, telemetry=True)
+    assert estimate.gas == 'CO2_EQ'
+    assert estimate.as_wire()['ppm'] == 650.0
+
+
+def test_saturated_adc_is_invalid_during_warmup_without_r0():
+    converter = MqConverter(default_config(), monotonic=lambda: 0.0)
+    for adc in (0, 1023, None):
+        estimate = converter.estimate('mq2', adc, telemetry=True)
+        assert estimate.calibration_status == INVALID
+        assert estimate.ppm is None
+    assert converter.estimate('mq2', 512, telemetry=True).calibration_status == WARMING_UP
 
 
 def test_adc_voltage_rs_round_trip():

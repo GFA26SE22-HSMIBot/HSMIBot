@@ -271,6 +271,25 @@ class StateTests(unittest.TestCase):
         self.assertEqual(environment['mq2']['measurementStatus'], 'BELOW_RANGE')
         self.assertEqual(environment['mq135']['ppm'], 112.5)
 
+    def test_environment_keeps_adc_when_verified_model_is_outside_its_range(self):
+        for measurement in ('BELOW_RANGE', 'OUT_OF_RANGE'):
+            state = TelemetryState(monotonic=lambda: self.now, environment_source=True)
+            state.on_environment(json.dumps(dict(
+                available=True, mq2RawAdc=250, mq135RawAdc=320, temperatureC=27.0,
+                humidityPct=None, uptimeMs=7000,
+                mq2=dict(gas='LPG', calibrationStatus='CALIBRATED', measurementStatus='READY',
+                         ppm=450.5),
+                mq135=dict(gas='CO2_EQ', calibrationStatus='CALIBRATED',
+                           measurementStatus=measurement, ppm=None),
+            )))
+            sample = state.snapshot('b' * 32, 7, 1800000000.25)['environment']
+            self.assertEqual(sample['mq2RawAdc'], 250)
+            self.assertEqual(sample['mq135RawAdc'], 320)
+            self.assertEqual(sample['mq2']['ppm'], 450.5)
+            self.assertEqual(sample['mq2']['calibrationStatus'], 'CALIBRATED')
+            self.assertEqual(sample['mq135']['measurementStatus'], measurement)
+            self.assertIsNone(sample['mq135']['ppm'])
+
     def test_plan_is_reduced_keeps_both_ends_and_reports_age(self):
         points = [(i * 0.01, 0.5 + i * 0.002) for i in range(401)]  # 4 m at 1 cm spacing
         self.state.on_plan('map', points)

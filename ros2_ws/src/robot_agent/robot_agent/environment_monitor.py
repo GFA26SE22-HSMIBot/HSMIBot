@@ -18,7 +18,7 @@ OWNER_LOCK = "/tmp/hsmibot-environment-serial.lock"
 
 
 class ConvertingEnvironmentAdapter(EnvironmentAdapter):
-    """Adds optional MQ resistance and calibration data to serial samples."""
+    """Adds MQ resistance and in-range ppm estimates from verified models."""
 
     def __init__(self, inner: EnvironmentAdapter, converter: MqConverter | None):
         self._inner = inner
@@ -29,8 +29,8 @@ class ConvertingEnvironmentAdapter(EnvironmentAdapter):
         if self._converter is None:
             return sample
         return sample.with_gas(
-            self._converter.estimate('mq2', sample.mq2_raw, relative_only=True),
-            self._converter.estimate('mq135', sample.mq135_raw, relative_only=True),
+            self._converter.estimate('mq2', sample.mq2_raw, telemetry=True),
+            self._converter.estimate('mq135', sample.mq135_raw, telemetry=True),
         )
 
     def close(self) -> None:
@@ -201,7 +201,7 @@ def main(args=None):
     if converter is None:
         node.get_logger().info('MQ ppm conversion disabled (HSMIBOT_MQ_DISABLE)')
     else:
-        node.get_logger().info('MQ ppm conversion enabled from calibration config')
+        node.get_logger().info('MQ ppm telemetry requires persisted R0 and a verified model')
     adapter = ConvertingEnvironmentAdapter(SerialEnvironmentAdapter(), converter)
     reader = EnvironmentReader(adapter, gate.publish, stop)
     worker = threading.Thread(target=reader.run, name="environment-serial", daemon=True)
