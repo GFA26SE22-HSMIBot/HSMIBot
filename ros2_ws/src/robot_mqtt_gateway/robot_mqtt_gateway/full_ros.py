@@ -1142,26 +1142,66 @@ class FullRos:
             scan = getattr(self.localization, 'scan_in_base', lambda: None)()
             if scan is None:
                 raise Rejected('SCAN_UNAVAILABLE')
-            from robot_mqtt_gateway import scan_match
-            try:
-                x, y, yaw, score, second = scan_match.localize(self._match_field(local), scan)
-            except scan_match.NoMatch:
-                raise Rejected('AUTO_LOCALIZE_NO_MATCH') from None
-            except scan_match.Ambiguous:
-                raise Rejected('AUTO_LOCALIZE_AMBIGUOUS') from None
-            except TimeoutError:
-                raise Rejected('AUTO_LOCALIZE_TIMEOUT') from None
-            except ValueError:
-                raise Rejected('NOT_READY') from None  # a map the matcher cannot read
-            from robot_agent.configuration import ConfigurationError
-            try:
-                local.point(x, y, free=True)
-            except ConfigurationError:
-                raise Rejected('AUTO_LOCALIZE_NO_MATCH') from None
+            x, y, yaw, score, second = self._match_pose(local, scan)
             self._publish_initial_pose(x, y, yaw)
             print('AUTO_LOCALIZE x=%.3f y=%.3f yaw=%.3f score=%.3f second=%.3f' % (x, y, yaw, score, second),
                   flush=True)
             return 'AUTO_LOCALIZE_PUBLISHED'
+
+    def _match_pose(self, local, scan):
+        from robot_mqtt_gateway import scan_match
+        from robot_agent.configuration import ConfigurationError
+        try:
+            match = scan_match.localize(self._match_field(local), scan)
+            local.point(match[0], match[1], free=True)
+            return match
+        except (scan_match.NoMatch, ConfigurationError):
+            raise Rejected('AUTO_LOCALIZE_NO_MATCH') from None
+        except scan_match.Ambiguous:
+            raise Rejected('AUTO_LOCALIZE_AMBIGUOUS') from None
+        except TimeoutError:
+            raise Rejected('AUTO_LOCALIZE_TIMEOUT') from None
+        except ValueError:
+            raise Rejected('NOT_READY') from None
+
+    def prepare_alert_location(self, event_at):
+        from copy import copy
+        if not self.mapping.navigation_allowed() or self.configuration.syncing:
+            raise Rejected('MODE_MISMATCH')
+        local = copy(self._map())
+        pose = self.localization.alert_amcl_pose(CONFIRM_SIGMA_XY, CONFIRM_SIGMA_YAW)
+        if pose is not None:
+            from robot_agent.configuration import ConfigurationError
+            try:
+                local.point(pose[0], pose[1], free=True)
+                stamp = self.localization.last_pose.header.stamp
+                since = min(event_at, stamp.sec + stamp.nanosec / 1e9)
+                if self.localization.stationary_through(since) is not None:
+                    return local, pose, None, since
+            except ConfigurationError:
+                pass
+        stamp = self.localization.scan_stamp
+        if not self.localization._stamp_fresh(stamp):
+            raise Rejected('SCAN_UNAVAILABLE')
+        scan = self.localization.scan_in_base()
+        if scan is None:
+            raise Rejected('SCAN_UNAVAILABLE')
+        since = min(event_at, stamp.sec + stamp.nanosec / 1e9)
+        if self.localization.stationary_through(since) is None:
+            raise Rejected('ALERT_POSITION_CHANGED_OR_UNKNOWN')
+        return local, None, scan, since
+
+    def finish_alert_location(self, local, pose, source, event_at):
+        if not self.mapping.navigation_allowed() or self.configuration.syncing or self._map().record != local.record:
+            raise Rejected('MAP_MISMATCH')
+        through = self.localization.stationary_through(event_at)
+        if through is None:
+            raise Rejected('ALERT_POSITION_CHANGED_OR_UNKNOWN')
+        from datetime import datetime, timezone
+        x, y, yaw = (float(v) for v in pose)
+        localized_at = datetime.fromtimestamp(through, timezone.utc).isoformat(timespec='milliseconds')
+        return dict(mapKey=local.map_path.stem, mapSha256=local.record['image_sha256'],
+                    x=x, y=y, yaw=yaw, source=source, localizedAt=localized_at.replace('+00:00', 'Z'))
 
     def set_initial_pose(self, params, save_as_start, request_id=None):
         """Publish one /initialpose on the registered map; localization stays UNVERIFIED until confirmed."""

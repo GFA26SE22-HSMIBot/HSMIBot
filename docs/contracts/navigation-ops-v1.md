@@ -137,6 +137,27 @@ outside the read-only config bind. It is written only when the user selects it, 
 same START rules (official active map, FREE cell), atomically, keeping the previous file as
 `*.previous` for rollback.
 
+### Alert location on the operations channel
+
+`AUTO_LOCALIZE` continues to accept empty parameters for existing Web clients. An explicit
+`{"purpose":"MANUAL"}` has the same behavior. For an alert, Backend sends
+`{"purpose":"ALERT","eventAt":"2026-12-12T10:25:31Z"}` with the usual request ID, timestamps
+and expiry. The capture time may precede the request by up to six seconds.
+
+An `ALERT` operation checks odometry from the earlier of the event and the scan or AMCL
+sample through completion. The Robot first considers fresh AMCL with bounded covariance.
+Otherwise it uses the same scan matcher as manual localization. An accepted ACK uses
+`ALERT_LOCATION_RESOLVED` with a `result` containing `mapKey`, `mapSha256`, `x`, `y`,
+`yaw`, `source` (`AMCL` or `SCAN_MATCHING`) and `localizedAt`. Coordinates use the map
+frame, metres and radians. `localizedAt` is the end of the verified odometry interval. The result
+leaves `/initialpose`, START and navigation readiness alone.
+
+Backend delivers alerts and evidence independently, then matches each ACK to its request
+ID and active map. One request can update several alerts from the verified interval.
+Where no measured zone is available during a Mission, recent route or endpoint evidence
+can supply an estimated zone. Backend publishes location changes through STOMP
+`alert.updated` with reason `LOCATION`.
+
 ## 3. Telemetry `localization` (optional key)
 
 ```json

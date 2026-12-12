@@ -2492,9 +2492,65 @@
           "format": "date-time"
         },
         "params": {
-          "type": "object",
-          "additionalProperties": false,
-          "maxProperties": 0
+          "type": "object"
+        }
+      },
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "AUTO_LOCALIZE"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "maxProperties": 0
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "purpose"
+                ],
+                "properties": {
+                  "purpose": {
+                    "const": "MANUAL"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "purpose",
+                  "eventAt"
+                ],
+                "properties": {
+                  "purpose": {
+                    "const": "ALERT"
+                  },
+                  "eventAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "additionalProperties": false,
+            "maxProperties": 0
+          }
         }
       }
     },
@@ -2777,6 +2833,81 @@
         "observedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mapKey",
+            "mapSha256",
+            "x",
+            "y",
+            "yaw",
+            "source",
+            "localizedAt"
+          ],
+          "properties": {
+            "mapKey": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+            },
+            "mapSha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "x": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "y": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "yaw": {
+              "type": "number",
+              "minimum": -3.141592653589793,
+              "maximum": 3.141592653589793
+            },
+            "source": {
+              "enum": [
+                "AMCL",
+                "SCAN_MATCHING"
+              ]
+            },
+            "localizedAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "status": {
+            "const": "ALERT_LOCATION_RESOLVED"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "accepted": {
+            "const": true
+          },
+          "operation": {
+            "const": "AUTO_LOCALIZE"
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "required": [
+            "result"
+          ]
         }
       }
     }

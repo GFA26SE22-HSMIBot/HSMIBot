@@ -251,6 +251,43 @@ class LocalizationGuard:
         return scan_points(msg.ranges, msg.angle_min, msg.angle_increment, msg.range_min, msg.range_max,
                            rotation, (t.x, t.y))
 
+    def alert_amcl_pose(self, sigma_xy, sigma_yaw):
+        """Read a recent AMCL estimate with bounded uncertainty, independently of operator confirmation."""
+        pose = self.last_pose
+        if (not self.active or not 0 <= self.clock() - self.lifecycle_checked <= MAX_AGE
+                or not self.pose_seen or self.pose_owner is None or self._owner() != self.pose_owner or pose is None
+                or not self._stamp_fresh(pose.header.stamp)
+                or not covariance_within(pose.pose.covariance, sigma_xy, sigma_yaw)):
+            return None
+        p, q = pose.pose.pose.position, pose.pose.pose.orientation
+        return (p.x, p.y, math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y ** 2 + q.z ** 2)))
+
+    def stationary_through(self, event_at):
+        """Return the latest odometry timestamp if the robot stayed still from event_at."""
+        try:
+            latest = self.buffer.lookup_transform('odom', 'base_footprint', self.Time())
+            last = latest.header.stamp.sec + latest.header.stamp.nanosec / 1e9
+            if not self._stamp_fresh(latest.header.stamp) or last < event_at or last - event_at > 9:
+                return None
+            now = self.node.get_clock().now().nanoseconds / 1e9
+            if now - last > 0.5:
+                return None
+            reference = latest.transform
+            p, q = reference.translation, reference.rotation
+            if not all(finite(v) for v in (p.x, p.y, q.x, q.y, q.z, q.w)):
+                return None
+            for index in range(math.ceil((last - event_at) / 0.2)):
+                stamp = self.Time(nanoseconds=int((event_at + 0.2 * index) * 1e9))
+                sample = self.buffer.lookup_transform('odom', 'base_footprint', stamp).transform
+                s, r = sample.translation, sample.rotation
+                if (not all(finite(v) for v in (s.x, s.y, r.x, r.y, r.z, r.w))
+                        or math.hypot(s.x - p.x, s.y - p.y) > 0.03
+                        or abs(q.x * r.x + q.y * r.y + q.z * r.z + q.w * r.w) < math.cos(math.radians(1.5))):
+                    return None
+            return last
+        except Exception:
+            return None
+
     def _verify(self, request, response):
         self.ready()  # Refresh evidence at the confirmation instant.
         accepted = self.state.verify(request.data)
