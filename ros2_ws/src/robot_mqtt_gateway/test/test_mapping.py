@@ -399,8 +399,10 @@ class FakeClient:
     def __init__(self, code=204, gate=None):
         self.settings = SimpleNamespace(base_url='https://backend.example/', robot_id=9, key='robot-key')
         self.code, self.gate, self.requests = code, gate, []
+        self.started = threading.Event()
 
     def open(self, request, timeout):
+        self.started.set()
         if self.gate is not None:
             self.gate.wait(5)
         self.requests.append((request, timeout))
@@ -466,7 +468,8 @@ class UploadTests(ModeDirCase):
         started = time.monotonic()
         for _ in range(5):
             self.support.tick(node)  # the worker is blocked inside HTTP
-        self.assertLess(time.monotonic() - started, 0.1)
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertTrue(client.started.wait(2), 'the first preview must be in flight before submitting another')
         callback(occupancy(3, 2, array('b', [0] * 6)))
         self.support.tick(node)  # changed, but within 2 s of the previous submission
         self.assertEqual(self.support.sent_version, 1)

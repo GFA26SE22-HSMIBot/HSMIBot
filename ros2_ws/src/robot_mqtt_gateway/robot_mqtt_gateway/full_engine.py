@@ -271,10 +271,13 @@ class FullEngine(Engine):
             raise Rejected('QOS_OR_RETAIN_REJECTED')
         value = full_protocol.validate_cancel(decode(raw))
         self.journal.cancel(value)  # Commit the tombstone BEFORE inbound MQTT PUBACK.
-        row = self.journal.get(value['commandId'])
-        if row is None or row['state'] not in ('RECEIVED', 'IN_FLIGHT'):
-            return  # unknown yet, or terminal: the cached result is replayed as usual
+        self._finish_cancel(value['commandId'])
+
+    def _finish_cancel(self, command_id):
         with self.transport.gate:
+            row = self.journal.get(command_id)
+            if row is None or row['state'] not in ('RECEIVED', 'IN_FLIGHT'):
+                return  # unknown yet, or terminal: the cached result is replayed as usual
             self.ros.cancel(row['ros_step'])  # revoke motor authority before persistence
             Engine.failure(self, row, full_protocol.CANCELED_BY_BACKEND)
             self.started.pop(row['id'], None)
@@ -311,6 +314,9 @@ class FullEngine(Engine):
             self.journal.record_execution_finish(row['id'], self.clock())
 
     def fence_pending(self):
+        # A durable cancel takes effect even during the isolation grace window.
+        for ident in self.journal.pending_cancels():
+            self._finish_cancel(ident)
         super().fence_pending()
         for row in self.journal.rows('IN_FLIGHT'):
             command = json.loads(row['command'])
