@@ -341,7 +341,7 @@ collision_monitor:
       type: "polygon"
       # 0.05 m beyond footprint (circumradius ~0.266 m <= inflation 0.28). Slowdown zone still
       # provides the main people-braking buffer.
-      # hsmibot_mapping.launch.py disables both zones for supervised Teleop.
+      # Mapping launch starts with both zones off (MANUAL Teleop); Gateway enables them for AUTO.
       points: [0.20, 0.175, 0.20, -0.175, -0.20, -0.175, -0.20, 0.175]
       action_type: "stop"
       # ROS 2 Humble name/semantics: trigger when points_inside > max_points.

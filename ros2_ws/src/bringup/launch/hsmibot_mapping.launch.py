@@ -28,7 +28,7 @@ ACTUATION_DELAY_SECONDS = 20.0
 # Activation order as in FULL: no safe output exists until the collision monitor is active.
 LIFECYCLE_NODES = ('velocity_smoother', 'collision_monitor')
 TF_REMAPS = [('/tf', 'tf'), ('/tf_static', 'tf_static')]
-# Supervised Teleop maps right up to walls: the monitor stays in the chain (graph checks) but never limits.
+# MANUAL Teleop maps up to walls: zones stay off at launch. Gateway turns them on for driveMode AUTO.
 MAPPING_ZONES_OFF = {'stop_zone.enabled': False, 'slowdown_zone.enabled': False}
 
 
@@ -44,6 +44,7 @@ def safety_chain_specs():
              parameters=[NAV2_PARAMS],
              remappings=TF_REMAPS + [('cmd_vel', '/full/cmd_vel_nav'), ('cmd_vel_smoothed', '/full/cmd_vel_smoothed')]),
         # Topics /full/cmd_vel_smoothed -> /full/cmd_vel_safe come from nav2_params.yaml, as in FULL.
+        # Zones default off for free MANUAL Teleop; FullRos enables them while driveMode is AUTO.
         dict(package='nav2_collision_monitor', executable='collision_monitor', name='collision_monitor',
              parameters=[NAV2_PARAMS, MAPPING_ZONES_OFF], remappings=list(TF_REMAPS)),
         dict(package='nav2_lifecycle_manager', executable='lifecycle_manager', name='lifecycle_manager_mapping',

@@ -630,6 +630,35 @@ class MappingGraphTests(ModeDirCase):
             self.assertEqual(self.ros.teleop(self.sample()), 'ACTIVE')
         self.ros.stop_teleop()
 
+    def test_auto_mapping_enables_collision_zones_manual_disables(self):
+        applied = []
+        self.ros.set_collision_zones = applied.append
+        self.write_status(mode='MAPPING', driveMode='AUTO')
+        with patch.object(self.ros, '_explore_pose', return_value=(0.0, 0.0, 0.0)), \
+                patch('robot_mqtt_gateway.auto_explore.explore_command', return_value=(0.1, 0.0)), \
+                patch.object(FullRos, 'teleop_graph_ready', return_value=True):
+            self.ros.auto_mapping_tick()
+        self.assertEqual(applied, [True])
+        self.assertEqual(self.ros._collision_zones_enabled, True)
+        self.assertEqual(self.ros.teleop_session, '__auto_map__')
+        self.write_status(mode='MAPPING', driveMode='MANUAL')
+        self.ros.auto_mapping_tick()
+        self.assertEqual(applied, [True, False])
+        self.assertIsNone(self.ros.teleop_session)
+        with patch.object(FullRos, 'teleop_graph_ready', return_value=True):
+            self.assertEqual(self.ros.teleop(self.sample()), 'ACTIVE')
+        self.assertEqual(applied, [True, False])  # already False; no duplicate SetParameters
+        self.ros.stop_teleop()
+
+    def test_auto_mapping_does_not_drive_until_zones_are_on(self):
+        self.write_status(mode='MAPPING', driveMode='AUTO')
+        with patch.object(self.ros, '_sync_mapping_collision_zones', return_value=False), \
+                patch.object(FullRos, 'teleop_graph_ready', return_value=True), \
+                patch('robot_mqtt_gateway.auto_explore.explore_command', return_value=(0.1, 0.0)) as explore:
+            self.ros.auto_mapping_tick()
+        explore.assert_not_called()
+        self.assertIsNone(self.ros.teleop_session)
+
 
 class StartSaveTests(ModeDirCase):
     """saveAsStart falls back to a host SAVE_START only when the Gateway has no writable START of its own."""
