@@ -159,6 +159,7 @@ class FullRos:
         self._collision_zone_client = None
         # In-flight SetParameters desired state; never block+spin inside the 50 ms timer tick.
         self._collision_zones_pending = None
+        self._collision_zones_pending_since = None
         self._collision_zone_generation = 0
         # STOP/SAVE must see idle while AUTO holds an internal Teleop lease; suspend the explorer
         # so the 50 ms tick cannot re-admit motion between _stop_auto_mapping and the idle check.
@@ -410,16 +411,20 @@ class FullRos:
             setter(enabled)
             self._collision_zones_enabled = enabled
             self._collision_zones_pending = None
+            self._collision_zones_pending_since = None
             return True
-        # Same desired state already requested; wait for the done callback on a later tick.
+        # Same desire already in flight: wait briefly, then resend if the callback was lost.
         if self._collision_zones_pending is enabled:
-            return False
-        try:
-            from rcl_interfaces.srv import SetParameters
-            from rclpy.parameter import Parameter
-        except ImportError:
-            return False
+            started = self._collision_zones_pending_since
+            if started is not None and time.monotonic() - started < 2.0:
+                return False
+            self._collision_zones_pending = None
+            self._collision_zones_pending_since = None
         if self._collision_zone_client is None:
+            try:
+                from rcl_interfaces.srv import SetParameters
+            except ImportError:
+                return False
             create = getattr(self.node, 'create_client', None)
             if create is None:
                 return False
@@ -427,14 +432,21 @@ class FullRos:
         client = self._collision_zone_client
         if not client.service_is_ready() and not client.wait_for_service(timeout_sec=0.05):
             return False
-        request = SetParameters.Request()
-        request.parameters = [
-            Parameter('stop_zone.enabled', Parameter.Type.BOOL, enabled).to_parameter_msg(),
-            Parameter('slowdown_zone.enabled', Parameter.Type.BOOL, enabled).to_parameter_msg(),
-        ]
+        try:
+            from rcl_interfaces.srv import SetParameters
+            from rclpy.parameter import Parameter
+            request = SetParameters.Request()
+            request.parameters = [
+                Parameter('stop_zone.enabled', Parameter.Type.BOOL, enabled).to_parameter_msg(),
+                Parameter('slowdown_zone.enabled', Parameter.Type.BOOL, enabled).to_parameter_msg(),
+            ]
+        except ImportError:
+            # Unit tests inject a client that ignores the request body.
+            request = object()
         self._collision_zone_generation += 1
         generation = self._collision_zone_generation
         self._collision_zones_pending = enabled
+        self._collision_zones_pending_since = time.monotonic()
         future = client.call_async(request)
 
         def _done(fut, desired=enabled, gen=generation):
@@ -442,6 +454,7 @@ class FullRos:
                 return  # superseded by a newer AUTO/MANUAL request
             if self._collision_zones_pending is desired:
                 self._collision_zones_pending = None
+                self._collision_zones_pending_since = None
             try:
                 result = fut.result()
             except Exception:
@@ -1095,11 +1108,14 @@ class FullRos:
                 self._auto_mapping_suspend = True
                 self._stop_auto_mapping()
             if self.configuration.syncing or self.active is not None or not self.idle():
-                if operation == 'SAVE_MAP':
-                    self._auto_mapping_suspend = False  # allow AUTO to resume after a rejected save
+                # Rejected before Mode Manager runs: clear suspend so AUTO can drive again.
+                self._auto_mapping_suspend = False
                 raise Rejected('ROBOT_BUSY')
             try:
                 return self.mapping.request(operation, params, request_id)
+            except Exception:
+                self._auto_mapping_suspend = False
+                raise
             finally:
                 # STOP/APPLY/ROLLBACK keep suspend until mode leaves MAPPING; SAVE stays in MAPPING+AUTO.
                 if operation == 'SAVE_MAP':
