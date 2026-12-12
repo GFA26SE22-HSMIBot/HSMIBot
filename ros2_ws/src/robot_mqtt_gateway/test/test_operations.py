@@ -429,7 +429,7 @@ class FullRosOperationTests(unittest.TestCase):
             status = self.ros.set_initial_pose(self.params(saveAsStart=True), True)
             self.assertEqual(status, 'INITIAL_POSE_PUBLISHED_START_SAVED')
             record = json.loads(target.read_text())
-            self.assertEqual(record, dict(schema_version='1.0', map_name='map_apartment_20261104.yaml',
+            self.assertEqual(record, dict(schema_version='1.0', map_name=self.local.map_path.name,
                                           endpoint_key='FE_INITIAL_POSE', x=self.free[0], y=self.free[1],
                                           yaw=math.pi / 2))
             self.assertEqual(start_pose(target, self.local.map_path, self.local.params)['x'], self.free[0])

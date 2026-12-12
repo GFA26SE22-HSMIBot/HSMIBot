@@ -114,6 +114,8 @@ class CancelEngineTests(GatewayCase):
         self.ros.graph_ready = lambda: False
         self.engine.tick()
         self.assertEqual(self.result()['error'], CANCELED)
+        self.assertEqual(self.ros.cancels, [(self.ros.requests[0]['step_id'], 'IN_FLIGHT')])
+        self.assertFalse(self.ros.stops)
 
     def test_cancel_before_command_prevents_any_later_dispatch(self):
         self.receive_cancel()

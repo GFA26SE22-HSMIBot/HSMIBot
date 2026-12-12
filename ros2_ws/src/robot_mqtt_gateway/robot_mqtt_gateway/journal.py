@@ -197,6 +197,15 @@ class Journal:
     def canceled(self, ident):
         return self.db.execute('SELECT 1 FROM cancels WHERE id=?', (ident,)).fetchone() is not None
 
+    def pending_cancels(self):
+        """Recover persisted cancels for admitted commands, with running work first."""
+        return [row[0] for row in self.db.execute("""
+            SELECT c.id FROM commands c
+            JOIN cancels x ON x.id = c.id AND x.workflow = c.workflow AND x.step = c.step
+            WHERE c.state IN ('IN_FLIGHT', 'RECEIVED')
+            ORDER BY c.state, c.id
+        """)]
+
     def acknowledge(self, ack):
         row = self.get(ack['commandId'])
         if (not row or row['workflow'] != ack['missionId'] or row['step'] != ack['missionStepId']

@@ -122,6 +122,16 @@ def validate_operation(value, now):
         # {} = MANUAL (older Backend); optional driveMode AUTO|MANUAL for frontier auto-scan.
         valid = (isinstance(params, dict) and
                  (not params or (set(params) == {'driveMode'} and params['driveMode'] in ('AUTO', 'MANUAL'))))
+    elif value['operation'] == 'AUTO_LOCALIZE' and params:
+        valid = params == {'purpose': 'MANUAL'}
+        if (isinstance(params, dict) and set(params) == {'purpose', 'eventAt'}
+                and params['purpose'] == 'ALERT' and isinstance(params['eventAt'], str)
+                and params['eventAt'].endswith('Z')):
+            try:
+                event_at = instant(params['eventAt'])
+                valid = sent - Decimal(6) <= event_at <= sent
+            except Rejected:
+                valid = False
     elif value['operation'] == 'SAVE_MAP':
         valid = isinstance(params, dict) and set(params) == {'name'} and isinstance(params['name'], str)
         if valid and not MAPPING_NAME.fullmatch(params['name']):
@@ -142,11 +152,14 @@ def validate_operation(value, now):
     return value
 
 
-def operation_ack(request, operation, accepted, status, observed_at):
+def operation_ack(request, operation, accepted, status, observed_at, result=None):
     if not OPERATION_STATUS.fullmatch(status):
         raise Rejected('INVALID_OPERATION_STATUS')
-    return dict(schemaVersion=2, type='OPERATION_ACK', robotId='hsmibot', requestId=request,
-                operation=operation, accepted=accepted, status=status, observedAt=observed_at)
+    ack = dict(schemaVersion=2, type='OPERATION_ACK', robotId='hsmibot', requestId=request,
+               operation=operation, accepted=accepted, status=status, observedAt=observed_at)
+    if result is not None:
+        ack['result'] = result
+    return ack
 
 
 def _utc(seconds):

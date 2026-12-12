@@ -120,7 +120,8 @@ class RobotCase(unittest.TestCase):
         (self.repo / active_map.CONFIG_REL).parent.mkdir(parents=True)
         for suffix in ('.yaml', '.pgm'):
             shutil.copyfile(ROOT / active_map.MAPS_REL / (OFFICIAL + suffix), self.maps / (OFFICIAL + suffix))
-        shutil.copyfile(ROOT / active_map.CONFIG_REL, self.repo / active_map.CONFIG_REL)
+        (self.repo / active_map.CONFIG_REL).write_text(json.dumps(dict(schema_version='1.0', active_map=None)))
+        active_map.register(OFFICIAL + '.yaml', self.repo)
         agent = self.repo / 'ros2_ws/src/robot_agent/robot_agent'
         agent.mkdir(parents=True)
         shutil.copyfile(ROOT / 'ros2_ws/src/robot_agent/robot_agent/start_pose.py', agent / 'start_pose.py')

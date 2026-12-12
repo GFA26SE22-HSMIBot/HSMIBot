@@ -79,7 +79,7 @@ class DeploymentTests(unittest.TestCase):
                 imported.update(name.split('.')[0] for name in names)
         external = imported - sys.stdlib_module_names - {'robot_agent', 'robot_mqtt_gateway'}
         ros = {'rclpy', 'action_msgs', 'nav2_msgs', 'nav_msgs', 'std_msgs', 'geometry_msgs',
-               'tf2_ros', 'sensor_msgs', 'lifecycle_msgs', 'std_srvs'}
+               'tf2_ros', 'sensor_msgs', 'lifecycle_msgs', 'std_srvs', 'rcl_interfaces'}
         self.assertEqual(external, ros | {'yaml', 'jsonschema', 'paho', 'numpy'}, 'Review new external runtime imports')
         packages = self.image_packages()
         self.assertTrue({'ros-humble-' + name.replace('_', '-') for name in ros} <= packages,

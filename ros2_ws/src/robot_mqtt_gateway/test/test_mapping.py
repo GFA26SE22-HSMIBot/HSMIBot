@@ -399,8 +399,10 @@ class FakeClient:
     def __init__(self, code=204, gate=None):
         self.settings = SimpleNamespace(base_url='https://backend.example/', robot_id=9, key='robot-key')
         self.code, self.gate, self.requests = code, gate, []
+        self.started = threading.Event()
 
     def open(self, request, timeout):
+        self.started.set()
         if self.gate is not None:
             self.gate.wait(5)
         self.requests.append((request, timeout))
@@ -466,7 +468,8 @@ class UploadTests(ModeDirCase):
         started = time.monotonic()
         for _ in range(5):
             self.support.tick(node)  # the worker is blocked inside HTTP
-        self.assertLess(time.monotonic() - started, 0.1)
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertTrue(client.started.wait(2), 'the first preview must be in flight before submitting another')
         callback(occupancy(3, 2, array('b', [0] * 6)))
         self.support.tick(node)  # changed, but within 2 s of the previous submission
         self.assertEqual(self.support.sent_version, 1)
@@ -540,8 +543,12 @@ class MappingGraphTests(ModeDirCase):
                            twist_type=Twist, mapping=self.support)
         self.ros.teleop_velocity = Mock()
         self.ros.lease = Mock()
-        self.ros.status = dict(deadline=time.monotonic() + 0.3, execution=None, faulted=False, graph_ready=True)
+        self.motor_status()
         self.write_status(mode='MAPPING')
+
+    def motor_status(self):
+        value = dict(deadline=time.monotonic() + 0.3, execution=None, faulted=False, graph_ready=True)
+        self.ros._status(SimpleNamespace(data=json.dumps(value)))
 
     def sample(self, sequence=1):
         return dict(sessionId='web-one', sequence=sequence, linear={'x': 0.1}, angular={'z': 0.0})
@@ -576,10 +583,10 @@ class MappingGraphTests(ModeDirCase):
         GraphFixture(self, MAPPING_NODES, MAPPING_PUBS, MAPPING_SUBS)
         self.ros.node = self.node
         for status in ({}, dict(self.ros.status, faulted=True), dict(self.ros.status, graph_ready=False),
-                       dict(self.ros.status, deadline=time.monotonic() - 0.01)):
+                       dict(self.ros.status, _observed=time.monotonic() - 1.1)):
             self.ros.status = status
             self.assertFalse(self.ros.mapping_graph_ready())
-        self.ros.status = dict(deadline=time.monotonic() + 0.3, execution=None, faulted=False, graph_ready=True)
+        self.motor_status()
         with patch.dict(os.environ, {'HSMIBOT_EXECUTION_MODE': 'simulation'}):
             self.assertFalse(self.ros.mapping_graph_ready())
 

@@ -9,12 +9,13 @@ next Mission clears the latch once Nav2 is idle.
 """
 
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 import json
 from datetime import datetime, timezone
 
 from robot_mqtt_gateway import full_protocol
 from robot_mqtt_gateway.engine import Engine
-from robot_mqtt_gateway.protocol import Rejected, canonical, decode
+from robot_mqtt_gateway.protocol import Rejected, canonical, decode, instant
 
 # Recent OPERATION requestIds; a broker redelivery inside the 10 s window re-sends the original ACK.
 OPERATION_ACK_CACHE = 128
@@ -39,6 +40,9 @@ class FullEngine(Engine):
         super().__init__(*args, **kwargs)
         self.topics = full_protocol.topics(self.config.topic_prefix)
         self.operation_acks = OrderedDict()
+        self.alert_location_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='alert-location')
+        self.alert_location = None
+        self.alert_location_interrupted = False
         self._isolation_since = {}
         if uncertain:
             self.ros.stop(None, fault=True)
@@ -156,8 +160,14 @@ class FullEngine(Engine):
             self.operation_acks.move_to_end(identity[0])
             self.transport.publish(self.topics['OPERATION_ACK'], full_protocol.canonical(ack))
             return  # a redelivery never executes again
+        result = None
         try:
             full_protocol.validate_operation(value, self.now())
+            alert_request = identity[1] == 'AUTO_LOCALIZE' and value['params'].get('purpose') == 'ALERT'
+            if self.alert_location is not None and identity[1] == 'AUTO_LOCALIZE':
+                if self.alert_location[0] == identity:
+                    return  # operation redelivery while the scan match is running
+                raise Rejected('ROBOT_BUSY')
             # AUTO frontier holds an internal Teleop lease; that alone must not block Mapping Studio
             # STOP/SAVE/APPLY/ROLLBACK (mapping_operation clears the lease before Mode Manager enqueue).
             mapping_interrupt = identity[1] in (
@@ -167,7 +177,7 @@ class FullEngine(Engine):
             if (self.journal.rows('RECEIVED', 'IN_FLIGHT') or self.ros.active is not None
                     or (not self.ros.idle() and not auto_only)):
                 raise Rejected('ROBOT_BUSY')
-            if self.ros.faulted and not self.ros.clear_fault():
+            if not alert_request and self.ros.faulted and not self.ros.clear_fault():
                 raise Rejected('GOAL_UNRESOLVED')
             if identity[1] == 'SET_INITIAL_POSE':
                 params = value['params']
@@ -175,7 +185,18 @@ class FullEngine(Engine):
             elif identity[1] == 'CONFIRM_LOCALIZATION':
                 status = self.ros.confirm_localization()
             elif identity[1] == 'AUTO_LOCALIZE':
-                status = self.ros.auto_localize()
+                if not alert_request:
+                    status = self.ros.auto_localize()
+                else:
+                    event_at = float(instant(value['params']['eventAt']))
+                    local, pose, scan, since = self.ros.prepare_alert_location(event_at)
+                    if pose is None:
+                        work = self.alert_location_worker.submit(self.ros._match_pose, local, scan)
+                        self.alert_location = (identity, local, since, instant(value['expiresAt']), work)
+                        self.alert_location_interrupted = False
+                        return
+                    result = self.ros.finish_alert_location(local, pose, 'AMCL', since)
+                    status = 'ALERT_LOCATION_RESOLVED'
             else:
                 # Asynchronous host request; the outcome arrives in telemetry `mode`.
                 status = self.ros.mapping_operation(identity[1], value['params'], identity[0])
@@ -187,13 +208,38 @@ class FullEngine(Engine):
             status, accepted = 'NOT_READY', False
         if identity is None:
             raise Rejected(status)  # no well-formed requestId to answer
-        ack = full_protocol.operation_ack(identity[0], identity[1], accepted, status, observed(self.clock()))
+        self._send_operation_ack(identity, accepted, status, result)
+        if not accepted:
+            raise Rejected(status)
+
+    def _send_operation_ack(self, identity, accepted, status, result=None):
+        ack = full_protocol.operation_ack(identity[0], identity[1], accepted, status, observed(self.clock()), result)
         self.operation_acks[identity[0]] = ack
         while len(self.operation_acks) > OPERATION_ACK_CACHE:
             self.operation_acks.popitem(last=False)
         self.transport.publish(self.topics['OPERATION_ACK'], full_protocol.canonical(ack))
-        if not accepted:
-            raise Rejected(status)
+
+    def _poll_alert_location(self):
+        if self.alert_location is None:
+            return
+        identity, local, since, expires, work = self.alert_location
+        if self.journal.rows('RECEIVED', 'IN_FLIGHT') or not self.ros.idle() or self.ros.active is not None:
+            self.alert_location_interrupted = True
+        if not work.done():
+            return
+        self.alert_location = None
+        try:
+            if self.now() >= expires:
+                raise Rejected('REQUEST_EXPIRED')
+            if self.alert_location_interrupted:
+                raise Rejected('ROBOT_BUSY')
+            result = self.ros.finish_alert_location(local, work.result()[:3], 'SCAN_MATCHING', since)
+        except Rejected as exc:
+            self._send_operation_ack(identity, False, exc.args[0])
+        except Exception:
+            self._send_operation_ack(identity, False, 'NOT_READY')
+        else:
+            self._send_operation_ack(identity, True, 'ALERT_LOCATION_RESOLVED', result)
 
     def receive_one(self, topic, raw, qos, retained, epoch):
         self.fence_pending()
@@ -225,10 +271,13 @@ class FullEngine(Engine):
             raise Rejected('QOS_OR_RETAIN_REJECTED')
         value = full_protocol.validate_cancel(decode(raw))
         self.journal.cancel(value)  # Commit the tombstone BEFORE inbound MQTT PUBACK.
-        row = self.journal.get(value['commandId'])
-        if row is None or row['state'] not in ('RECEIVED', 'IN_FLIGHT'):
-            return  # unknown yet, or terminal: the cached result is replayed as usual
+        self._finish_cancel(value['commandId'])
+
+    def _finish_cancel(self, command_id):
         with self.transport.gate:
+            row = self.journal.get(command_id)
+            if row is None or row['state'] not in ('RECEIVED', 'IN_FLIGHT'):
+                return  # unknown yet, or terminal: the cached result is replayed as usual
             self.ros.cancel(row['ros_step'])  # revoke motor authority before persistence
             Engine.failure(self, row, full_protocol.CANCELED_BY_BACKEND)
             self.started.pop(row['id'], None)
@@ -265,6 +314,9 @@ class FullEngine(Engine):
             self.journal.record_execution_finish(row['id'], self.clock())
 
     def fence_pending(self):
+        # A durable cancel takes effect even during the isolation grace window.
+        for ident in self.journal.pending_cancels():
+            self._finish_cancel(ident)
         super().fence_pending()
         for row in self.journal.rows('IN_FLIGHT'):
             command = json.loads(row['command'])
@@ -311,6 +363,7 @@ class FullEngine(Engine):
         super().tick()
         if self.closed:
             return
+        self._poll_alert_location()
         result = self.ros.poll()
         if isinstance(result, dict):
             self.ros_result(self.bounded(result))
@@ -342,5 +395,6 @@ class FullEngine(Engine):
 
     def close(self):
         self.closed = True
+        self.alert_location_worker.shutdown(wait=False, cancel_futures=True)
         self.ros.stop_teleop()
         self.ros.stop(None, fault=True)

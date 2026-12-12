@@ -128,8 +128,9 @@ class DwellProtocolTests(unittest.TestCase):
         value = self.cmd(dwell_input(16, return_to_start=False))
         self.assertEqual(full_protocol.validate(value, 'COMMAND'), value)
         self.assertIsNone(next(VALIDATOR.iter_errors(value), None))
-        self.assertEqual(full_protocol.patrol_seconds(dwell_input(3)), 4 * 30 + 3 * 5)
-        self.assertEqual(full_protocol.patrol_seconds(dwell_input(2, dwell=0)), 3 * 30)
+        self.assertEqual(full_protocol.patrol_seconds(dwell_input(3)), 3 * 30 + 3 * 5)
+        self.assertEqual(full_protocol.patrol_seconds(dwell_input(3, return_to_start=True)), 4 * 30 + 3 * 5)
+        self.assertEqual(full_protocol.patrol_seconds(dwell_input(2, dwell=0)), 2 * 30)
 
     def test_dwell_only_rejects_mixed_or_out_of_range_inputs(self):
         point = dwell_input(1)['waypoints'][0]
@@ -239,8 +240,7 @@ class FullRosPatrolTests(unittest.TestCase):
                     output=vision_raw(40), error=None)
         self.callbacks[EFFECT_RESULT](SimpleNamespace(data=json.dumps(late)))
         self.assertIsNone(self.ros.effect_result, 'a late answer is not the next read')
-        self.assertIsNone(self.visit())
-        result = self.arrive()
+        result = self.visit()
         self.assertEqual(result['output']['stops'][0], stop(None, None, None, None))
 
     def _expire_blocked_wait(self):
@@ -267,7 +267,8 @@ class FullRosPatrolTests(unittest.TestCase):
         self.ros._pose = lambda: (0.0, 0.0)
         fails = [SimpleNamespace(success=False, timed_out=False) for _ in range(1 + full_protocol.BLOCKED_MAX_RETRIES)]
         self.adapter.move_to_point.side_effect = [SimpleNamespace(success=True)] + fails + [SimpleNamespace(success=True)]
-        self.ros.dispatch(self.request)
+        request = dict(self.request, params=dict(self.request['params'], return_to_start=True))
+        self.ros.dispatch(request)
         self.assertIsNone(self.visit())
         # Moved while blocked → PATH_BLOCKED → skip second Endpoint, then return-to-start.
         self.assertIsNone(self._drive_blocked_attempts(1 + full_protocol.BLOCKED_MAX_RETRIES, (0.5, 0.0)))
@@ -445,7 +446,7 @@ class EngineTests(GatewayCase):
         return dict(workflow_id=request['workflow_id'], step_id=request['step_id'], status=status, output=output, error=error)
 
     def test_patrol_needs_a_deadline_covering_every_leg_and_stop(self):
-        self.assertEqual(self.seconds, 3 * 30 + 2 * 53)
+        self.assertEqual(self.seconds, 2 * 30 + 2 * 53)
         self.cmd = dict(self.cmd, expiresAt=self.expires(self.seconds))
         self.receive()
         self.engine.tick()
@@ -532,8 +533,8 @@ class FullRosDwellPatrolTests(unittest.TestCase):
         self.assertIsNone(self.ros.poll())  # dwell over: the next leg starts
         self.assertIsNone(self.arrive())
         self.now[0] += 5
-        self.assertIsNone(self.ros.poll())
         result = self.ros.poll()  # final dwell completes at the last Endpoint
+        self.assertIsNone(self.ros.poll())
         self.assertEqual([call.kwargs['x'] for call in self.adapter.move_to_point.call_args_list], [1.0, 2.0])
         empty = stop(None, None, None, None)
         self.assertEqual(result, dict(workflow_id='mission-2', step_id='step-3', status='SUCCEEDED', error=None,

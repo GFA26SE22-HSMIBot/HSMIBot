@@ -65,6 +65,7 @@ class Transport:
 class Ros:
     def __init__(self):
         self.is_ready, self.requests = True, []
+        self.active = self.nav_result = self.obstacle = self.patrol = None
         self.teleop_ticks = self.teleop_stops = 0
 
     def ready(self):
@@ -87,6 +88,8 @@ class Ros:
 
     def dispatch(self, value):
         self.requests.append(value)
+        if value['action'] == 'MOVE_TO_POINT':
+            self.active = value
 
 
 class GatewayCase(unittest.TestCase):
