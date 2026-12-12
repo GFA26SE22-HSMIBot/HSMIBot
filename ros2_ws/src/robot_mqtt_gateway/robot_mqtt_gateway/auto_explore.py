@@ -14,8 +14,9 @@ UNKNOWN = -1
 FREE_MAX = 25  # map_saver free band; occupied is >= 65
 
 # Command ceilings stay below the Gateway Teleop hard limits.
-LINEAR_SPEED = 0.18
-ANGULAR_SPEED = 0.45
+# Keep AUTO slower than MANUAL Teleop: mapping has no Nav2 costmap, only collision polygons.
+LINEAR_SPEED = 0.12
+ANGULAR_SPEED = 0.40
 TURN_ONLY_RAD = 0.45  # |bearing| above this → rotate in place
 # Subsample only on large grids so tiny unit fixtures still find frontiers.
 FRONTIER_STEP_LARGE = 2

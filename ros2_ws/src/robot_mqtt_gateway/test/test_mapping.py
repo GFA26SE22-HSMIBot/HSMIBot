@@ -730,8 +730,8 @@ class MappingGraphTests(ModeDirCase):
                 return self.future
 
         class _Result:
-            def __init__(self, ok):
-                self.results = [type('R', (), {'successful': ok})()]
+            def __init__(self, ok, n=4):
+                self.results = [type('R', (), {'successful': ok})() for _ in range(n)]
 
         client = _Client()
         self.ros._collision_zone_client = client
@@ -741,6 +741,7 @@ class MappingGraphTests(ModeDirCase):
         # A second tick with the same desire does not spam another SetParameters.
         self.assertFalse(self.ros._sync_mapping_collision_zones(True))
         self.assertIs(client.future, self.ros._collision_zone_client.future)
+        # Without rclpy on the host, request is a placeholder object; with ROS it carries 4 params.
         client.future.complete(_Result(True))
         self.assertEqual(self.ros._collision_zones_enabled, True)
         self.assertIsNone(self.ros._collision_zones_pending)

@@ -51,6 +51,10 @@ MAPPING_REQUIRED = ('slam_toolbox', 'velocity_smoother', 'collision_monitor', 'm
                     'ros_robot_controller', 'robot_mqtt_gateway_full')
 MAPPING_FORBIDDEN = LEGACY_FORBIDDEN | {'amcl', 'map_server', 'bt_navigator', 'controller_server', 'planner_server',
                                        'behavior_server', 'sim_motor_bridge', 'sim_rrc'}
+# nav2_params stop_zone is only ~5 cm past the footprint (Nav2 inflation coordination). Mapping AUTO has
+# no costmap, so enable a forward-biased box that actually stops before a wall contact at ~0.12 m/s.
+AUTO_MAPPING_STOP_POINTS = (0.45, 0.28, 0.45, -0.28, -0.22, -0.28, -0.22, 0.28)
+AUTO_MAPPING_SLOWDOWN_POINTS = (0.70, 0.40, 0.70, -0.40, -0.30, -0.40, -0.30, 0.40)
 
 
 def owner(node, topic, name, subscriptions=False):
@@ -440,6 +444,14 @@ class FullRos:
                 Parameter('stop_zone.enabled', Parameter.Type.BOOL, enabled).to_parameter_msg(),
                 Parameter('slowdown_zone.enabled', Parameter.Type.BOOL, enabled).to_parameter_msg(),
             ]
+            # Enlarge polygons only while arming AUTO; leave yaml footprints when turning zones off.
+            if enabled:
+                request.parameters.extend([
+                    Parameter('stop_zone.points', Parameter.Type.DOUBLE_ARRAY,
+                              list(AUTO_MAPPING_STOP_POINTS)).to_parameter_msg(),
+                    Parameter('slowdown_zone.points', Parameter.Type.DOUBLE_ARRAY,
+                              list(AUTO_MAPPING_SLOWDOWN_POINTS)).to_parameter_msg(),
+                ])
         except ImportError:
             # Unit tests inject a client that ignores the request body.
             request = object()
