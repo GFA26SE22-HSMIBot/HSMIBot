@@ -1963,6 +1963,17 @@
                   ],
                   "pattern": "^[A-Z0-9_]{1,80}$"
                 },
+                "driveMode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "AUTO",
+                    "MANUAL",
+                    null
+                  ]
+                },
                 "ageMs": {
                   "type": "integer",
                   "minimum": 0,
@@ -2516,8 +2527,72 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
         "operation": {
+          "const": "START_MAPPING"
+        },
+        "sentAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "params": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "maxProperties": 0
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "driveMode"
+              ],
+              "properties": {
+                "driveMode": {
+                  "enum": [
+                    "AUTO",
+                    "MANUAL"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "robotId",
+        "requestId",
+        "operation",
+        "sentAt",
+        "expiresAt",
+        "params"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 2
+        },
+        "type": {
+          "const": "OPERATION"
+        },
+        "robotId": {
+          "const": "hsmibot"
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "operation": {
           "enum": [
-            "START_MAPPING",
             "STOP_MAPPING",
             "ROLLBACK_MAP",
             "RESTART_GATEWAY"

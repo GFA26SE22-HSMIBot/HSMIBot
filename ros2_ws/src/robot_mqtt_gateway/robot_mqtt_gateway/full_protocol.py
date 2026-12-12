@@ -118,6 +118,10 @@ def validate_operation(value, now):
     params = value['params']
     if value['operation'] == 'SET_INITIAL_POSE':
         valid = _initial_pose_params(params)
+    elif value['operation'] == 'START_MAPPING':
+        # {} = MANUAL (older Backend); optional driveMode AUTO|MANUAL for frontier auto-scan.
+        valid = (isinstance(params, dict) and
+                 (not params or (set(params) == {'driveMode'} and params['driveMode'] in ('AUTO', 'MANUAL'))))
     elif value['operation'] == 'SAVE_MAP':
         valid = isinstance(params, dict) and set(params) == {'name'} and isinstance(params['name'], str)
         if valid and not MAPPING_NAME.fullmatch(params['name']):

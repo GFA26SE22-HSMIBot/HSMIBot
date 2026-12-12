@@ -119,10 +119,15 @@ class ProtocolTests(unittest.TestCase):
                              ('APPLY_MAP', {'name': 'abc', 'imageSha256': HASH[:-1]}),
                              ('APPLY_MAP', {'name': 'abc', 'imageSha256': HASH, 'houseId': 1}),
                              ('SAVE_MAP', {'name': 'abc', 'imageSha256': HASH}),
-                             ('START_MAPPING', {'name': 'abc'}), ('ROLLBACK_MAP', {'force': True}),
+                             ('START_MAPPING', {'name': 'abc'}), ('START_MAPPING', {'driveMode': 'FAST'}),
+                             ('ROLLBACK_MAP', {'force': True}),
                              ('STOP_MAPPING', [])):
             with self.subTest(kind=kind, params=params), self.assertRaisesRegex(Rejected, '^INVALID_OPERATION$'):
                 full_protocol.validate_operation(operation(kind, params), WALL + 1)
+        for params in ({}, {'driveMode': 'MANUAL'}, {'driveMode': 'AUTO'}):
+            value = operation('START_MAPPING', params)
+            self.assertEqual(full_protocol.validate_operation(value, WALL + 1), value)
+            self.assertIsNone(next(VALIDATOR.iter_errors(value), None), params)
         with self.assertRaisesRegex(Rejected, '^REQUEST_EXPIRED$'):
             full_protocol.validate_operation(operation('START_MAPPING'), WALL + 10)
 
@@ -613,6 +618,18 @@ class MappingGraphTests(ModeDirCase):
         self.ros.stop_teleop()
         self.assertEqual(self.ros.mapping_operation('STOP_MAPPING', {}, REQUEST), 'MODE_CHANGE_REQUESTED')
 
+    def test_auto_drive_mode_locks_human_teleop(self):
+        self.write_status(mode='MAPPING', driveMode='AUTO')
+        self.assertEqual(self.support.drive_mode(), 'AUTO')
+        with self.assertRaisesRegex(Rejected, 'AUTO_MAPPING_ACTIVE'):
+            self.ros.teleop(self.sample())
+        self.write_status(mode='MAPPING', driveMode='MANUAL')
+        self.assertEqual(self.support.drive_mode(), 'MANUAL')
+        # Graph readiness is covered by other MappingGraphTests; here only the AUTO fence matters.
+        with patch.object(FullRos, 'teleop_graph_ready', return_value=True):
+            self.assertEqual(self.ros.teleop(self.sample()), 'ACTIVE')
+        self.ros.stop_teleop()
+
 
 class StartSaveTests(ModeDirCase):
     """saveAsStart falls back to a host SAVE_START only when the Gateway has no writable START of its own."""
@@ -680,7 +697,7 @@ class TelemetryModeTests(ModeDirCase):
         self.assertEqual(self.snapshot()['mode'], dict(
             mode='MAPPING', state='ACTIVE', activeMap='map_apartment_20261104', activeMapSha256=None, previousMap=None,
             maps=['home_20261110', 'map_apartment_20261104'], lastRequestId=REQUEST, lastResult='MAP_SAVED',
-            ageMs=800))
+            driveMode=None, ageMs=800))
         self.write_status(updatedAt=WALL - 60)
         self.assertEqual(self.snapshot()['mode']['ageMs'], 60000)
 
