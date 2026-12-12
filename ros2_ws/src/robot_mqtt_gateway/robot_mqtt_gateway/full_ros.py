@@ -538,9 +538,12 @@ class FullRos:
                 if not self._sync_mapping_collision_zones(False):
                     self._stop_auto_mapping()
                     return
-                linear, angular = self._auto_escape_command(time.monotonic())
-                if linear is None:
-                    return  # still waiting for zones-off ACK / phase transition
+                command = self._auto_escape_command(time.monotonic())
+                if command is None:
+                    # Turn finished (or invalid phase): pause one tick, then resume explore.
+                    self._stop_auto_mapping()
+                    return
+                linear, angular = command
                 self._drive_auto_mapping(linear, angular)
                 return
             if not self._sync_mapping_collision_zones(True):
