@@ -18,6 +18,8 @@ FREE_MAX = 25  # map_saver free band; occupied is >= 65
 LINEAR_SPEED = 0.12
 ANGULAR_SPEED = 0.40
 TURN_ONLY_RAD = 0.45  # |bearing| above this → rotate in place
+# Inside the AUTO stop polygon (~0.45 m). Forward would be zeroed by collision_monitor anyway.
+BLOCK_RANGE = 0.40
 # Subsample only on large grids so tiny unit fixtures still find frontiers.
 FRONTIER_STEP_LARGE = 2
 LARGE_GRID_CELLS = 20_000
@@ -76,10 +78,12 @@ def nearest_frontier(grid, x: float, y: float):
     return best
 
 
-def explore_command(grid, pose, *, linear=LINEAR_SPEED, angular=ANGULAR_SPEED, turn_only=TURN_ONLY_RAD):
+def explore_command(grid, pose, *, linear=LINEAR_SPEED, angular=ANGULAR_SPEED, turn_only=TURN_ONLY_RAD,
+                    front_range=None, block_range=BLOCK_RANGE):
     """(linear.x, angular.z) toward the nearest frontier, or a slow spin when none / no pose.
 
     pose is (x, y, yaw) in the map frame, or None when TF is not ready yet.
+    front_range is the nearest LiDAR hit in a forward cone (metres), or None when unknown.
     """
     if pose is None or grid is None:
         return 0.0, angular * 0.6
@@ -94,6 +98,9 @@ def explore_command(grid, pose, *, linear=LINEAR_SPEED, angular=ANGULAR_SPEED, t
         bearing -= 2.0 * math.pi
     while bearing < -math.pi:
         bearing += 2.0 * math.pi
+    # Wall / furniture in the stop box: do not keep commanding forward (collision zeros it → stuck).
+    if front_range is not None and front_range < block_range:
+        return 0.0, angular if bearing >= 0.0 else -angular
     if abs(bearing) > turn_only:
         return 0.0, angular if bearing > 0 else -angular
     # Soft blend: turn while creeping forward once roughly aimed.

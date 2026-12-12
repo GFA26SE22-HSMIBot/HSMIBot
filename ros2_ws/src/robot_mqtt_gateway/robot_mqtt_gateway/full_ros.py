@@ -168,6 +168,14 @@ class FullRos:
         # STOP/SAVE must see idle while AUTO holds an internal Teleop lease; suspend the explorer
         # so the 50 ms tick cannot re-admit motion between _stop_auto_mapping and the idle check.
         self._auto_mapping_suspend = False
+        # Nearest forward LiDAR hit (m) for AUTO wall escape; None until the first scan.
+        self._auto_scan_front = None
+        self._auto_scan_sub = None
+        try:
+            from sensor_msgs.msg import LaserScan
+            self._auto_scan_sub = node.create_subscription(LaserScan, '/scan_raw', self._auto_scan, 1)
+        except Exception:
+            pass
 
     @property
     def faulted(self):
@@ -519,11 +527,29 @@ class FullRos:
                     not self.execution.idle() or self.faulted):
                 self._stop_auto_mapping()
                 return
-            linear, angular = auto_explore.explore_command(self.mapping.grid, self._explore_pose())
+            linear, angular = auto_explore.explore_command(
+                self.mapping.grid, self._explore_pose(), front_range=self._auto_scan_front)
             if linear == 0.0 and angular == 0.0:
                 self._stop_auto_mapping()
                 return
             self._drive_auto_mapping(linear, angular)
+
+    def _auto_scan(self, msg):
+        """Cache the nearest valid hit in a ±40° forward cone for AUTO obstacle escape."""
+        try:
+            angle = float(msg.angle_min)
+            step = float(msg.angle_increment)
+            rmin, rmax = float(msg.range_min), float(msg.range_max)
+            best = None
+            for value in msg.ranges:
+                range_m = float(value)
+                if rmin <= range_m <= rmax and abs(angle) <= 0.70:  # ~40°
+                    if best is None or range_m < best:
+                        best = range_m
+                angle += step
+            self._auto_scan_front = best
+        except Exception:
+            return
 
     def _renew_teleop(self, now):
         """Republish the admitted sample and a fresh short lease under the same execution token."""
