@@ -704,6 +704,32 @@ class MappingGraphTests(ModeDirCase):
             self.ros.auto_mapping_tick()
         self.assertEqual(self.ros.teleop_session, '__auto_map__')
 
+    def test_auto_escape_reverses_then_turns(self):
+        """Near a wall: drop stop zones, reverse, turn, then resume frontier motion."""
+        applied = []
+        self.ros.set_collision_zones = applied.append
+        self.write_status(mode='MAPPING', driveMode='AUTO')
+        self.ros._auto_scan_front = 0.25
+        with patch.object(self.ros, '_explore_pose', return_value=(0.0, 0.0, 0.0)), \
+                patch('robot_mqtt_gateway.auto_explore.explore_command', return_value=(0.0, 0.4)), \
+                patch.object(FullRos, 'teleop_graph_ready', return_value=True):
+            self.ros.auto_mapping_tick()  # arm escape (zones off), no motion yet
+            self.assertEqual(self.ros._auto_escape[0], 'back')
+            self.assertIn(False, applied)
+            self.ros.auto_mapping_tick()  # reverse
+            self.assertLess(self.ros.teleop_command[0], 0.0)
+            self.assertEqual(self.ros.teleop_command[1], 0.0)
+            # Expire reverse phase.
+            self.ros._auto_escape = ('back', time.monotonic() - 0.01, 1.0)
+            self.ros.auto_mapping_tick()
+            self.assertEqual(self.ros._auto_escape[0], 'turn')
+            self.assertEqual(self.ros.teleop_command[0], 0.0)
+            self.assertGreater(self.ros.teleop_command[1], 0.0)
+            # Expire turn → clear escape.
+            self.ros._auto_escape = ('turn', time.monotonic() - 0.01, 1.0)
+            self.ros.auto_mapping_tick()
+            self.assertIsNone(self.ros._auto_escape)
+
     def test_collision_zone_sync_is_nonblocking_and_completes_via_callback(self):
         """Production must not spin the node inside the timer; the async callback arms AUTO later."""
         class _Future:

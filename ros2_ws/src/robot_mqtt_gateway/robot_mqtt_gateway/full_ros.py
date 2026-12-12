@@ -55,6 +55,10 @@ MAPPING_FORBIDDEN = LEGACY_FORBIDDEN | {'amcl', 'map_server', 'bt_navigator', 'c
 # no costmap, so enable a forward-biased box that actually stops before a wall contact at ~0.12 m/s.
 AUTO_MAPPING_STOP_POINTS = (0.45, 0.28, 0.45, -0.28, -0.22, -0.28, -0.22, 0.28)
 AUTO_MAPPING_SLOWDOWN_POINTS = (0.70, 0.40, 0.70, -0.40, -0.30, -0.40, -0.30, 0.40)
+# Wall escape while stop polygon would zero all motion: briefly drop zones, reverse, then turn.
+AUTO_ESCAPE_BACK_SPEED = -0.10
+AUTO_ESCAPE_BACK_SECONDS = 0.70
+AUTO_ESCAPE_TURN_SECONDS = 1.20
 
 
 def owner(node, topic, name, subscriptions=False):
@@ -171,6 +175,8 @@ class FullRos:
         # Nearest forward LiDAR hit (m) for AUTO wall escape; None until the first scan.
         self._auto_scan_front = None
         self._auto_scan_sub = None
+        # None | ('back', deadline) | ('turn', deadline, sign) — zones off while escaping.
+        self._auto_escape = None
         try:
             from sensor_msgs.msg import LaserScan
             self._auto_scan_sub = node.create_subscription(LaserScan, '/scan_raw', self._auto_scan, 1)
@@ -510,29 +516,76 @@ class FullRos:
             if self.mapping.mode() != 'MAPPING':
                 # NAVIGATION owns collision_monitor params from nav2_params; do not rewrite them here.
                 self._auto_mapping_suspend = False
+                self._auto_escape = None
                 self._stop_auto_mapping()
                 return
             if self._auto_mapping_suspend or self.mapping.drive_mode() != 'AUTO':
                 # STOP/SAVE suspend, or MANUAL: keep the internal lease cleared.
                 if self.mapping.drive_mode() != 'AUTO':
                     self._auto_mapping_suspend = False
+                    self._auto_escape = None
                     self._sync_mapping_collision_zones(False)
-                self._stop_auto_mapping()
-                return
-            # Never command AUTO motion until LiDAR stop/slowdown zones are actually on.
-            if not self._sync_mapping_collision_zones(True):
                 self._stop_auto_mapping()
                 return
             if (self.active is not None or self.local is not None or self.patrol is not None or
                     not self.execution.idle() or self.faulted):
+                self._auto_escape = None
+                self._stop_auto_mapping()
+                return
+            # Escape must drop stop zones: Humble "stop" zeros the whole Twist, so reverse/turn
+            # cannot free the robot while the wall remains inside the polygon.
+            if self._auto_escape is not None:
+                if not self._sync_mapping_collision_zones(False):
+                    self._stop_auto_mapping()
+                    return
+                linear, angular = self._auto_escape_command(time.monotonic())
+                if linear is None:
+                    return  # still waiting for zones-off ACK / phase transition
+                self._drive_auto_mapping(linear, angular)
+                return
+            if not self._sync_mapping_collision_zones(True):
+                self._stop_auto_mapping()
+                return
+            front = self._auto_scan_front
+            if front is not None and front < auto_explore.BLOCK_RANGE:
+                pose = self._explore_pose()
+                sign = 1.0
+                if pose is not None:
+                    _, angular_hint = auto_explore.explore_command(
+                        self.mapping.grid, pose, front_range=front)
+                    if angular_hint < 0.0:
+                        sign = -1.0
+                self._auto_escape = ('back', time.monotonic() + AUTO_ESCAPE_BACK_SECONDS, sign)
+                self._sync_mapping_collision_zones(False)
                 self._stop_auto_mapping()
                 return
             linear, angular = auto_explore.explore_command(
-                self.mapping.grid, self._explore_pose(), front_range=self._auto_scan_front)
+                self.mapping.grid, self._explore_pose(), front_range=front)
             if linear == 0.0 and angular == 0.0:
                 self._stop_auto_mapping()
                 return
             self._drive_auto_mapping(linear, angular)
+
+    def _auto_escape_command(self, now):
+        """(linear, angular) for the current escape phase, or None to wait / just finished starting."""
+        escape = self._auto_escape
+        if escape is None:
+            return None
+        phase = escape[0]
+        if phase == 'back':
+            _, deadline, sign = escape
+            if now < deadline:
+                return AUTO_ESCAPE_BACK_SPEED, 0.0
+            self._auto_escape = ('turn', now + AUTO_ESCAPE_TURN_SECONDS, sign)
+            return 0.0, sign * auto_explore.ANGULAR_SPEED
+        if phase == 'turn':
+            _, deadline, sign = escape
+            if now < deadline:
+                return 0.0, sign * auto_explore.ANGULAR_SPEED
+            self._auto_escape = None
+            return None
+        self._auto_escape = None
+        return None
 
     def _auto_scan(self, msg):
         """Cache the nearest valid hit in a ±40° forward cone for AUTO obstacle escape."""
