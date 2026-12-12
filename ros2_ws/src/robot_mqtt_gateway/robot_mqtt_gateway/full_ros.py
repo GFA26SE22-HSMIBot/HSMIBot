@@ -887,6 +887,15 @@ class FullRos:
         return (self.execution.idle() and self.local is None and self.patrol is None
                 and self.teleop_session is None)
 
+    def auto_mapping_only_busy(self):
+        """True when the only non-idle holder is the reserved AUTO frontier Teleop session.
+
+        Mapping Studio STOP/SAVE/APPLY/ROLLBACK must pass the engine idle gate in that case;
+        mapping_operation then clears the lease under the configuration gate.
+        """
+        return (self.teleop_session == AUTO_MAPPING_SESSION and self.active is None
+                and self.local is None and self.patrol is None and self.execution.idle())
+
     def clear_fault(self):
         """A new Mission may run once the previous Nav2 execution has really ended (motor lease already zeroed)."""
         return self.active is None and self.local is None and self.patrol is None and self.execution.clear_fault()

@@ -189,6 +189,21 @@ class EngineRoutingTests(GatewayCase):
             self.send(operation('APPLY_MAP', wall=self.clock.wall))
         self.ros.mapping_operation.assert_not_called()
 
+    def test_stop_mapping_allowed_while_only_auto_teleop_busy(self):
+        """Engine idle gate must not treat the reserved AUTO lease as human Teleop busy."""
+        self.ros.idle = Mock(return_value=False)
+        self.ros.auto_mapping_only_busy = Mock(return_value=True)
+        self.send(operation('STOP_MAPPING', wall=self.clock.wall))
+        self.ros.mapping_operation.assert_called_once_with('STOP_MAPPING', {}, REQUEST)
+        self.assertEqual(self.acks(), [('STOP_MAPPING', True, 'MODE_CHANGE_REQUESTED')])
+
+    def test_stop_mapping_still_busy_for_other_non_idle(self):
+        self.ros.idle = Mock(return_value=False)
+        self.ros.auto_mapping_only_busy = Mock(return_value=False)
+        with self.assertRaisesRegex(Rejected, 'ROBOT_BUSY'):
+            self.send(operation('STOP_MAPPING', wall=self.clock.wall))
+        self.ros.mapping_operation.assert_not_called()
+
     def test_rejections_and_invalid_names_are_acked(self):
         self.ros.mapping_operation.side_effect = Rejected('MODE_MANAGER_UNAVAILABLE')
         with self.assertRaisesRegex(Rejected, 'MODE_MANAGER_UNAVAILABLE'):
