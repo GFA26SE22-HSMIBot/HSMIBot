@@ -1,0 +1,7 @@
+{
+  "mvScale": 2.935,
+  "maxMillivolts": 16800,
+  "assumedFullMillivolts": 16800,
+  "observedRawMillivoltsAtFull": 5724,
+  "comment": "Provisional 2026-12-12: 4S4P. Backend percent uses empty 15.2 V / full 16.8 V. Pi scale≈16800/5724 with hard-cap maxMillivolts=16800. Re-verify with a meter."
+}

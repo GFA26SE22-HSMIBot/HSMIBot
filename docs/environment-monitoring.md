@@ -74,6 +74,15 @@ uses 4S voltage endpoints, but its chemistry and actual connection must be check
 The earlier approximately 7 V board reading and approximately 9 V A3 reading came from different
 measurement sources; neither alone establishes the true full-pack voltage.
 
+When the Arduino raw millivolts are systematically low (common before multimeter calibration), the Pi
+monitor may apply a provisional scale from `HSMIBOT_BATTERY_MV_SCALE` or
+`ops/environment/battery_calibration.json` / `~/.config/hsmibot/battery_calibration.json`
+(`mvScale`). Optional `maxMillivolts` / `assumedFullMillivolts` (or
+`HSMIBOT_BATTERY_MAX_MILLIVOLTS`) hard-caps the published value so a 4S pack never reports above
+full charge (16800 mV). The scale is multiplied into published `batteryMillivolts` only; Arduino
+JSON stays raw. Replace the provisional factor after a meter reading, or move the correction into
+firmware `BATTERY_CALIBRATION_FACTOR`.
+
 ## Configuration and live verification
 
 Telemetry config accepts `environment_topic` (default `/environment/telemetry`); setting it to JSON `null`

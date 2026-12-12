@@ -10,6 +10,11 @@ import time
 
 from robot_agent.adapters.environment import EnvironmentAdapter, EnvironmentSample
 from robot_agent.adapters.serial_environment import SerialEnvironmentAdapter
+from robot_agent.battery_calibration import (
+    BatteryCalibration,
+    apply_battery_calibration,
+    load_battery_calibration,
+)
 from robot_agent.environment_topic import ENVIRONMENT_TOPIC, encode_sample
 from robot_agent.mq_gas.convert import MqConverter, load_converter
 
@@ -18,14 +23,26 @@ OWNER_LOCK = "/tmp/hsmibot-environment-serial.lock"
 
 
 class ConvertingEnvironmentAdapter(EnvironmentAdapter):
-    """Adds MQ resistance and in-range ppm estimates from verified models."""
+    """Adds MQ resistance/ppm estimates and optional A3 battery millivolt scale."""
 
-    def __init__(self, inner: EnvironmentAdapter, converter: MqConverter | None):
+    def __init__(
+        self,
+        inner: EnvironmentAdapter,
+        converter: MqConverter | None,
+        battery_calibration: BatteryCalibration | None = None,
+        battery_mv_scale: float | None = None,
+    ):
         self._inner = inner
         self._converter = converter
+        if battery_calibration is not None:
+            self._battery_calibration = battery_calibration
+        elif battery_mv_scale is not None:
+            self._battery_calibration = BatteryCalibration(mv_scale=battery_mv_scale)
+        else:
+            self._battery_calibration = BatteryCalibration()
 
     def read_sample(self) -> EnvironmentSample:
-        sample = self._inner.read_sample()
+        sample = apply_battery_calibration(self._inner.read_sample(), self._battery_calibration)
         if self._converter is None:
             return sample
         return sample.with_gas(
@@ -202,7 +219,20 @@ def main(args=None):
         node.get_logger().info('MQ ppm conversion disabled (HSMIBOT_MQ_DISABLE)')
     else:
         node.get_logger().info('MQ ppm telemetry requires persisted R0 and a verified model')
-    adapter = ConvertingEnvironmentAdapter(SerialEnvironmentAdapter(), converter)
+    battery_calibration = load_battery_calibration()
+    if (battery_calibration.mv_scale != 1.0 or battery_calibration.max_millivolts is not None):
+        node.get_logger().info(
+            'A3 battery millivolt scale='
+            f'{battery_calibration.mv_scale:g}'
+            + (
+                f' max={battery_calibration.max_millivolts}mV'
+                if battery_calibration.max_millivolts is not None else ''
+            )
+        )
+    adapter = ConvertingEnvironmentAdapter(
+        SerialEnvironmentAdapter(), converter, battery_calibration=battery_calibration)
+
+
     reader = EnvironmentReader(adapter, gate.publish, stop)
     worker = threading.Thread(target=reader.run, name="environment-serial", daemon=True)
     worker.start()
