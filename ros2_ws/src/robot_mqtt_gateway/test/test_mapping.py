@@ -659,6 +659,14 @@ class MappingGraphTests(ModeDirCase):
         explore.assert_not_called()
         self.assertIsNone(self.ros.teleop_session)
 
+    def test_navigation_tick_does_not_disable_collision_zones(self):
+        applied = []
+        self.ros.set_collision_zones = applied.append
+        self.write_status(mode='NAVIGATION')
+        self.ros.auto_mapping_tick()
+        self.assertEqual(applied, [])
+        self.assertIsNone(self.ros._collision_zones_enabled)
+
 
 class StartSaveTests(ModeDirCase):
     """saveAsStart falls back to a host SAVE_START only when the Gateway has no writable START of its own."""
