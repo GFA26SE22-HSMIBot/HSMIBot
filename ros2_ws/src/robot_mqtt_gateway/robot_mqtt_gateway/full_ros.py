@@ -153,6 +153,10 @@ class FullRos:
             from robot_mqtt_gateway.mapping import MappingSupport
             mapping = MappingSupport()
         self.mapping = mapping
+        # Mapping Studio: MANUAL Teleop wants zones off; AUTO frontier motion needs them on.
+        # Launch starts with both off; this tracks the last successful SetParameters apply.
+        self._collision_zones_enabled = None
+        self._collision_zone_client = None
 
     @property
     def faulted(self):
@@ -365,6 +369,8 @@ class FullRos:
                 abs(linear) > self.max_linear_speed or abs(angular) > full_protocol.TELEOP_MAX_ANGULAR_SPEED or
                 not self.teleop_graph_ready()):
             raise Rejected('TELEOP_NOT_READY')
+        # MANUAL mapping Teleop stays free: keep LiDAR stop/slowdown zones off.
+        self._sync_mapping_collision_zones(False)
         session, sequence = value['sessionId'], value['sequence']
         if self.teleop_session is not None and self.teleop_session != session and now < self.teleop_expiry:
             raise Rejected('TELEOP_SESSION_BUSY')
@@ -382,6 +388,51 @@ class FullRos:
         """Release the internal AUTO Teleop session so STOP/SAVE can run while idle."""
         if self.teleop_session == AUTO_MAPPING_SESSION:
             self.stop_teleop()
+
+    def _sync_mapping_collision_zones(self, enabled):
+        """Apply stop/slowdown zone enablement on /collision_monitor. True on success or already applied."""
+        if self._collision_zones_enabled is enabled:
+            return True
+        # Tests inject a callable; production uses SetParameters on the live monitor.
+        setter = getattr(self, 'set_collision_zones', None)
+        if setter is not None:
+            setter(enabled)
+            self._collision_zones_enabled = enabled
+            return True
+        try:
+            from rcl_interfaces.srv import SetParameters
+            from rclpy.parameter import Parameter
+        except ImportError:
+            return False
+        if self._collision_zone_client is None:
+            create = getattr(self.node, 'create_client', None)
+            if create is None:
+                return False
+            self._collision_zone_client = create(SetParameters, '/collision_monitor/set_parameters')
+        client = self._collision_zone_client
+        if not client.service_is_ready() and not client.wait_for_service(timeout_sec=0.05):
+            return False
+        request = SetParameters.Request()
+        request.parameters = [
+            Parameter('stop_zone.enabled', Parameter.Type.BOOL, enabled).to_parameter_msg(),
+            Parameter('slowdown_zone.enabled', Parameter.Type.BOOL, enabled).to_parameter_msg(),
+        ]
+        future = client.call_async(request)
+        # 50 ms motion tick: wait briefly; retry next tick if the service is slow.
+        deadline = time.monotonic() + 0.1
+        while not future.done() and time.monotonic() < deadline:
+            spin = getattr(self.node, 'spin_once', None)
+            if spin is not None:
+                spin(timeout_sec=0.01)
+            else:
+                time.sleep(0.01)
+        if not future.done():
+            return False
+        result = future.result()
+        if result is None or any(not item.successful for item in result.results):
+            return False
+        self._collision_zones_enabled = enabled
+        return True
 
     def _drive_auto_mapping(self, linear, angular):
         """Admit one frontier sample under the reserved AUTO session (bypasses the human lock)."""
@@ -405,6 +456,12 @@ class FullRos:
     def auto_mapping_tick(self):
         """Frontier explorer while MAPPING+AUTO; stops cleanly when driveMode leaves AUTO."""
         if self.mapping.drive_mode() != 'AUTO':
+            # Restore free MANUAL Teleop (zones off) whenever AUTO is not selected.
+            self._sync_mapping_collision_zones(False)
+            self._stop_auto_mapping()
+            return
+        # Never command AUTO motion until LiDAR stop/slowdown zones are actually on.
+        if not self._sync_mapping_collision_zones(True):
             self._stop_auto_mapping()
             return
         if (self.active is not None or self.local is not None or self.patrol is not None or
