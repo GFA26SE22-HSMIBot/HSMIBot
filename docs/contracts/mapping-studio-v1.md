@@ -42,8 +42,8 @@ Builds on navigation-ops-v1 (OPERATION / OPERATION_ACK channel and telemetry `lo
 
 | operation | params | allowed when |
 | --- | --- | --- |
-| `START_MAPPING` | `{}` | NAVIGATION, idle |
-| `STOP_MAPPING` | `{}` | MAPPING, idle (unsaved map discarded) |
+| `START_MAPPING` | `{}` or `{"driveMode":"MANUAL"\|"AUTO"}` | NAVIGATION, idle (`{}` = MANUAL) |
+| `STOP_MAPPING` | `{}` | MAPPING, idle (unsaved map discarded; AUTO explorer stops first) |
 | `SAVE_MAP` | `{"name": "<name>"}` | MAPPING, a `/map` received |
 | `APPLY_MAP` | `{"name": "<name>"}` | idle; name in the Robot catalog |
 | `ROLLBACK_MAP` | `{}` | idle; a previous registry exists |
@@ -64,12 +64,15 @@ Rejections: `ROBOT_BUSY`, `GOAL_UNRESOLVED`, `MODE_MISMATCH`, `MODE_SWITCH_IN_PR
 "mode": { "mode": "MAPPING", "state": "ACTIVE", "activeMap": "map_apartment_20261104",
           "previousMap": null, "maps": ["map_apartment_20261104", "home_20261110"],
           "lastRequestId": "3f0c2a8e-6b1d-4c1e-9a55-0d7f1d7f6a01", "lastResult": "MAP_SAVED",
-          "ageMs": 800 }
+          "driveMode": "AUTO", "ageMs": 800 }
 ```
 
 - `mode` ∈ NAVIGATION, MAPPING; `state` ∈ ACTIVE, SWITCHING, FAILED; `activeMap` / `previousMap`
   map stems or null; `maps` ≤ 32 stems (`^[A-Za-z][A-Za-z0-9_-]{0,63}$`); `lastRequestId` UUID or
   null; `lastResult` `[A-Z0-9_]{1,80}` or null; `ageMs` 0..60000 (age of status.json).
+- Optional `driveMode` ∈ AUTO, MANUAL, or null: only while MAPPING. AUTO runs a Gateway frontier
+  explorer on the existing Teleop → `/full/cmd_vel_nav` safety chain and rejects human Teleop with
+  `AUTO_MAPPING_ACTIVE`. MANUAL (or absent on older Robots) keeps supervised manual Teleop.
 - Final results: `MODE_ACTIVE`, `MAP_SAVED`, `MAP_APPLIED`, `MAP_ROLLED_BACK`, `START_SAVED`, or
   failures `SWITCH_FAILED`, `MAP_INVALID`, `MAP_EXISTS`, `MAP_NOT_FOUND`, `NO_PREVIOUS_MAP`,
   `START_INVALID`, `REQUEST_EXPIRED`.
@@ -95,7 +98,7 @@ Map. Backend keeps the 3 most recent per Robot in memory.
 | Method | Path | Role | Notes |
 | --- | --- | --- | --- |
 | GET | `/api/houses/{h}/robots/{r}/mapping/status` | member | telemetry `mode` + preview meta + mismatch with House Map |
-| POST | `.../mapping/start` | OWNER | 409 `ROBOT_BUSY` if any Mission QUEUED/executing; `TELEOP_ACTIVE` |
+| POST | `.../mapping/start` | OWNER | optional body `{"driveMode":"AUTO"\|"MANUAL"}` (default MANUAL); 409 `ROBOT_BUSY` / `TELEOP_ACTIVE`; AUTO locks human Teleop (`AUTO_MAPPING_ACTIVE`) while live `driveMode=AUTO` |
 | POST | `.../mapping/stop` | OWNER | |
 | POST | `.../mapping/save` `{name}` | OWNER | |
 | GET | `.../mapping/preview` | member | `image/png`, `no-store`; 404 `MAPPING_PREVIEW_NOT_FOUND` |

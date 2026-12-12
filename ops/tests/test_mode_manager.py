@@ -24,8 +24,9 @@ OFFICIAL = 'map_apartment_20261104'
 FULL = 'python3 /opt/ros/humble/bin/ros2 launch /home/ubuntu/ros2_ws/src/bringup/launch/hsmibot_full.launch.py'
 MAPPING = 'python3 /opt/ros/humble/bin/ros2 launch /home/ubuntu/ros2_ws/src/bringup/launch/hsmibot_mapping.launch.py'
 STATUS_KEYS = {'mode', 'state', 'activeMap', 'activeMapSha256', 'previousMap', 'maps', 'lastRequestId', 'lastResult',
-               'updatedAt'}
-OFFICIAL_SHA = json.loads((ROOT / active_map.CONFIG_REL).read_text())['active_map']['image_sha256']
+               'driveMode', 'updatedAt'}
+# Fixture hash of the official apartment PGM (host active-map.json may pin another map).
+OFFICIAL_SHA = active_map.sha256_file(ROOT / active_map.MAPS_REL / (OFFICIAL + '.pgm'))
 
 
 class SyncJob:
@@ -66,7 +67,10 @@ class ModeManagerCase(unittest.TestCase):
         self.config.mkdir(parents=True)
         for suffix in ('.yaml', '.pgm'):
             shutil.copyfile(ROOT / active_map.MAPS_REL / (OFFICIAL + suffix), self.maps / (OFFICIAL + suffix))
-        shutil.copyfile(ROOT / active_map.CONFIG_REL, self.repo / active_map.CONFIG_REL)
+        # Host registry may pin another map; the suite fixtures assert the official apartment map.
+        record = active_map.fingerprint(self.repo, OFFICIAL + '.yaml')
+        (self.repo / active_map.CONFIG_REL).write_text(json.dumps(
+            dict(schema_version='1.0', active_map=record), separators=(',', ':')))
         agent = self.repo / 'ros2_ws/src/robot_agent/robot_agent'
         agent.mkdir(parents=True)
         shutil.copyfile(ROOT / 'ros2_ws/src/robot_agent/robot_agent/start_pose.py', agent / 'start_pose.py')
@@ -146,7 +150,7 @@ class StartupAndStatusTests(ModeManagerCase):
         value = self.status()
         self.assertEqual(value, dict(mode='NAVIGATION', state='ACTIVE', activeMap=OFFICIAL, activeMapSha256=OFFICIAL_SHA,
                                      previousMap=None, maps=[OFFICIAL], lastRequestId=None, lastResult=None,
-                                     updatedAt=self.wall))
+                                     driveMode=None, updatedAt=self.wall))
         path = self.mode_dir / 'status.json'
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644)
         self.assertEqual(sorted(p.name for p in self.mode_dir.iterdir()), ['pending-maps', 'requests', 'status.json'])
@@ -308,6 +312,7 @@ class ModeSwitchTests(ModeManagerCase):
         value = self.status()
         self.assertEqual((value['mode'], value['state'], value['lastRequestId'], value['lastResult']),
                          ('MAPPING', 'SWITCHING', request_id, None))
+        self.assertEqual(value['driveMode'], 'MANUAL')
         self.manager.tick()  # the old launch (same PID) is still the one running
         self.assertEqual(self.manager.state, 'SWITCHING')
         self.launch = (11, MAPPING)
@@ -322,7 +327,16 @@ class ModeSwitchTests(ModeManagerCase):
         value = self.status()
         self.assertEqual((value['mode'], value['state'], value['lastRequestId'], value['lastResult']),
                          ('NAVIGATION', 'ACTIVE', stop_id, 'MODE_ACTIVE'))
+        self.assertIsNone(value['driveMode'])
         self.assertEqual(len(self.calls), 2)
+
+    def test_start_mapping_auto_records_drive_mode(self):
+        self.request('START_MAPPING', params={'driveMode': 'AUTO'})
+        self.manager.tick()
+        self.launch = (21, MAPPING)
+        self.manager.tick()
+        value = self.status()
+        self.assertEqual((value['mode'], value['state'], value['driveMode']), ('MAPPING', 'ACTIVE', 'AUTO'))
 
     def test_mode_mismatch(self):
         request_id = self.request('STOP_MAPPING')

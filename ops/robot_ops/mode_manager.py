@@ -191,7 +191,10 @@ def validate_request(raw, filename, now):
             not isinstance(value['params'], dict) or not _number(value['created_at'], 1e11)):
         return request_id, 'REQUEST_INVALID'
     params, operation = value['params'], value['operation']
-    if operation in ('START_MAPPING', 'STOP_MAPPING', 'ROLLBACK_MAP', 'RESTART_GATEWAY'):
+    if operation == 'START_MAPPING':
+        # {} keeps older Backends valid as MANUAL; optional driveMode is AUTO|MANUAL.
+        valid = (not params or (set(params) == {'driveMode'} and params['driveMode'] in ('AUTO', 'MANUAL')))
+    elif operation in ('STOP_MAPPING', 'ROLLBACK_MAP', 'RESTART_GATEWAY'):
         valid = not params
     elif operation == 'SAVE_MAP':
         valid = set(params) == {'name'} and isinstance(params['name'], str) and NAME.fullmatch(params['name'])
@@ -265,9 +268,12 @@ class ModeManager:
         self.catalog_cache = {}
         self.handled = set()
         self.last_request_id = self.last_result = None
+        self.drive_mode = None  # AUTO|MANUAL while MAPPING; null in NAVIGATION
         self._restore_last()
         self.processed = self._load_processed()
         self.mode = read_mode(self.mode_file)
+        if self.mode != 'MAPPING':
+            self.drive_mode = None
         # At startup the launch for the current mode must be observed before mapping requests are served.
         self.state = 'SWITCHING'
         self.switch = dict(old_pid=None, deadline=self.monotonic() + switch_timeout, result=None, job=None,
@@ -402,10 +408,11 @@ class ModeManager:
     def status(self):
         record, previous = self._registered(self.registry), self.previous_stem()
         active = None if record is None else Path(record['map_name']).stem
+        drive = self.drive_mode if self.mode == 'MAPPING' else None
         return dict(mode=self.mode, state=self.state, activeMap=active,
                     activeMapSha256=None if record is None else record['image_sha256'], previousMap=previous,
                     maps=self.catalog(active, previous), lastRequestId=self.last_request_id,
-                    lastResult=self.last_result, updatedAt=round(self.clock(), 3))
+                    lastResult=self.last_result, driveMode=drive, updatedAt=round(self.clock(), 3))
 
     def write_status(self):
         raw = (json.dumps(self.status(), sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
@@ -695,6 +702,10 @@ class ModeManager:
             if self.mode != source:
                 return 'MODE_MISMATCH'
             self._require_restarts(1)
+            if operation == 'START_MAPPING':
+                self.drive_mode = params.get('driveMode') or 'MANUAL'
+            else:
+                self.drive_mode = None
             return self._switch(target, 'MODE_ACTIVE', False, request_id)
         if operation == 'SAVE_MAP':
             return self.save_map(params['name'])

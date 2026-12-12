@@ -27,9 +27,12 @@ from robot_mqtt_gateway.protocol import Rejected
 DEFAULT_MODE_DIR = '/var/lib/hsmibot-mode'
 MODES = ('NAVIGATION', 'MAPPING')
 STATES = ('ACTIVE', 'SWITCHING', 'FAILED')
-# T06 status.json; Multi-Map adds activeMapSha256 (an older Mode Manager without it stays readable).
+# T06 status.json; Multi-Map adds activeMapSha256; auto-mapping adds driveMode.
+# An older Mode Manager without the optional keys stays readable.
 LEGACY_STATUS_KEYS = {'mode', 'state', 'activeMap', 'previousMap', 'maps', 'lastRequestId', 'lastResult', 'updatedAt'}
-STATUS_KEYS = LEGACY_STATUS_KEYS | {'activeMapSha256'}
+OPTIONAL_STATUS_KEYS = {'activeMapSha256', 'driveMode'}
+STATUS_KEYS = LEGACY_STATUS_KEYS | OPTIONAL_STATUS_KEYS
+DRIVE_MODES = ('AUTO', 'MANUAL')
 # A status older than this means the Mode Manager is not serving requests.
 STATUS_FRESH_SECONDS = 10.0
 # Telemetry ageMs is bounded 0..60000 by the contract; an older status is reported as null.
@@ -94,17 +97,23 @@ def parse_status(raw):
     value = json.loads(raw, object_pairs_hook=_unique,
                        parse_constant=lambda _: (_ for _ in ()).throw(ValueError('constant')))
     maps = value.get('maps') if isinstance(value, dict) else None
-    if (not isinstance(value, dict) or set(value) not in (STATUS_KEYS, LEGACY_STATUS_KEYS) or
+    keys = set(value) if isinstance(value, dict) else set()
+    if (not isinstance(value, dict) or not LEGACY_STATUS_KEYS <= keys <= STATUS_KEYS or
             value['mode'] not in MODES or
             value['state'] not in STATES or not isinstance(maps, list) or len(maps) > MAX_MAPS or
             not all(isinstance(m, str) and STEM.fullmatch(m) for m in maps) or len(set(maps)) != len(maps) or
             not _finite(value['updatedAt'], 1e11) or value['updatedAt'] <= 0):
         raise ValueError('invalid status')
     value.setdefault('activeMapSha256', None)
+    value.setdefault('driveMode', None)
     for key, pattern in (('activeMap', STEM), ('activeMapSha256', SHA256), ('previousMap', STEM),
                          ('lastRequestId', UUID), ('lastResult', RESULT)):
         if value[key] is not None and not (isinstance(value[key], str) and pattern.fullmatch(value[key])):
             raise ValueError('invalid status')
+    if value['driveMode'] is not None and value['driveMode'] not in DRIVE_MODES:
+        raise ValueError('invalid status')
+    if value['mode'] != 'MAPPING' and value['driveMode'] is not None:
+        raise ValueError('invalid status')  # driveMode only meaningful while Mapping
     if value['activeMap'] is None and value['activeMapSha256'] is not None:
         raise ValueError('invalid status')  # a hash is only ever the active map's
     return value
@@ -354,6 +363,14 @@ class MappingSupport:
         """Declared mode: MAPPING only from a valid status saying so; absent/invalid status is NAVIGATION."""
         kind, status = self._status()
         return status['mode'] if kind == 'OK' else 'NAVIGATION'
+
+    def drive_mode(self):
+        """AUTO|MANUAL while MAPPING ACTIVE; None when not mapping or an older Mode Manager omitted it."""
+        kind, status = self._status()
+        if kind != 'OK' or status['mode'] != 'MAPPING' or status['state'] != 'ACTIVE':
+            return None
+        value = status.get('driveMode')
+        return value if value in DRIVE_MODES else 'MANUAL'
 
     def navigation_allowed(self):
         """Missions/Direct Goals: no Mode Manager at all, or a valid status in NAVIGATION that is not switching."""

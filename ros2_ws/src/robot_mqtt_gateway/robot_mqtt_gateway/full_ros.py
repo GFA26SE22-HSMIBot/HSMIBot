@@ -13,9 +13,12 @@ import time
 import uuid
 
 from robot_agent.full_navigation import NavigationExecution
-from robot_mqtt_gateway import full_protocol
+from robot_mqtt_gateway import auto_explore, full_protocol
 from robot_mqtt_gateway.protocol import Rejected
 from robot_mqtt_gateway.speed_policy import SpeedPolicy
+
+# Internal Teleop session owned by frontier auto-mapping; never a browser sessionId.
+AUTO_MAPPING_SESSION = '__auto_map__'
 
 EFFECT_REQUEST = '/full/effect_request'
 EFFECT_RESULT = '/full/effect_result'
@@ -355,6 +358,9 @@ class FullRos:
         if (self.active is not None or self.local is not None or self.patrol is not None or
                 not self.execution.idle()):
             raise Rejected('NAVIGATION_ACTIVE')
+        # Option 2A: human Teleop is locked while frontier auto-mapping owns the cmd_vel path.
+        if self.mapping.drive_mode() == 'AUTO':
+            raise Rejected('AUTO_MAPPING_ACTIVE')
         if (self.teleop_velocity is None or self.max_linear_speed == 0.0 or
                 abs(linear) > self.max_linear_speed or abs(angular) > full_protocol.TELEOP_MAX_ANGULAR_SPEED or
                 not self.teleop_graph_ready()):
@@ -371,6 +377,45 @@ class FullRos:
         self.teleop_expiry = now + TELEOP_AUTHORITY_SECONDS
         self._renew_teleop(now)
         return 'ACTIVE'
+
+    def _stop_auto_mapping(self):
+        """Release the internal AUTO Teleop session so STOP/SAVE can run while idle."""
+        if self.teleop_session == AUTO_MAPPING_SESSION:
+            self.stop_teleop()
+
+    def _drive_auto_mapping(self, linear, angular):
+        """Admit one frontier sample under the reserved AUTO session (bypasses the human lock)."""
+        now = time.monotonic()
+        if (self.teleop_velocity is None or self.max_linear_speed == 0.0 or
+                abs(linear) > self.max_linear_speed or abs(angular) > full_protocol.TELEOP_MAX_ANGULAR_SPEED or
+                not self.teleop_graph_ready()):
+            return
+        if (self.teleop_session is not None and self.teleop_session != AUTO_MAPPING_SESSION
+                and now < self.teleop_expiry):
+            return  # a human session still owns motion; wait for it to expire
+        if self.teleop_session != AUTO_MAPPING_SESSION:
+            self.teleop_epoch += 1
+            self.teleop_sequence = 0
+        self.teleop_sequence += 1
+        self.teleop_session = AUTO_MAPPING_SESSION
+        self.teleop_command = (float(linear), float(angular))
+        self.teleop_expiry = now + TELEOP_AUTHORITY_SECONDS
+        self._renew_teleop(now)
+
+    def auto_mapping_tick(self):
+        """Frontier explorer while MAPPING+AUTO; stops cleanly when driveMode leaves AUTO."""
+        if self.mapping.drive_mode() != 'AUTO':
+            self._stop_auto_mapping()
+            return
+        if (self.active is not None or self.local is not None or self.patrol is not None or
+                not self.execution.idle() or self.faulted):
+            self._stop_auto_mapping()
+            return
+        linear, angular = auto_explore.explore_command(self.mapping.grid, self._explore_pose())
+        if linear == 0.0 and angular == 0.0:
+            self._stop_auto_mapping()
+            return
+        self._drive_auto_mapping(linear, angular)
 
     def _renew_teleop(self, now):
         """Republish the admitted sample and a fresh short lease under the same execution token."""
@@ -485,6 +530,22 @@ class FullRos:
         pose = getattr(self.localization, 'pose', None)
         try:
             return pose() if callable(pose) else None
+        except Exception:
+            return None
+
+    def _explore_pose(self):
+        """(x, y, yaw) of base_footprint in map for frontier steering, or None when TF is cold."""
+        buffer = getattr(self.localization, 'buffer', None)
+        if buffer is None:
+            return None
+        try:
+            from rclpy.time import Time
+            tf = buffer.lookup_transform('map', 'base_footprint', Time())
+            t, q = tf.transform.translation, tf.transform.rotation
+            yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+            if not all(math.isfinite(v) for v in (t.x, t.y, yaw)):
+                return None
+            return (float(t.x), float(t.y), float(yaw))
         except Exception:
             return None
 
@@ -946,12 +1007,16 @@ class FullRos:
     def mapping_operation(self, operation, params, request_id):
         """START/STOP_MAPPING, SAVE/APPLY/ROLLBACK_MAP: only while idle; a host request, never motion."""
         with self.configuration.gate:
+            # Auto-mapping holds an internal Teleop lease; release it before STOP/SAVE need idle.
+            if operation in ('STOP_MAPPING', 'SAVE_MAP', 'APPLY_MAP', 'ROLLBACK_MAP'):
+                self._stop_auto_mapping()
             if self.configuration.syncing or self.active is not None or not self.idle():
                 raise Rejected('ROBOT_BUSY')
             return self.mapping.request(operation, params, request_id)
 
     def mapping_tick(self):
         self.mapping.tick(self.node)
+        self.auto_mapping_tick()
 
     def _fail_move(self, error):
         """Queue a MOVE_TO_POINT terminal failure before stop() clears active ownership."""
