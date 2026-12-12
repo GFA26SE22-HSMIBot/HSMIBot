@@ -1,0 +1,6 @@
+{
+  "mvScale": 1.0,
+  "maxMillivolts": 16800,
+  "assumedFullMillivolts": 16800,
+  "comment": "Provisional Pi-side scale for Arduino A3 battery_millivolts. Set mvScale so a just-charged 4S pack reports near 16800 mV. maxMillivolts hard-caps publish (4S full = 16800). Replace with a multimeter-verified factor when available."
+}
