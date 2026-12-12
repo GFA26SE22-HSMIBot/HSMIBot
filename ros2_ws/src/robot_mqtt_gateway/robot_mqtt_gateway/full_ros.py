@@ -157,6 +157,12 @@ class FullRos:
         # Launch starts with both off; this tracks the last successful SetParameters apply.
         self._collision_zones_enabled = None
         self._collision_zone_client = None
+        # In-flight SetParameters desired state; never block+spin inside the 50 ms timer tick.
+        self._collision_zones_pending = None
+        self._collision_zone_generation = 0
+        # STOP/SAVE must see idle while AUTO holds an internal Teleop lease; suspend the explorer
+        # so the 50 ms tick cannot re-admit motion between _stop_auto_mapping and the idle check.
+        self._auto_mapping_suspend = False
 
     @property
     def faulted(self):
@@ -391,7 +397,11 @@ class FullRos:
             self.stop_teleop()
 
     def _sync_mapping_collision_zones(self, enabled):
-        """Apply stop/slowdown zone enablement on /collision_monitor. True on success or already applied."""
+        """Apply stop/slowdown zone enablement on /collision_monitor. True on success or already applied.
+
+        Must not spin the node from the motion timer: the runtime already uses a single-threaded
+        spin_once loop, so waiting on call_async here never completes and AUTO never drives.
+        """
         if self._collision_zones_enabled is enabled:
             return True
         # Tests inject a callable; production uses SetParameters on the live monitor.
@@ -399,7 +409,11 @@ class FullRos:
         if setter is not None:
             setter(enabled)
             self._collision_zones_enabled = enabled
+            self._collision_zones_pending = None
             return True
+        # Same desired state already requested; wait for the done callback on a later tick.
+        if self._collision_zones_pending is enabled:
+            return False
         try:
             from rcl_interfaces.srv import SetParameters
             from rclpy.parameter import Parameter
@@ -418,22 +432,25 @@ class FullRos:
             Parameter('stop_zone.enabled', Parameter.Type.BOOL, enabled).to_parameter_msg(),
             Parameter('slowdown_zone.enabled', Parameter.Type.BOOL, enabled).to_parameter_msg(),
         ]
+        self._collision_zone_generation += 1
+        generation = self._collision_zone_generation
+        self._collision_zones_pending = enabled
         future = client.call_async(request)
-        # 50 ms motion tick: wait briefly; retry next tick if the service is slow.
-        deadline = time.monotonic() + 0.1
-        while not future.done() and time.monotonic() < deadline:
-            spin = getattr(self.node, 'spin_once', None)
-            if spin is not None:
-                spin(timeout_sec=0.01)
-            else:
-                time.sleep(0.01)
-        if not future.done():
-            return False
-        result = future.result()
-        if result is None or any(not item.successful for item in result.results):
-            return False
-        self._collision_zones_enabled = enabled
-        return True
+
+        def _done(fut, desired=enabled, gen=generation):
+            if gen != self._collision_zone_generation:
+                return  # superseded by a newer AUTO/MANUAL request
+            if self._collision_zones_pending is desired:
+                self._collision_zones_pending = None
+            try:
+                result = fut.result()
+            except Exception:
+                return
+            if result is not None and all(item.successful for item in result.results):
+                self._collision_zones_enabled = desired
+
+        future.add_done_callback(_done)
+        return False
 
     def _drive_auto_mapping(self, linear, angular):
         """Admit one frontier sample under the reserved AUTO session (bypasses the human lock)."""
@@ -456,28 +473,32 @@ class FullRos:
 
     def auto_mapping_tick(self):
         """Frontier explorer while MAPPING+AUTO; stops cleanly when driveMode leaves AUTO."""
-        if self.mapping.mode() != 'MAPPING':
-            # NAVIGATION owns collision_monitor params from nav2_params; do not rewrite them here.
-            self._stop_auto_mapping()
-            return
-        if self.mapping.drive_mode() != 'AUTO':
-            # Restore free MANUAL Teleop (zones off) whenever AUTO is not selected.
-            self._sync_mapping_collision_zones(False)
-            self._stop_auto_mapping()
-            return
-        # Never command AUTO motion until LiDAR stop/slowdown zones are actually on.
-        if not self._sync_mapping_collision_zones(True):
-            self._stop_auto_mapping()
-            return
-        if (self.active is not None or self.local is not None or self.patrol is not None or
-                not self.execution.idle() or self.faulted):
-            self._stop_auto_mapping()
-            return
-        linear, angular = auto_explore.explore_command(self.mapping.grid, self._explore_pose())
-        if linear == 0.0 and angular == 0.0:
-            self._stop_auto_mapping()
-            return
-        self._drive_auto_mapping(linear, angular)
+        with self.configuration.gate:
+            if self.mapping.mode() != 'MAPPING':
+                # NAVIGATION owns collision_monitor params from nav2_params; do not rewrite them here.
+                self._auto_mapping_suspend = False
+                self._stop_auto_mapping()
+                return
+            if self._auto_mapping_suspend or self.mapping.drive_mode() != 'AUTO':
+                # STOP/SAVE suspend, or MANUAL: keep the internal lease cleared.
+                if self.mapping.drive_mode() != 'AUTO':
+                    self._auto_mapping_suspend = False
+                    self._sync_mapping_collision_zones(False)
+                self._stop_auto_mapping()
+                return
+            # Never command AUTO motion until LiDAR stop/slowdown zones are actually on.
+            if not self._sync_mapping_collision_zones(True):
+                self._stop_auto_mapping()
+                return
+            if (self.active is not None or self.local is not None or self.patrol is not None or
+                    not self.execution.idle() or self.faulted):
+                self._stop_auto_mapping()
+                return
+            linear, angular = auto_explore.explore_command(self.mapping.grid, self._explore_pose())
+            if linear == 0.0 and angular == 0.0:
+                self._stop_auto_mapping()
+                return
+            self._drive_auto_mapping(linear, angular)
 
     def _renew_teleop(self, now):
         """Republish the admitted sample and a fresh short lease under the same execution token."""
@@ -1071,10 +1092,18 @@ class FullRos:
         with self.configuration.gate:
             # Auto-mapping holds an internal Teleop lease; release it before STOP/SAVE need idle.
             if operation in ('STOP_MAPPING', 'SAVE_MAP', 'APPLY_MAP', 'ROLLBACK_MAP'):
+                self._auto_mapping_suspend = True
                 self._stop_auto_mapping()
             if self.configuration.syncing or self.active is not None or not self.idle():
+                if operation == 'SAVE_MAP':
+                    self._auto_mapping_suspend = False  # allow AUTO to resume after a rejected save
                 raise Rejected('ROBOT_BUSY')
-            return self.mapping.request(operation, params, request_id)
+            try:
+                return self.mapping.request(operation, params, request_id)
+            finally:
+                # STOP/APPLY/ROLLBACK keep suspend until mode leaves MAPPING; SAVE stays in MAPPING+AUTO.
+                if operation == 'SAVE_MAP':
+                    self._auto_mapping_suspend = False
 
     def mapping_tick(self):
         self.mapping.tick(self.node)
