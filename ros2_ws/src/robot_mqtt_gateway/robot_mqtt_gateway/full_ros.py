@@ -58,7 +58,11 @@ AUTO_MAPPING_SLOWDOWN_POINTS = (0.70, 0.40, 0.70, -0.40, -0.30, -0.40, -0.30, 0.
 # Wall escape while stop polygon would zero all motion: briefly drop zones, reverse, then turn.
 AUTO_ESCAPE_BACK_SPEED = -0.10
 AUTO_ESCAPE_BACK_SECONDS = 0.70
-AUTO_ESCAPE_TURN_SECONDS = 1.20
+AUTO_ESCAPE_TURN_SECONDS = 2.00  # ~46° at ANGULAR_SPEED 0.40 — enough to leave a flat wall
+# After one escape, keep turning the same way briefly instead of re-arming reverse.
+AUTO_ESCAPE_COOLDOWN_SECONDS = 1.50
+# Sticky wall-follow direction (+1 CCW / left). Re-picking from frontier flips L/R and traps the robot.
+AUTO_ESCAPE_SIGN = 1.0
 
 
 def owner(node, topic, name, subscriptions=False):
@@ -175,8 +179,11 @@ class FullRos:
         # Nearest forward LiDAR hit (m) for AUTO wall escape; None until the first scan.
         self._auto_scan_front = None
         self._auto_scan_sub = None
-        # None | ('back', deadline) | ('turn', deadline, sign) — zones off while escaping.
+        # None | ('back', deadline, sign) | ('turn', deadline, sign) — zones off while escaping.
         self._auto_escape = None
+        # Prefer one turn side while stuck; reset when leaving AUTO/MAPPING.
+        self._auto_escape_sign = AUTO_ESCAPE_SIGN
+        self._auto_escape_cooldown_until = 0.0
         try:
             from sensor_msgs.msg import LaserScan
             self._auto_scan_sub = node.create_subscription(LaserScan, '/scan_raw', self._auto_scan, 1)
@@ -517,6 +524,8 @@ class FullRos:
                 # NAVIGATION owns collision_monitor params from nav2_params; do not rewrite them here.
                 self._auto_mapping_suspend = False
                 self._auto_escape = None
+                self._auto_escape_sign = AUTO_ESCAPE_SIGN
+                self._auto_escape_cooldown_until = 0.0
                 self._stop_auto_mapping()
                 return
             if self._auto_mapping_suspend or self.mapping.drive_mode() != 'AUTO':
@@ -524,6 +533,8 @@ class FullRos:
                 if self.mapping.drive_mode() != 'AUTO':
                     self._auto_mapping_suspend = False
                     self._auto_escape = None
+                    self._auto_escape_sign = AUTO_ESCAPE_SIGN
+                    self._auto_escape_cooldown_until = 0.0
                     self._sync_mapping_collision_zones(False)
                 self._stop_auto_mapping()
                 return
@@ -532,15 +543,17 @@ class FullRos:
                 self._auto_escape = None
                 self._stop_auto_mapping()
                 return
+            now = time.monotonic()
             # Escape must drop stop zones: Humble "stop" zeros the whole Twist, so reverse/turn
             # cannot free the robot while the wall remains inside the polygon.
             if self._auto_escape is not None:
                 if not self._sync_mapping_collision_zones(False):
                     self._stop_auto_mapping()
                     return
-                command = self._auto_escape_command(time.monotonic())
+                command = self._auto_escape_command(now)
                 if command is None:
-                    # Turn finished (or invalid phase): pause one tick, then resume explore.
+                    # Turn finished: cooldown keeps the same turn side instead of reverse↔flip.
+                    self._auto_escape_cooldown_until = now + AUTO_ESCAPE_COOLDOWN_SECONDS
                     self._stop_auto_mapping()
                     return
                 linear, angular = command
@@ -551,17 +564,21 @@ class FullRos:
                 return
             front = self._auto_scan_front
             if front is not None and front < auto_explore.BLOCK_RANGE:
-                pose = self._explore_pose()
-                sign = 1.0
-                if pose is not None:
-                    _, angular_hint = auto_explore.explore_command(
-                        self.mapping.grid, pose, front_range=front)
-                    if angular_hint < 0.0:
-                        sign = -1.0
-                self._auto_escape = ('back', time.monotonic() + AUTO_ESCAPE_BACK_SECONDS, sign)
+                sign = self._auto_escape_sign if self._auto_escape_sign else AUTO_ESCAPE_SIGN
+                self._auto_escape_sign = sign
+                if now < self._auto_escape_cooldown_until:
+                    # Still blocked after reverse+turn: keep pivoting same way, no second reverse.
+                    if not self._sync_mapping_collision_zones(False):
+                        self._stop_auto_mapping()
+                        return
+                    self._drive_auto_mapping(0.0, sign * auto_explore.ANGULAR_SPEED)
+                    return
+                self._auto_escape = ('back', now + AUTO_ESCAPE_BACK_SECONDS, sign)
                 self._sync_mapping_collision_zones(False)
                 self._stop_auto_mapping()
                 return
+            # Clear path ahead: allow a fresh reverse if we hit another wall later, same sticky side.
+            self._auto_escape_cooldown_until = 0.0
             linear, angular = auto_explore.explore_command(
                 self.mapping.grid, self._explore_pose(), front_range=front)
             if linear == 0.0 and angular == 0.0:

@@ -715,6 +715,7 @@ class MappingGraphTests(ModeDirCase):
                 patch.object(FullRos, 'teleop_graph_ready', return_value=True):
             self.ros.auto_mapping_tick()  # arm escape (zones off), no motion yet
             self.assertEqual(self.ros._auto_escape[0], 'back')
+            self.assertEqual(self.ros._auto_escape[2], 1.0)  # sticky +1, ignore frontier flip
             self.assertIn(False, applied)
             self.ros.auto_mapping_tick()  # reverse
             self.assertLess(self.ros.teleop_command[0], 0.0)
@@ -725,10 +726,25 @@ class MappingGraphTests(ModeDirCase):
             self.assertEqual(self.ros._auto_escape[0], 'turn')
             self.assertEqual(self.ros.teleop_command[0], 0.0)
             self.assertGreater(self.ros.teleop_command[1], 0.0)
-            # Expire turn → clear escape.
+            # Expire turn → clear escape + start cooldown.
             self.ros._auto_escape = ('turn', time.monotonic() - 0.01, 1.0)
             self.ros.auto_mapping_tick()
             self.assertIsNone(self.ros._auto_escape)
+            self.assertGreater(self.ros._auto_escape_cooldown_until, time.monotonic())
+
+    def test_auto_escape_keeps_same_turn_side_while_stuck(self):
+        """After reverse+turn, a still-blocked front pivots the same way instead of reverse+flip."""
+        self.ros.set_collision_zones = lambda enabled: None
+        self.write_status(mode='MAPPING', driveMode='AUTO')
+        self.ros._auto_scan_front = 0.25
+        self.ros._auto_escape_sign = 1.0
+        self.ros._auto_escape_cooldown_until = time.monotonic() + 5.0
+        with patch.object(FullRos, 'teleop_graph_ready', return_value=True), \
+                patch('robot_mqtt_gateway.auto_explore.explore_command', return_value=(0.0, -0.4)):
+            self.ros.auto_mapping_tick()
+            self.assertIsNone(self.ros._auto_escape)  # no second reverse
+            self.assertEqual(self.ros.teleop_command[0], 0.0)
+            self.assertGreater(self.ros.teleop_command[1], 0.0)  # still +sign, not frontier -0.4
 
     def test_collision_zone_sync_is_nonblocking_and_completes_via_callback(self):
         """Production must not spin the node inside the timer; the async callback arms AUTO later."""
