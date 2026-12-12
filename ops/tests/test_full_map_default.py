@@ -19,6 +19,7 @@ from robot_ops.__main__ import main
 ROOT = Path(__file__).resolve().parents[2]
 NAV = ROOT / 'ros2_ws/src/navigation'
 NEW_MAP = 'map_apartment_20261104.yaml'
+REGISTERED_MAP = json.loads((ROOT / active_map.CONFIG_REL).read_text())['active_map']
 
 
 class Action:
@@ -83,7 +84,7 @@ class FullMapDefaultTests(unittest.TestCase):
         selection = localization['map_selection']
         self.assertEqual(selection, active_map.inspect(ROOT))
         self.assertEqual(selection['status'], 'REGISTERED')
-        self.assertEqual(selection['docker_map_path'], active_map.DOCKER_MAPS_DIR + '/' + NEW_MAP)
+        self.assertEqual(selection['docker_map_path'], active_map.DOCKER_MAPS_DIR + '/' + REGISTERED_MAP['map_name'])
         self.assertEqual(report['actions'], [])
         self.assertFalse(report['full_ready'])
         self.assertFalse(report['control_authorized'])
@@ -136,7 +137,7 @@ class FullMapDefaultTests(unittest.TestCase):
         self.assertEqual(include.args[0].args[0], str(NAV / 'launch/include/bringup.launch.py'))
         arguments = dict(include.kwargs['launch_arguments'])
         arguments = {key: evaluate(value, {}) for key, value in arguments.items()}
-        self.assertEqual(arguments['map'], str(ROOT / active_map.MAPS_REL / NEW_MAP))
+        self.assertEqual(arguments['map'], str(ROOT / active_map.MAPS_REL / REGISTERED_MAP['map_name']))
         self.assertEqual(arguments['autostart'], 'false')
         with fake_ros(), mock.patch.dict(os.environ, {'need_compile': 'False'}):
             source = runpy.run_path(str(NAV / 'launch/include/bringup.launch.py'))
@@ -231,7 +232,8 @@ class FullMapDefaultTests(unittest.TestCase):
             maps = root / 'maps'
             maps.mkdir()
             original = json.loads((ROOT / active_map.CONFIG_REL).read_text())
-            for filename in (NEW_MAP, original['active_map']['image_name']):
+            map_name, image_name = REGISTERED_MAP['map_name'], REGISTERED_MAP['image_name']
+            for filename in (map_name, image_name):
                 (maps / filename).write_bytes((ROOT / active_map.MAPS_REL / filename).read_bytes())
             config.write_text(json.dumps(original))
             with mock.patch.dict(function.__globals__, {'MAP_ROOT': maps, 'MAP_CONFIG': config}):
@@ -239,30 +241,30 @@ class FullMapDefaultTests(unittest.TestCase):
                 for corruption in ('missing_registry', 'invalid_registry', 'missing_image', 'changed_image', 'changed_yaml'):
                     with self.subTest(corruption=corruption):
                         config.write_text(json.dumps(original))
-                        for filename in (NEW_MAP, original['active_map']['image_name']):
+                        for filename in (map_name, image_name):
                             (maps / filename).write_bytes((ROOT / active_map.MAPS_REL / filename).read_bytes())
                         if corruption == 'missing_registry':
                             config.unlink()
                         elif corruption == 'invalid_registry':
                             config.write_text('{"schema_version":"1.0","active_map":null}')
                         elif corruption == 'missing_image':
-                            (maps / original['active_map']['image_name']).unlink()
+                            (maps / image_name).unlink()
                         elif corruption == 'changed_image':
-                            (maps / original['active_map']['image_name']).write_bytes(b'corrupt')
+                            (maps / image_name).write_bytes(b'corrupt')
                         else:
-                            (maps / NEW_MAP).write_text('image: legacy.pgm')
+                            (maps / map_name).write_text('image: legacy.pgm')
                         with self.assertRaisesRegex(RuntimeError, 'ACTIVE_MAP_VERIFICATION_FAILED'):
                             function(context)
 
     def test_workspace_and_package_install_preserve_yaml_image_pair_and_registry(self):
         import yaml
-        path = ROOT / active_map.MAPS_REL / NEW_MAP
+        path = ROOT / active_map.MAPS_REL / REGISTERED_MAP['map_name']
         image = path.parent / yaml.safe_load(path.read_bytes())['image']
-        self.assertEqual(image.name, 'map_apartment_20261104.pgm')
+        self.assertEqual(image.name, REGISTERED_MAP['image_name'])
         self.assertTrue(image.is_file())
         # Execute only setuptools metadata with setup() replaced; no build/ROS.
         for package, expected in (
-                ('slam', {'maps/' + NEW_MAP, 'maps/' + image.name}),
+                ('slam', {'maps/' + path.name, 'maps/' + image.name}),
                 ('navigation', {'config/active-map.json'})):
             package_root = ROOT / 'ros2_ws/src' / package
             with mock.patch('setuptools.setup') as setup, \

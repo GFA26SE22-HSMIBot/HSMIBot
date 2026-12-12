@@ -1773,20 +1773,20 @@ class StatusTests(FullSessionTestCase):
         report, _ = self.mutated(host, lambda v: None, confirmed=False)
         self.assertFalse(report['motion_ready'])
 
-    def test_another_degraded_capability_still_blocks_motion(self):
+    def test_camera_and_environment_outages_do_not_block_motion(self):
         host = self.started()
-        # Camera is also an 'extra' capability, and it is deliberately NOT motion-neutral.
         report, _ = self.mutated(host, lambda v: v['topics'].__setitem__(
             '/aurora/rgb/image_raw', dict(count=0, age=None)))
         self.assertEqual(report['state'], 'DEGRADED')
-        self.assertFalse(report['motion_ready'], 'only the environment row is motion-neutral')
-        # Environment plus camera: still blocked, because camera is blocking.
+        self.assertTrue(report['motion_ready'])
+        self.assertFalse(report['control_authorized'])
         def both(value):
             value['topics']['/aurora/rgb/image_raw'] = dict(count=0, age=None)
             value['text']['/environment/telemetry'] = json.dumps(dict(available=False))
         report, _ = self.mutated(host, both)
         self.assertEqual(report['state'], 'DEGRADED')
-        self.assertFalse(report['motion_ready'])
+        self.assertTrue(report['motion_ready'])
+        self.assertFalse(report['control_authorized'])
 
     def test_motion_readiness_truth_table_is_decided_by_core_and_motion_groups(self):
         clean = {'core': [], 'extra': [], 'backend': [], 'motion': []}
@@ -1796,8 +1796,9 @@ class StatusTests(FullSessionTestCase):
         self.assertTrue(fs.motion_ready(result('WAITING_BACKEND')))
         self.assertTrue(fs.motion_ready(result('EXECUTING')))
         self.assertTrue(fs.motion_ready(result('DEGRADED', extra=['environment'])))
-        self.assertFalse(fs.motion_ready(result('DEGRADED', extra=['camera'])))
-        self.assertFalse(fs.motion_ready(result('DEGRADED', extra=['environment', 'vision'])))
+        self.assertTrue(fs.motion_ready(result('DEGRADED', extra=['camera'])))
+        self.assertTrue(fs.motion_ready(result('DEGRADED', extra=['environment', 'vision'])))
+        self.assertFalse(fs.motion_ready(result('DEGRADED', extra=['unclassified'])))
         # DEGRADED stops the state chain at 'extra', so these groups must be checked explicitly.
         self.assertFalse(fs.motion_ready(result('DEGRADED', extra=['environment'], motion=['geofence'])))
         self.assertFalse(fs.motion_ready(result('DEGRADED', extra=['environment'], backend=['telemetry'])))
@@ -1912,13 +1913,13 @@ class RegisteredMapAndReadinessTests(FullSessionTestCase):
             'motor faulted': (lambda v: v['text'].__setitem__('/full/motor_status', json.dumps(dict(
                 deadline=1, execution=None, faulted=True, graph_ready=True))), True, 'SUBSYSTEM_READY'),
             'camera stale': (lambda v: v['topics'].__setitem__('/aurora/rgb/image_raw', dict(count=0, age=None)), True,
-                             'SUBSYSTEM_READY'),
+                             'MOTION_READY'),
         }
         for name, (change, confirmed, level) in cases.items():
             with self.subTest(name):
                 report, _ = self.mutated(host, change, confirmed=confirmed)
                 self.assertEqual(report['readiness'], level)
-                self.assertFalse(report['motion_ready'])
+                self.assertEqual(report['motion_ready'], level == 'MOTION_READY')
                 self.assertFalse(report['control_authorized'])
         host.registry = dict(status='BLOCKED', code='ACTIVE_MAP_CHANGED')
         report = self.status(host)

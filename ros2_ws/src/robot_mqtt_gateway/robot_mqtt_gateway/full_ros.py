@@ -914,6 +914,8 @@ class FullRos:
                 return  # standing at an Endpoint or blocked-wait: no goal, no motor authority
             if not self.ready() or self.configuration.world_model is not self.admitted_model:
                 self.patrol_result = self._end_patrol('FAILED', error='PATROL_NAVIGATION_NOT_READY')
+                self.stop(step, fault=True)
+                return
         if self.obstacle is not None and self.obstacle.wait_until is not None and self.active is not None and self.active['step_id'] == step:
             return  # MOVE_TO_POINT blocked-wait: hold ownership without arming the motor
         if (self.active is None or self.active['step_id'] != step or not self.ready() or

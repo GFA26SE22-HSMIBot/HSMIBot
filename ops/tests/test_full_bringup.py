@@ -16,7 +16,7 @@ from unittest import mock
 
 import yaml
 
-from test_full_map_default import Action, Configuration, evaluate, fake_ros, NAV, NEW_MAP, ROOT
+from test_full_map_default import Action, Configuration, evaluate, fake_ros, NAV, NEW_MAP, REGISTERED_MAP, ROOT
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from robot_ops import active_map
 
@@ -89,13 +89,13 @@ class StartPoseTests(unittest.TestCase):
 
 
 class RegisteredMapFlagTests(unittest.TestCase):
-    def invoke(self, pose_config, **flags):
+    def invoke(self, pose_config, *, map_config=None, **flags):
         with fake_ros():
             launch = runpy.run_path(str(NAV / 'launch/hsmibot_registered_map.launch.py'))
         function = launch['_verify_map']
         context = dict(map_yaml='', map_yaml_sha256='', map_image_sha256='', **flags)
         with tempfile.TemporaryDirectory() as directory, mock.patch.dict(function.__globals__, {
-                'MAP_ROOT': MAPS, 'NAVIGATION_ROOT': NAV, 'MAP_CONFIG': ROOT / active_map.CONFIG_REL,
+                'MAP_ROOT': MAPS, 'NAVIGATION_ROOT': NAV, 'MAP_CONFIG': map_config or ROOT / active_map.CONFIG_REL,
                 'START_POSE_CONFIG': pose_config, 'PARAMS_FILE': NAV / 'config/nav2_params.yaml'}), \
                 mock.patch.object(launch['seeded_params'], '__defaults__', (directory,)):
             include = function(context)[0]
@@ -110,7 +110,10 @@ class RegisteredMapFlagTests(unittest.TestCase):
         self.assertIs(amcl['set_initial_pose'], False)
 
     def test_full_bringup_flags_seed_amcl_from_the_measured_pose(self):
-        arguments, amcl = self.invoke(EXAMPLE, autostart='true', start_pose='auto')
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / 'active-map.json'
+            config.write_text(json.dumps(dict(schema_version='1.0', active_map=active_map.fingerprint(ROOT, NEW_MAP))))
+            arguments, amcl = self.invoke(EXAMPLE, map_config=config, autostart='true', start_pose='auto')
         self.assertEqual(arguments['autostart'], 'true')
         self.assertNotEqual(arguments['params_file'], str(NAV / 'config/nav2_params.yaml'))
         self.assertIs(amcl['set_initial_pose'], True)
@@ -359,9 +362,8 @@ class HostScriptTests(unittest.TestCase):
             maps, config = root / 'ros2_ws/src/slam/maps', root / 'ros2_ws/src/navigation/config'
             maps.mkdir(parents=True)
             config.mkdir(parents=True)
-            for suffix in ('.yaml', '.pgm'):
-                shutil.copyfile(ROOT / 'ros2_ws/src/slam/maps' / ('map_apartment_20261104' + suffix),
-                                maps / ('map_apartment_20261104' + suffix))
+            for filename in (REGISTERED_MAP['map_name'], REGISTERED_MAP['image_name']):
+                shutil.copyfile(MAPS / filename, maps / filename)
             if register:
                 shutil.copyfile(ROOT / 'ros2_ws/src/navigation/config/active-map.json', config / 'active-map.json')
             (config / 'start-pose.json').write_text('{}')
@@ -405,7 +407,7 @@ else:
                               'topic:/full/motor_status OK {}']
         result = self.run_status(base + ['localization OK START_POSE_CONFIGURED AMCL_ACTIVE LOCALIZATION_READY'])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('active_map             OK    map_apartment_20261104.yaml image sha256 ', result.stdout)
+        self.assertIn('active_map             OK    ' + REGISTERED_MAP['map_name'] + ' image sha256 ', result.stdout)
         self.assertEqual(result.stdout.splitlines()[-1].split()[0], 'READINESS=MOTION_READY')
         result = self.run_status(base + ['localization FAIL START_POSE_CONFIGURED AMCL_ACTIVE LOCALIZATION_UNVERIFIED'])
         self.assertEqual(result.returncode, 1)

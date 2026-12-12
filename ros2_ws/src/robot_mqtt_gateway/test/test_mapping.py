@@ -540,8 +540,12 @@ class MappingGraphTests(ModeDirCase):
                            twist_type=Twist, mapping=self.support)
         self.ros.teleop_velocity = Mock()
         self.ros.lease = Mock()
-        self.ros.status = dict(deadline=time.monotonic() + 0.3, execution=None, faulted=False, graph_ready=True)
+        self.motor_status()
         self.write_status(mode='MAPPING')
+
+    def motor_status(self):
+        value = dict(deadline=time.monotonic() + 0.3, execution=None, faulted=False, graph_ready=True)
+        self.ros._status(SimpleNamespace(data=json.dumps(value)))
 
     def sample(self, sequence=1):
         return dict(sessionId='web-one', sequence=sequence, linear={'x': 0.1}, angular={'z': 0.0})
@@ -576,10 +580,10 @@ class MappingGraphTests(ModeDirCase):
         GraphFixture(self, MAPPING_NODES, MAPPING_PUBS, MAPPING_SUBS)
         self.ros.node = self.node
         for status in ({}, dict(self.ros.status, faulted=True), dict(self.ros.status, graph_ready=False),
-                       dict(self.ros.status, deadline=time.monotonic() - 0.01)):
+                       dict(self.ros.status, _observed=time.monotonic() - 1.1)):
             self.ros.status = status
             self.assertFalse(self.ros.mapping_graph_ready())
-        self.ros.status = dict(deadline=time.monotonic() + 0.3, execution=None, faulted=False, graph_ready=True)
+        self.motor_status()
         with patch.dict(os.environ, {'HSMIBOT_EXECUTION_MODE': 'simulation'}):
             self.assertFalse(self.ros.mapping_graph_ready())
 

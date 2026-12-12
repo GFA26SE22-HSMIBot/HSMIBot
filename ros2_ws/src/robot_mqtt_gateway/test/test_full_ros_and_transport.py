@@ -86,7 +86,7 @@ class ScanSafetyTests(unittest.TestCase):
 
     def test_stale_future_or_malformed_scan_cannot_retain_prior_evidence(self):
         guard = ScanSafety()
-        guard.observe(self.scan(stamp=99.56), 10.0)
+        guard.observe(self.scan(stamp=100.0 - guard.SOURCE_TIMEOUT - 0.01), 10.0)
         self.assertFalse(guard.fresh(10.0, 100.0))
         guard.observe(self.scan(stamp=100.2), 10.0)
         self.assertFalse(guard.fresh(10.0, 100.0))
@@ -137,8 +137,8 @@ class FullRosTests(unittest.TestCase):
         self.status()
 
     def status(self):
-        self.ros.status = dict(deadline=time.monotonic() + 0.3, execution=None,
-                               faulted=False, graph_ready=True)
+        value = dict(deadline=time.monotonic() + 0.3, execution=None, faulted=False, graph_ready=True)
+        self.ros._status(SimpleNamespace(data=json.dumps(value)))
 
     def test_exact_owner_graph_admitted(self):
         self.assertTrue(self.ros.ready())
@@ -245,7 +245,7 @@ class FullRosTests(unittest.TestCase):
         self.assertFalse(self.ros.ready())
 
     def test_stale_bridge_status_or_watchdog_fault_blocks(self):
-        self.ros.status['deadline'] = 0
+        self.ros.status['_observed'] = time.monotonic() - 1.1
         self.assertFalse(self.ros.ready())
         self.status()
         self.ros.status['faulted'] = True
@@ -255,8 +255,10 @@ class FullRosTests(unittest.TestCase):
         value = dict(deadline=time.monotonic() + 0.2, execution=None, faulted=True,
                      graph_ready=False, fault_reason='SCAN_STAMP_STALE age=0.410s limit=0.430s',
                      readiness_reason='SCAN_STAMP_STALE age=0.410s limit=0.430s')
-        self.ros._status(SimpleNamespace(data=json.dumps(value)))
-        self.assertEqual(self.ros.status, value)
+        observed = time.monotonic()
+        with patch('robot_mqtt_gateway.full_ros.time.monotonic', return_value=observed):
+            self.ros._status(SimpleNamespace(data=json.dumps(value)))
+        self.assertEqual(self.ros.status, dict(value, _observed=observed))
         self.assertFalse(self.ros.graph_ready())
         self.ros._status(SimpleNamespace(data=json.dumps(dict(value, unexpected=True))))
         self.assertEqual(self.ros.status, {})
