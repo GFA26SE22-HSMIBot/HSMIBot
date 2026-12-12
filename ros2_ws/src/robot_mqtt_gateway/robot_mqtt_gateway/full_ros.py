@@ -369,8 +369,9 @@ class FullRos:
                 abs(linear) > self.max_linear_speed or abs(angular) > full_protocol.TELEOP_MAX_ANGULAR_SPEED or
                 not self.teleop_graph_ready()):
             raise Rejected('TELEOP_NOT_READY')
-        # MANUAL mapping Teleop stays free: keep LiDAR stop/slowdown zones off.
-        self._sync_mapping_collision_zones(False)
+        # Only while Mapping: MANUAL Teleop stays free. Never touch NAVIGATION zone params.
+        if self.mapping.mode() == 'MAPPING':
+            self._sync_mapping_collision_zones(False)
         session, sequence = value['sessionId'], value['sequence']
         if self.teleop_session is not None and self.teleop_session != session and now < self.teleop_expiry:
             raise Rejected('TELEOP_SESSION_BUSY')
@@ -455,6 +456,10 @@ class FullRos:
 
     def auto_mapping_tick(self):
         """Frontier explorer while MAPPING+AUTO; stops cleanly when driveMode leaves AUTO."""
+        if self.mapping.mode() != 'MAPPING':
+            # NAVIGATION owns collision_monitor params from nav2_params; do not rewrite them here.
+            self._stop_auto_mapping()
+            return
         if self.mapping.drive_mode() != 'AUTO':
             # Restore free MANUAL Teleop (zones off) whenever AUTO is not selected.
             self._sync_mapping_collision_zones(False)
