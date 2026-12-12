@@ -33,11 +33,15 @@ class AutoExploreTest(unittest.TestCase):
     def test_explore_turns_toward_frontier_then_drives(self):
         cells = [0, 0, 0, 0, 0, -1, 0, 0, 0]
         g = grid(3, 3, cells, resolution=1.0)
-        # Large yaw error → rotate in place.
-        linear, angular = explore_command(g, (0.5, 0.5, 0.0), turn_only=0.1)
+        # Behind the robot (|bearing| > 90°) → rotate in place, no forward crawl.
+        linear, angular = explore_command(g, (0.5, 0.5, math.pi), turn_only=0.1)
         self.assertEqual(linear, 0.0)
         self.assertNotEqual(angular, 0.0)
-        # Roughly aimed → creep forward while turning.
+        # Off-axis but still in the front half-plane → arc (crawl + turn).
+        linear, angular = explore_command(g, (0.5, 0.5, 0.0), turn_only=0.1)
+        self.assertGreater(linear, 0.0)
+        self.assertNotEqual(angular, 0.0)
+        # Roughly aimed → full creep forward while turning.
         linear, angular = explore_command(g, (0.5, 0.5, 0.6), turn_only=0.8)
         self.assertGreater(linear, 0.0)
         self.assertNotEqual(angular, 0.0)

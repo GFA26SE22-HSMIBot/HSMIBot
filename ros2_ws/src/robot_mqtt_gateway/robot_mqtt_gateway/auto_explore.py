@@ -17,7 +17,11 @@ FREE_MAX = 25  # map_saver free band; occupied is >= 65
 # Keep AUTO slower than MANUAL Teleop: mapping has no Nav2 costmap, only collision polygons.
 LINEAR_SPEED = 0.12
 ANGULAR_SPEED = 0.40
-TURN_ONLY_RAD = 0.45  # |bearing| above this → rotate in place
+# Soft-blend once roughly aimed. Was 0.45 (~26°): live maps keep the nearest frontier
+# off-axis as the ring expands, so the robot spun forever and never drove forward.
+TURN_ONLY_RAD = 1.0  # ~57°
+# Crawl speed while still turning toward a frontier in the front half-plane.
+ARC_LINEAR_SCALE = 0.55
 # Inside the AUTO stop polygon (~0.45 m). Forward would be zeroed by collision_monitor anyway.
 BLOCK_RANGE = 0.40
 # Subsample only on large grids so tiny unit fixtures still find frontiers.
@@ -101,8 +105,12 @@ def explore_command(grid, pose, *, linear=LINEAR_SPEED, angular=ANGULAR_SPEED, t
     # Wall / furniture in the stop box: do not keep commanding forward (collision zeros it → stuck).
     if front_range is not None and front_range < block_range:
         return 0.0, angular if bearing >= 0.0 else -angular
+    turn_sign = angular if bearing > 0 else -angular
     if abs(bearing) > turn_only:
-        return 0.0, angular if bearing > 0 else -angular
+        # Front half-plane + clear path: arc instead of pure spin so coverage expands.
+        if abs(bearing) < (math.pi / 2.0):
+            return linear * ARC_LINEAR_SCALE, turn_sign
+        return 0.0, turn_sign
     # Soft blend: turn while creeping forward once roughly aimed.
     turn = max(-angular, min(angular, bearing * 1.5))
     return linear, turn
