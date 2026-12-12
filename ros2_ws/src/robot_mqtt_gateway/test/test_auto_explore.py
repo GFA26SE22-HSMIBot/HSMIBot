@@ -62,6 +62,17 @@ class AutoExploreTest(unittest.TestCase):
         self.assertEqual(linear, 0.0)
         self.assertNotEqual(angular, 0.0)
 
+    def test_front_obstacle_forces_turn_not_forward(self):
+        cells = [0, 0, 0, 0, 0, -1, 0, 0, 0]
+        g = grid(3, 3, cells, resolution=1.0)
+        # Aimed well enough that the clear path would drive forward.
+        linear, angular = explore_command(g, (0.5, 0.5, 0.6), turn_only=0.8, front_range=0.25)
+        self.assertEqual(linear, 0.0)
+        self.assertNotEqual(angular, 0.0)
+        # Clear front → drive again.
+        linear, angular = explore_command(g, (0.5, 0.5, 0.6), turn_only=0.8, front_range=1.0)
+        self.assertGreater(linear, 0.0)
+
 
 if __name__ == '__main__':
     unittest.main()

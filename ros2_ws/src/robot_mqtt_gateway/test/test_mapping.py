@@ -189,6 +189,21 @@ class EngineRoutingTests(GatewayCase):
             self.send(operation('APPLY_MAP', wall=self.clock.wall))
         self.ros.mapping_operation.assert_not_called()
 
+    def test_stop_mapping_allowed_while_only_auto_teleop_busy(self):
+        """Engine idle gate must not treat the reserved AUTO lease as human Teleop busy."""
+        self.ros.idle = Mock(return_value=False)
+        self.ros.auto_mapping_only_busy = Mock(return_value=True)
+        self.send(operation('STOP_MAPPING', wall=self.clock.wall))
+        self.ros.mapping_operation.assert_called_once_with('STOP_MAPPING', {}, REQUEST)
+        self.assertEqual(self.acks(), [('STOP_MAPPING', True, 'MODE_CHANGE_REQUESTED')])
+
+    def test_stop_mapping_still_busy_for_other_non_idle(self):
+        self.ros.idle = Mock(return_value=False)
+        self.ros.auto_mapping_only_busy = Mock(return_value=False)
+        with self.assertRaisesRegex(Rejected, 'ROBOT_BUSY'):
+            self.send(operation('STOP_MAPPING', wall=self.clock.wall))
+        self.ros.mapping_operation.assert_not_called()
+
     def test_rejections_and_invalid_names_are_acked(self):
         self.ros.mapping_operation.side_effect = Rejected('MODE_MANAGER_UNAVAILABLE')
         with self.assertRaisesRegex(Rejected, 'MODE_MANAGER_UNAVAILABLE'):
@@ -715,8 +730,8 @@ class MappingGraphTests(ModeDirCase):
                 return self.future
 
         class _Result:
-            def __init__(self, ok):
-                self.results = [type('R', (), {'successful': ok})()]
+            def __init__(self, ok, n=4):
+                self.results = [type('R', (), {'successful': ok})() for _ in range(n)]
 
         client = _Client()
         self.ros._collision_zone_client = client
@@ -726,6 +741,7 @@ class MappingGraphTests(ModeDirCase):
         # A second tick with the same desire does not spam another SetParameters.
         self.assertFalse(self.ros._sync_mapping_collision_zones(True))
         self.assertIs(client.future, self.ros._collision_zone_client.future)
+        # Without rclpy on the host, request is a placeholder object; with ROS it carries 4 params.
         client.future.complete(_Result(True))
         self.assertEqual(self.ros._collision_zones_enabled, True)
         self.assertIsNone(self.ros._collision_zones_pending)

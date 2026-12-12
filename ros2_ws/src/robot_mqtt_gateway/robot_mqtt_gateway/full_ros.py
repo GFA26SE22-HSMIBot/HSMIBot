@@ -51,6 +51,10 @@ MAPPING_REQUIRED = ('slam_toolbox', 'velocity_smoother', 'collision_monitor', 'm
                     'ros_robot_controller', 'robot_mqtt_gateway_full')
 MAPPING_FORBIDDEN = LEGACY_FORBIDDEN | {'amcl', 'map_server', 'bt_navigator', 'controller_server', 'planner_server',
                                        'behavior_server', 'sim_motor_bridge', 'sim_rrc'}
+# nav2_params stop_zone is only ~5 cm past the footprint (Nav2 inflation coordination). Mapping AUTO has
+# no costmap, so enable a forward-biased box that actually stops before a wall contact at ~0.12 m/s.
+AUTO_MAPPING_STOP_POINTS = (0.45, 0.28, 0.45, -0.28, -0.22, -0.28, -0.22, 0.28)
+AUTO_MAPPING_SLOWDOWN_POINTS = (0.70, 0.40, 0.70, -0.40, -0.30, -0.40, -0.30, 0.40)
 
 
 def owner(node, topic, name, subscriptions=False):
@@ -164,6 +168,14 @@ class FullRos:
         # STOP/SAVE must see idle while AUTO holds an internal Teleop lease; suspend the explorer
         # so the 50 ms tick cannot re-admit motion between _stop_auto_mapping and the idle check.
         self._auto_mapping_suspend = False
+        # Nearest forward LiDAR hit (m) for AUTO wall escape; None until the first scan.
+        self._auto_scan_front = None
+        self._auto_scan_sub = None
+        try:
+            from sensor_msgs.msg import LaserScan
+            self._auto_scan_sub = node.create_subscription(LaserScan, '/scan_raw', self._auto_scan, 1)
+        except Exception:
+            pass
 
     @property
     def faulted(self):
@@ -440,6 +452,14 @@ class FullRos:
                 Parameter('stop_zone.enabled', Parameter.Type.BOOL, enabled).to_parameter_msg(),
                 Parameter('slowdown_zone.enabled', Parameter.Type.BOOL, enabled).to_parameter_msg(),
             ]
+            # Enlarge polygons only while arming AUTO; leave yaml footprints when turning zones off.
+            if enabled:
+                request.parameters.extend([
+                    Parameter('stop_zone.points', Parameter.Type.DOUBLE_ARRAY,
+                              list(AUTO_MAPPING_STOP_POINTS)).to_parameter_msg(),
+                    Parameter('slowdown_zone.points', Parameter.Type.DOUBLE_ARRAY,
+                              list(AUTO_MAPPING_SLOWDOWN_POINTS)).to_parameter_msg(),
+                ])
         except ImportError:
             # Unit tests inject a client that ignores the request body.
             request = object()
@@ -507,11 +527,29 @@ class FullRos:
                     not self.execution.idle() or self.faulted):
                 self._stop_auto_mapping()
                 return
-            linear, angular = auto_explore.explore_command(self.mapping.grid, self._explore_pose())
+            linear, angular = auto_explore.explore_command(
+                self.mapping.grid, self._explore_pose(), front_range=self._auto_scan_front)
             if linear == 0.0 and angular == 0.0:
                 self._stop_auto_mapping()
                 return
             self._drive_auto_mapping(linear, angular)
+
+    def _auto_scan(self, msg):
+        """Cache the nearest valid hit in a ±40° forward cone for AUTO obstacle escape."""
+        try:
+            angle = float(msg.angle_min)
+            step = float(msg.angle_increment)
+            rmin, rmax = float(msg.range_min), float(msg.range_max)
+            best = None
+            for value in msg.ranges:
+                range_m = float(value)
+                if rmin <= range_m <= rmax and abs(angle) <= 0.70:  # ~40°
+                    if best is None or range_m < best:
+                        best = range_m
+                angle += step
+            self._auto_scan_front = best
+        except Exception:
+            return
 
     def _renew_teleop(self, now):
         """Republish the admitted sample and a fresh short lease under the same execution token."""
@@ -886,6 +924,15 @@ class FullRos:
     def idle(self):
         return (self.execution.idle() and self.local is None and self.patrol is None
                 and self.teleop_session is None)
+
+    def auto_mapping_only_busy(self):
+        """True when the only non-idle holder is the reserved AUTO frontier Teleop session.
+
+        Mapping Studio STOP/SAVE/APPLY/ROLLBACK must pass the engine idle gate in that case;
+        mapping_operation then clears the lease under the configuration gate.
+        """
+        return (self.teleop_session == AUTO_MAPPING_SESSION and self.active is None
+                and self.local is None and self.patrol is None and self.execution.idle())
 
     def clear_fault(self):
         """A new Mission may run once the previous Nav2 execution has really ended (motor lease already zeroed)."""

@@ -158,7 +158,14 @@ class FullEngine(Engine):
             return  # a redelivery never executes again
         try:
             full_protocol.validate_operation(value, self.now())
-            if self.journal.rows('RECEIVED', 'IN_FLIGHT') or not self.ros.idle() or self.ros.active is not None:
+            # AUTO frontier holds an internal Teleop lease; that alone must not block Mapping Studio
+            # STOP/SAVE/APPLY/ROLLBACK (mapping_operation clears the lease before Mode Manager enqueue).
+            mapping_interrupt = identity[1] in (
+                'STOP_MAPPING', 'SAVE_MAP', 'APPLY_MAP', 'ROLLBACK_MAP')
+            auto_busy = getattr(self.ros, 'auto_mapping_only_busy', None)
+            auto_only = bool(mapping_interrupt and callable(auto_busy) and auto_busy())
+            if (self.journal.rows('RECEIVED', 'IN_FLIGHT') or self.ros.active is not None
+                    or (not self.ros.idle() and not auto_only)):
                 raise Rejected('ROBOT_BUSY')
             if self.ros.faulted and not self.ros.clear_fault():
                 raise Rejected('GOAL_UNRESOLVED')
