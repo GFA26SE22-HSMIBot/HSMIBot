@@ -659,6 +659,62 @@ class MappingGraphTests(ModeDirCase):
         explore.assert_not_called()
         self.assertIsNone(self.ros.teleop_session)
 
+    def test_stop_mapping_releases_auto_teleop_and_stays_idle(self):
+        """STOP while AUTO must clear the internal lease and not let the tick re-admit before mode switch."""
+        self.ros.set_collision_zones = lambda enabled: None
+        self.write_status(mode='MAPPING', driveMode='AUTO')
+        with patch.object(self.ros, '_explore_pose', return_value=(0.0, 0.0, 0.0)), \
+                patch('robot_mqtt_gateway.auto_explore.explore_command', return_value=(0.1, 0.0)), \
+                patch.object(FullRos, 'teleop_graph_ready', return_value=True):
+            self.ros.auto_mapping_tick()
+            self.assertEqual(self.ros.teleop_session, '__auto_map__')
+            self.assertEqual(self.ros.mapping_operation('STOP_MAPPING', {}, REQUEST), 'MODE_CHANGE_REQUESTED')
+            self.assertIsNone(self.ros.teleop_session)
+            self.assertTrue(self.ros._auto_mapping_suspend)
+            self.ros.auto_mapping_tick()  # must not restart AUTO motion while STOP is in flight
+            self.assertIsNone(self.ros.teleop_session)
+
+    def test_collision_zone_sync_is_nonblocking_and_completes_via_callback(self):
+        """Production must not spin the node inside the timer; the async callback arms AUTO later."""
+        class _Future:
+            def __init__(self):
+                self._callbacks = []
+            def add_done_callback(self, callback):
+                self._callbacks.append(callback)
+            def complete(self, result):
+                self._result = result
+                for callback in list(self._callbacks):
+                    callback(self)
+            def result(self):
+                return self._result
+
+        class _Client:
+            def __init__(self):
+                self.future = _Future()
+            def service_is_ready(self):
+                return True
+            def wait_for_service(self, timeout_sec=0.0):
+                return True
+            def call_async(self, request):
+                self.request = request
+                return self.future
+
+        class _Result:
+            def __init__(self, ok):
+                self.results = [type('R', (), {'successful': ok})()]
+
+        client = _Client()
+        self.ros._collision_zone_client = client
+        self.assertFalse(self.ros._sync_mapping_collision_zones(True))
+        self.assertIsNone(self.ros._collision_zones_enabled)
+        self.assertEqual(self.ros._collision_zones_pending, True)
+        # A second tick with the same desire does not spam another SetParameters.
+        self.assertFalse(self.ros._sync_mapping_collision_zones(True))
+        client.future.complete(_Result(True))
+        self.assertEqual(self.ros._collision_zones_enabled, True)
+        self.assertIsNone(self.ros._collision_zones_pending)
+        self.assertTrue(self.ros._sync_mapping_collision_zones(True))
+
     def test_navigation_tick_does_not_disable_collision_zones(self):
         applied = []
         self.ros.set_collision_zones = applied.append
