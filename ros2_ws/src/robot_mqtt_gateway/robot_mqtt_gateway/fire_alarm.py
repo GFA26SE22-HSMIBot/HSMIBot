@@ -22,6 +22,11 @@ class FireAlarmController:
         self._timer = None
         self._seen = {}
         self._episodes = {}
+        self._block_until = 0.0
+
+    def blocks_mission(self):
+        with self._lock:
+            return time.monotonic() < self._block_until
 
     def is_playing(self):
         with self._lock:
@@ -100,4 +105,6 @@ class FireAlarmController:
                 return False
         except (ValueError, TypeError, KeyError, AttributeError, UnicodeError):
             return False
+        with self._lock:
+            self._block_until = time.monotonic() + 30
         return self.start(event['eventId'], event['episodeId'])

@@ -1,4 +1,5 @@
 import json
+import threading
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -75,6 +76,7 @@ def test_emergency_mqtt_callback_bypasses_mission_queue():
     transport = FullMqttTransport.__new__(FullMqttTransport)
     transport.topics = {'EMERGENCY': 'hsmibot/v2/robots/hsmibot/emergency/events'}
     transport.connected = True
+    transport.gate = threading.RLock()
     transport.fire_alarm = alarm
     client = Mock()
     msg = SimpleNamespace(topic=transport.topics['EMERGENCY'], qos=1, retain=False,

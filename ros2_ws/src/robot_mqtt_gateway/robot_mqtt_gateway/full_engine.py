@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 
 from robot_mqtt_gateway import full_protocol
 from robot_mqtt_gateway.engine import Engine
+from robot_mqtt_gateway.mission_preparation import MissionPreparation, PREPARATION_SECONDS
 from robot_mqtt_gateway.protocol import Rejected, canonical, decode, instant
 
 # Recent OPERATION requestIds; a broker redelivery inside the 10 s window re-sends the original ACK.
@@ -37,10 +38,15 @@ class FullEngine(Engine):
     def __init__(self, *args, **kwargs):
         journal = args[1] if len(args) > 1 else kwargs['journal']
         uncertain = bool(journal.rows('RECEIVED', 'IN_FLIGHT'))
+        self.mission_preparation = None
+        self.prepared_command = None
         super().__init__(*args, **kwargs)
         self.topics = full_protocol.topics(self.config.topic_prefix)
         self.operation_acks = OrderedDict()
-        self.alert_location_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='alert-location')
+        self.location_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='localization')
+        self.mission_map = self.prepared_mission = None
+        self.preparation_alerts = {}
+        self.abandoned_match = None
         self.alert_location = None
         self.alert_location_interrupted = False
         self._isolation_since = {}
@@ -66,14 +72,105 @@ class FullEngine(Engine):
     def dispatchable(self, row=None):
         # Strict workflow order: only the oldest queued step may start, never a later one that happens to be ready.
         oldest = self.journal.rows('RECEIVED', limit=1)
-        if row is not None and oldest and oldest[0]['id'] != row['id']:
+        if row is not None and (not oldest or oldest[0]['id'] != row['id']):
             return False
+        if row is not None and self.mission_map is not None and self.mission_map[0] == row['workflow']:
+            if not self._prepare_mission(row):
+                return False
         # A canceled goal's worker must exit before another goal may start.
         kind = None if row is None else self.row_kind(row)
         if kind in (None, 'navigation', 'patrol'):
-            return (self.ros.ready() and self.ros.idle()
-                    and (row is None or not self._patrol_needs_effects(row) or self.ros.effects_ready()))
-        return self.ros.local_ready(kind)
+            ready = (self.ros.ready() and self.ros.idle()
+                     and (row is None or not self._patrol_needs_effects(row) or self.ros.effects_ready()))
+        else:
+            ready = self.ros.local_ready(kind)
+        if not ready and row is not None and self.prepared_command is not None and self.prepared_command.command_id == row['id']:
+            self.failure(row, 'NAVIGATION_NOT_READY')
+        return ready
+
+    def _emergency_pending(self):
+        alarm = getattr(self.transport, 'fire_alarm', None)
+        return alarm is not None and alarm.blocks_mission()
+
+    def _prepare_mission(self, row):
+        if self.prepared_mission == row['workflow']:
+            return True
+        if self._emergency_pending():
+            self.failure(row, 'LOCALIZATION_EMERGENCY_ACTIVE')
+            return False
+        if self.mission_preparation is None:
+            self.mission_preparation = MissionPreparation(
+                row['workflow'], row['id'], self.mission_map[1], self.ros,
+                self.location_worker, self.monotonic())
+        now = self.monotonic()
+        if (self.alert_location is not None or self._match_still_running()) and now < self.mission_preparation.deadline:
+            return False
+        try:
+            if not self.mission_preparation.poll(now):
+                return False
+        except Rejected as exc:
+            self.failure(row, exc.args[0])
+            return False
+        except Exception:
+            self.failure(row, 'NAVIGATION_NOT_READY')
+            return False
+        self.prepared_mission = row['workflow']
+        self.prepared_command = self.mission_preparation
+        self._finish_preparation()
+        return True
+
+    def _match_still_running(self):
+        if self.abandoned_match is not None and not self.abandoned_match.done():
+            return True
+        self.abandoned_match = None
+        return False
+
+    def _finish_preparation(self):
+        pending = self.mission_preparation
+        if pending is None:
+            return
+        self.mission_preparation = None
+        pending.close()
+        if pending.work is not None and not pending.work.done():
+            self.abandoned_match = pending.work
+        for identity, (event_at, expires) in self.preparation_alerts.items():
+            try:
+                if self.now() >= expires:
+                    raise Rejected('REQUEST_EXPIRED')
+                if pending.pose is None:
+                    raise Rejected('ALERT_POSITION_CHANGED_OR_UNKNOWN')
+                result = self.ros.finish_alert_location(
+                    pending.local, pending.pose, 'AMCL', min(event_at, pending.since))
+            except Rejected as exc:
+                self._send_operation_ack(identity, False, exc.args[0])
+            except Exception:
+                self._send_operation_ack(identity, False, 'NOT_READY')
+            else:
+                self._send_operation_ack(identity, True, 'ALERT_LOCATION_RESOLVED', result)
+        self.preparation_alerts.clear()
+
+    def before_dispatch(self, row):
+        if self.mission_map is None or self.mission_map[0] != row['workflow']:
+            return None
+        if self.prepared_mission != row['workflow']:
+            return 'LOCALIZATION_UNCERTAIN'
+        prepared = self.prepared_command
+        first = prepared is not None and prepared.command_id == row['id']
+        try:
+            if not first:
+                self.ros.mission_local_map(self.mission_map[1])
+                return None
+            if self._emergency_pending():
+                return 'LOCALIZATION_EMERGENCY_ACTIVE'
+            current = self.ros.check_mission_map(prepared.identity)
+        except Rejected as exc:
+            return exc.args[0]
+        if current.record != prepared.local.record:
+            return 'LOCALIZATION_MAP_MISMATCH'
+        if self.ros.localization.stationary_through(prepared.since) is None or not self.ros.ready():
+            return 'LOCALIZATION_UNCERTAIN'
+        self.prepared_command = None
+        return None
 
     def isolation_lost(self, row=None):
         # The execution's own failure latch must not relabel its actual Nav2 result.
@@ -122,7 +219,11 @@ class FullEngine(Engine):
                 moving = value['linear']['x'] != 0 or value['angular']['z'] != 0
                 if moving and (not self.authority.permits() or not self.clock_consistent()):
                     raise Rejected('EXECUTION_AUTHORITY_OR_CLOCK_LOST')
+                if moving and self.mission_map is not None and self.journal.rows('RECEIVED', 'IN_FLIGHT'):
+                    raise Rejected('ROBOT_BUSY')
                 status = self.ros.teleop(value)
+                if not moving:
+                    self._stop_mission_preparation()
                 self._teleop_ack(value, True, status)
             except Rejected as exc:
                 if isinstance(value, dict):
@@ -140,10 +241,33 @@ class FullEngine(Engine):
             envelope = decode(raw, limit=full_protocol.WORKFLOW_MAX_BYTES)
             if envelope.get('type') == 'WORKFLOW':
                 # Validate every step before queuing any of them: all or nothing.
-                for command in full_protocol.workflow_commands(envelope):
+                commands = full_protocol.workflow_commands(envelope)
+                mission_id, mission_map = envelope['missionId'], envelope.get('missionMap')
+                known = self.mission_map is not None and self.mission_map[0] == mission_id
+                if known and self.mission_map[1] != mission_map:
+                    raise Rejected('INVALID_WORKFLOW')
+                for command in commands:
+                    ident = command['commandId']
+                    previous = self.journal.get(ident)
                     self.receive_one(topic, canonical(command), qos, retained, epoch)
+                    row = self.journal.get(ident)
+                    if mission_map is not None and row is not None and row['state'] == 'RECEIVED':
+                        self.mission_map = (mission_id, mission_map)
+                        if previous is None and self.execution_bounded(command):
+                            deadline = instant(command['expiresAt']) + PREPARATION_SECONDS
+                            self.journal.extend_deadline(ident, deadline)
                 return
         self.receive_one(topic, raw, qos, retained, epoch)
+
+    def _stop_mission_preparation(self):
+        if self.mission_map is None:
+            return
+        rows = self.journal.rows('RECEIVED', limit=1)
+        if not rows or rows[0]['workflow'] != self.mission_map[0]:
+            return
+        row = rows[0]
+        if self.prepared_mission != row['workflow'] or self.prepared_command is not None:
+            self.failure(row, 'LOCALIZATION_STOPPED')
 
     def _teleop_ack(self, value, accepted, status):
         ack = dict(schemaVersion=2, type='TELEOP_ACK', robotId='hsmibot',
@@ -164,9 +288,17 @@ class FullEngine(Engine):
         try:
             full_protocol.validate_operation(value, self.now())
             alert_request = identity[1] == 'AUTO_LOCALIZE' and value['params'].get('purpose') == 'ALERT'
-            if self.alert_location is not None and identity[1] == 'AUTO_LOCALIZE':
-                if self.alert_location[0] == identity:
-                    return  # operation redelivery while the scan match is running
+            if self.alert_location is not None and self.alert_location[0] == identity:
+                return  # operation redelivery while the scan match is running
+            if alert_request and self.mission_preparation is not None:
+                if identity not in self.preparation_alerts and len(self.preparation_alerts) >= 8:
+                    raise Rejected('ROBOT_BUSY')
+                self.preparation_alerts.setdefault(
+                    identity, (float(instant(value['params']['eventAt'])), instant(value['expiresAt'])))
+                return
+            if identity[1] in full_protocol.LOCALIZATION_OPERATIONS and self._match_still_running():
+                raise Rejected('ROBOT_BUSY')
+            if self.alert_location is not None and identity[1] in full_protocol.LOCALIZATION_OPERATIONS:
                 raise Rejected('ROBOT_BUSY')
             # AUTO frontier holds an internal Teleop lease; that alone must not block Mapping Studio
             # STOP/SAVE/APPLY/ROLLBACK (mapping_operation clears the lease before Mode Manager enqueue).
@@ -191,7 +323,7 @@ class FullEngine(Engine):
                     event_at = float(instant(value['params']['eventAt']))
                     local, pose, scan, since = self.ros.prepare_alert_location(event_at)
                     if pose is None:
-                        work = self.alert_location_worker.submit(self.ros._match_pose, local, scan)
+                        work = self.location_worker.submit(self.ros._match_pose, local, scan)
                         self.alert_location = (identity, local, since, instant(value['expiresAt']), work)
                         self.alert_location_interrupted = False
                         return
@@ -223,7 +355,7 @@ class FullEngine(Engine):
         if self.alert_location is None:
             return
         identity, local, since, expires, work = self.alert_location
-        if self.journal.rows('RECEIVED', 'IN_FLIGHT') or not self.ros.idle() or self.ros.active is not None:
+        if self.journal.rows('IN_FLIGHT') or not self.ros.idle() or self.ros.active is not None:
             self.alert_location_interrupted = True
         if not work.done():
             return
@@ -278,6 +410,11 @@ class FullEngine(Engine):
             row = self.journal.get(command_id)
             if row is None or row['state'] not in ('RECEIVED', 'IN_FLIGHT'):
                 return  # unknown yet, or terminal: the cached result is replayed as usual
+            if self.mission_preparation is not None and self.mission_preparation.mission_id == row['workflow']:
+                self._finish_preparation()
+            if self.prepared_command is not None and self.prepared_command.mission_id == row['workflow']:
+                self.ros.localization.reset()
+                self.prepared_command = None
             self.ros.cancel(row['ros_step'])  # revoke motor authority before persistence
             Engine.failure(self, row, full_protocol.CANCELED_BY_BACKEND)
             self.started.pop(row['id'], None)
@@ -293,6 +430,11 @@ class FullEngine(Engine):
         # Revoke physical authority first, even if durable failure recording fails.
         # FullRos only latches a navigation fault when this row owns the navigation execution.
         self.ros.stop(row['ros_step'], fault=True)
+        if self.mission_preparation is not None and self.mission_preparation.mission_id == row['workflow']:
+            self._finish_preparation()
+        if self.prepared_command is not None and self.prepared_command.mission_id == row['workflow']:
+            self.ros.localization.reset()
+            self.prepared_command = None
         super().failure(row, code)
         # The rest of this Mission's workflow never starts after a failed step.
         reason = code if code == full_protocol.CANCELED_BY_BACKEND else 'PREVIOUS_STEP_FAILED'
@@ -395,6 +537,8 @@ class FullEngine(Engine):
 
     def close(self):
         self.closed = True
-        self.alert_location_worker.shutdown(wait=False, cancel_futures=True)
+        if self.mission_preparation is not None:
+            self.mission_preparation.close()
+        self.location_worker.shutdown(wait=False, cancel_futures=True)
         self.ros.stop_teleop()
         self.ros.stop(None, fault=True)

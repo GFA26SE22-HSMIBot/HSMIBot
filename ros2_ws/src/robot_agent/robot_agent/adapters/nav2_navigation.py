@@ -350,6 +350,9 @@ class Nav2NavigationAdapter(NavigationAdapter):
             },
         )
 
+    def goal_server_ready(self):
+        return self._action_client.server_is_ready()
+
     def has_active_goal(self) -> bool:
         """Motor authority may begin only after this adapter owns an accepted goal."""
         with self._goal_lock:

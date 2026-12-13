@@ -24,8 +24,9 @@ class FullMqttTransport(MqttTransport):
     def on_message(self, client, userdata, msg):
         if msg.topic == getattr(self, 'topics', {}).get('EMERGENCY'):
             try:
-                if self.connected and self.fire_alarm is not None:
-                    self.fire_alarm.handle(bytes(msg.payload), qos=msg.qos, retained=msg.retain)
+                with self.gate:
+                    if self.connected and self.fire_alarm is not None:
+                        self.fire_alarm.handle(bytes(msg.payload), qos=msg.qos, retained=msg.retain)
             except Exception:
                 logging.getLogger(__name__).exception('Emergency fire event handling failed')
             finally:
