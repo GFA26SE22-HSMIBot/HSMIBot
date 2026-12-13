@@ -69,6 +69,7 @@ class LocalizationGuard:
 
         self.node, self.string_type, self.clock, self.inspect = node, string_type, clock, inspect
         self.state = LocalizationState()
+        self.preparing_mission = None
         self.config, self.fingerprint = 'START_POSE_UNCONFIGURED', None
         self.lifecycle_checked = self.scan_received = float('-inf')
         self.lifecycle_requested = float('-inf')
@@ -180,7 +181,10 @@ class LocalizationGuard:
         except Exception:
             self._reset()
             self.state.update(self.config, None, False, False)
-        self.publisher.publish(self.string_type(data=self.state.status()))
+        status = self.state.status()
+        if self.preparing_mission is not None:
+            status = status.rsplit(' ', 1)[0] + f' LOCALIZATION_UNVERIFIED {self.preparing_mission}'
+        self.publisher.publish(self.string_type(data=status))
 
     def ready(self):
         active, identity = False, None
@@ -262,6 +266,17 @@ class LocalizationGuard:
         p, q = pose.pose.pose.position, pose.pose.pose.orientation
         return (p.x, p.y, math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y ** 2 + q.z ** 2)))
 
+    def mission_sample(self, seeded_at, sigma_xy, sigma_yaw):
+        self.ready()
+        if not (self.state.active and self.state.evidence):
+            return None
+        pose = self.alert_amcl_pose(sigma_xy, sigma_yaw)
+        if pose is None:
+            return None
+        stamp = self.last_pose.header.stamp
+        sampled_at = stamp.sec + stamp.nanosec / 1e9
+        return (sampled_at, pose) if sampled_at > seeded_at else None
+
     def stationary_through(self, event_at):
         """Return the latest odometry timestamp if the robot stayed still from event_at."""
         try:
@@ -290,7 +305,7 @@ class LocalizationGuard:
 
     def _verify(self, request, response):
         self.ready()  # Refresh evidence at the confirmation instant.
-        accepted = self.state.verify(request.data)
+        accepted = self.state.verify(request.data and self.preparing_mission is None)
         response.success = accepted if request.data else True
         response.message = self.state.status()
         return response

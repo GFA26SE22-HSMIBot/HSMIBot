@@ -1122,6 +1122,7 @@ class FullRos:
         # The guard also resets on its own /initialpose subscription; drop READY now, not one callback later.
         self.localization.reset()
         self._request_nomotion()
+        return message.header.stamp.sec + message.header.stamp.nanosec / 1e9
 
     def _match_field(self, local):
         from robot_mqtt_gateway.scan_match import MapField
@@ -1165,6 +1166,51 @@ class FullRos:
             raise Rejected('AUTO_LOCALIZE_TIMEOUT') from None
         except ValueError:
             raise Rejected('NOT_READY') from None
+
+    def mission_local_map(self, identity):
+        try:
+            local = self._map()
+        except Rejected:
+            raise Rejected('LOCALIZATION_MAP_MISMATCH') from None
+        if (local.map_path.stem != identity['key'] or local.record['image_sha256'] != identity['sha256']):
+            raise Rejected('LOCALIZATION_MAP_MISMATCH')
+        return local
+
+    def check_mission_map(self, identity):
+        if (not self.mapping.navigation_allowed() or self.configuration.syncing or self.faulted
+                or not self.graph_ready() or not self.idle() or self.initial_pose is None
+                or not self.execution.adapter.goal_server_ready()):
+            raise Rejected('NAVIGATION_NOT_READY')
+        local = self.mission_local_map(identity)
+        self.localization.ready()
+        if self.localization.config != 'START_POSE_CONFIGURED':
+            raise Rejected('LOCALIZATION_START_INVALID')
+        if not self.localization.state.active:
+            raise Rejected('NAVIGATION_NOT_READY')
+        return local
+
+    def prepare_mission_scan(self, identity):
+        from copy import copy
+        local = copy(self.check_mission_map(identity))
+        stamp = self.localization.scan_stamp
+        if not self.localization._stamp_fresh(stamp):
+            raise Rejected('LOCALIZATION_SENSOR_UNAVAILABLE')
+        scan = self.localization.scan_in_base()
+        since = stamp.sec + stamp.nanosec / 1e9
+        if scan is None or self.localization.stationary_through(since) is None:
+            raise Rejected('LOCALIZATION_SENSOR_UNAVAILABLE')
+        return local, scan, since
+
+    def mission_pose_sample(self, seeded_at):
+        return self.localization.mission_sample(seeded_at, CONFIRM_SIGMA_XY, math.radians(20))
+
+    def confirm_mission_pose(self, local, pose):
+        from robot_agent.configuration import ConfigurationError
+        try:
+            local.point(pose[0], pose[1], free=True)
+        except ConfigurationError:
+            return False
+        return self.localization.confirm_with_limits(CONFIRM_SIGMA_XY, math.radians(20)) == 'LOCALIZATION_CONFIRMED'
 
     def prepare_alert_location(self, event_at):
         from copy import copy

@@ -203,13 +203,19 @@ class TelemetryState:
     def on_localization_status(self, raw):
         """'<START_POSE_*> <AMCL_ACTIVE|AMCL_INACTIVE> <LOCALIZATION_READY|LOCALIZATION_UNVERIFIED>'; anything else clears it."""
         words = raw.split(' ') if isinstance(raw, str) else []
-        if (len(words) != 3 or words[0] not in LOCALIZATION_STATUS or words[1] not in ('AMCL_ACTIVE', 'AMCL_INACTIVE')
-                or words[2] not in ('LOCALIZATION_READY', 'LOCALIZATION_UNVERIFIED')):
+        mission_id = words[3] if len(words) == 4 else None
+        if (len(words) not in (3, 4) or words[0] not in LOCALIZATION_STATUS or words[1] not in ('AMCL_ACTIVE', 'AMCL_INACTIVE')
+                or words[2] not in ('LOCALIZATION_READY', 'LOCALIZATION_UNVERIFIED')
+                or mission_id is not None and (words[2] != 'LOCALIZATION_UNVERIFIED'
+                    or not mission_id.isascii() or not mission_id.isdecimal() or len(mission_id) > 19
+                    or not 0 < int(mission_id) <= 9223372036854775807)):
             self.localization = None
             return
-        self.localization = (dict(status='READY' if words[2] == 'LOCALIZATION_READY' else 'UNVERIFIED',
-                                  startPose=LOCALIZATION_STATUS[words[0]],
-                                  amcl='ACTIVE' if words[1] == 'AMCL_ACTIVE' else 'INACTIVE'), self.monotonic())
+        status = dict(status='READY' if words[2] == 'LOCALIZATION_READY' else 'UNVERIFIED',
+                      startPose=LOCALIZATION_STATUS[words[0]], amcl='ACTIVE' if words[1] == 'AMCL_ACTIVE' else 'INACTIVE')
+        if mission_id is not None:
+            status['missionId'] = int(mission_id)
+        self.localization = (status, self.monotonic())
 
     def on_covariance(self, covariance):
         """Standard deviations from the latest /amcl_pose; an unusable covariance reports null."""

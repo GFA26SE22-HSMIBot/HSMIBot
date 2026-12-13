@@ -638,6 +638,24 @@
               }
             ]
           }
+        },
+        "missionMap": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "sha256"
+          ],
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
         }
       }
     },
@@ -1883,6 +1901,23 @@
                       }
                     }
                   ]
+                },
+                "missionId": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9223372036854775807
+                }
+              },
+              "if": {
+                "required": [
+                  "missionId"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "status": {
+                    "const": "UNVERIFIED"
+                  }
                 }
               }
             }

@@ -158,6 +158,31 @@ Where no measured zone is available during a Mission, recent route or endpoint e
 can supply an estimated zone. Backend publishes location changes through STOMP
 `alert.updated` with reason `LOCATION`.
 
+### Preparation before a Mission
+
+For a Mission whose map can be verified, Backend adds
+`"missionMap":{"key":"home","sha256":"<PGM SHA-256>"}` to the existing
+`WORKFLOW` envelope. Both scheduled and manually started Missions use the same
+path. Each valid step receives its usual `COMMAND_ACK` before any preparatory work.
+Map-less non-navigation workflows and system workflows retain their existing admission.
+
+Before dispatching any Robot step, the Gateway allows up to 30 seconds for preparation,
+with at most one retry. It validates the registered map and configured START, uses a
+fresh stationary LiDAR scan, rejects ambiguous matches, then publishes the matching
+pose to `/initialpose`. It confirms only after two fresh, distinct AMCL samples agree
+with the match and with one another. The covariance limits are 0.30 m per axis and
+20 degrees in yaw. The Gateway checks AMCL, TF, odometry, the Nav2 server and its motor
+graph before the first dispatch. START keeps its configured coordinates. The
+preparation time is separate from the step execution timeout.
+
+While preparing, telemetry carries `localization.missionId` with status
+`UNVERIFIED`. Backend exposes `executionPhase=LOCALIZING` for that Mission.
+A valid stop, cancel, fire event, map mismatch or failed preparation keeps the
+Mission from starting. Any location request already in progress finishes on the same
+scan worker before Mission matching starts. An alert received during Mission
+preparation can use the confirmed pose when the odometry interval covers its event.
+No new MQTT topic is needed.
+
 ## 3. Telemetry `localization` (optional key)
 
 ```json

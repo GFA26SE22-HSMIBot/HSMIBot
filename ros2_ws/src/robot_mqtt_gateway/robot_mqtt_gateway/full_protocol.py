@@ -237,12 +237,19 @@ def validate_teleop(value, now):
 
 def workflow_commands(value):
     """The ordered COMMANDs of a WORKFLOW message; each one is validated exactly like a single COMMAND."""
-    if (not isinstance(value, dict) or set(value) != {'schemaVersion', 'type', 'robotId', 'missionId', 'commands'} or
+    fields = {'schemaVersion', 'type', 'robotId', 'missionId', 'commands'}
+    if (not isinstance(value, dict) or not fields <= set(value) <= fields | {'missionMap'} or
             value['type'] != 'WORKFLOW' or value['robotId'] != 'hsmibot' or
             type(value['schemaVersion']) is not int or value['schemaVersion'] != 2 or
             type(value['missionId']) is not int or not 0 < value['missionId'] <= MAX_ID or
             not isinstance(value['commands'], list) or not 1 <= len(value['commands']) <= WORKFLOW_MAX_COMMANDS):
         raise Rejected('INVALID_WORKFLOW')
+    if 'missionMap' in value:
+        mission_map = value['missionMap']
+        if (not isinstance(mission_map, dict) or set(mission_map) != {'key', 'sha256'}
+                or not isinstance(mission_map['key'], str) or not MAP_NAME.fullmatch(mission_map['key'])
+                or not isinstance(mission_map['sha256'], str) or not IMAGE_SHA256.fullmatch(mission_map['sha256'])):
+            raise Rejected('INVALID_WORKFLOW')
     commands = [validate(command, 'COMMAND') for command in value['commands']]
     ids = [command['commandId'] for command in commands]
     if any(command['missionId'] != value['missionId'] for command in commands) or ids != sorted(set(ids)):

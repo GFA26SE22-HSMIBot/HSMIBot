@@ -97,7 +97,11 @@ def run(config, authority):
             except Exception:
                 client = None
                 print('CONFIG_SYNC_SETTINGS_INVALID; manual sync unavailable', flush=True)
-            sync = SyncCoordinator(configuration, client, lambda: ros.active is None and ros.idle(), transport)
+            sync = SyncCoordinator(
+                configuration, client,
+                lambda: ros.active is None and ros.idle()
+                and engine.mission_preparation is None and engine.prepared_command is None,
+                transport)
         def tick():
             engine.tick()
             if sync is not None:

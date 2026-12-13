@@ -74,6 +74,9 @@ class Engine:
     def dispatchable(self, row=None):
         return self.ros.ready()
 
+    def before_dispatch(self, row):
+        return None
+
     def isolation_lost(self, row=None):
         return not self.ros.ready()
 
@@ -222,6 +225,10 @@ class Engine:
                 if (deadline_tight or not self.transport.active(self.receipt_epochs.get(row['id'])) or
                         not self.authority.permits() or not self.clock_consistent()):
                     self.failure(row, 'DISPATCH_FENCED_AFTER_DURABLE_INTENT')
+                    break
+                blocked = self.before_dispatch(row)
+                if blocked:
+                    self.failure(row, blocked)
                     break
                 self.started[row['id']] = self.monotonic()
                 self.on_execution_started(row)
