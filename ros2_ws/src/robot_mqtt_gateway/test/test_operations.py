@@ -520,6 +520,7 @@ class GuardConfirmTests(unittest.TestCase):
     def guard(self, covariance, config='START_POSE_CONFIGURED', active=True, evidence=True):
         guard = LocalizationGuard.__new__(LocalizationGuard)
         guard.state = LocalizationState()
+        guard.preparing_mission = None
         guard.last_pose = None if covariance is None else SimpleNamespace(pose=SimpleNamespace(covariance=covariance))
         def ready():
             guard.state.update(config, 'identity', active, evidence)
@@ -585,6 +586,7 @@ class GuardLifecyclePollTests(unittest.TestCase):
         self.published = []
         self.guard = LocalizationGuard.__new__(LocalizationGuard)
         self.guard.state = LocalizationState()
+        self.guard.preparing_mission = None
         self.guard.config = 'START_POSE_CONFIGURED'
         self.guard.fingerprint = 'fp'
         self.guard.clock = lambda: self.now

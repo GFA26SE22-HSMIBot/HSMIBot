@@ -70,7 +70,8 @@ class MissionPreparation:
             raise Rejected('LOCALIZATION_SENSOR_UNAVAILABLE')
         if self.seeded_at is None:
             self.match = self.work.result()[:3]
-            self.seeded_at = self.ros._publish_initial_pose(*self.match)
+            stamp = self.ros._publish_initial_pose(*self.match)
+            self.seeded_at = stamp.sec + stamp.nanosec / 1e9
             self.next_nomotion = now + 2.5
             return False
         sample = self.ros.mission_pose_sample(self.seeded_at)

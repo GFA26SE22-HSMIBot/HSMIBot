@@ -1122,7 +1122,7 @@ class FullRos:
         # The guard also resets on its own /initialpose subscription; drop READY now, not one callback later.
         self.localization.reset()
         self._request_nomotion()
-        return message.header.stamp.sec + message.header.stamp.nanosec / 1e9
+        return message.header.stamp
 
     def _match_field(self, local):
         from robot_mqtt_gateway.scan_match import MapField

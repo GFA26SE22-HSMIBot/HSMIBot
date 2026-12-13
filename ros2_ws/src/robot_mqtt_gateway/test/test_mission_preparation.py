@@ -23,7 +23,7 @@ def preparation():
     ros.prepare_mission_scan.return_value = local, [[1, 2]], 10.0
     ros.check_mission_map.return_value = local
     ros.localization.stationary_through.return_value = 12.0
-    ros._publish_initial_pose.return_value = 11.0
+    ros._publish_initial_pose.return_value = SimpleNamespace(sec=10, nanosec=750_000_000)
     ros.mission_pose_sample.return_value = None
     ros.confirm_mission_pose.return_value = True
     worker = Mock()
@@ -48,7 +48,7 @@ def test_seed_requires_distinct_consistent_post_seed_samples(preparation):
     assert not p.poll(1.8)
     p.ros.mission_pose_sample.return_value = (12.3, (1.02, 2.01, 0.11))
     assert p.poll(2.1)
-    p.ros.mission_pose_sample.assert_called_with(11.0)
+    p.ros.mission_pose_sample.assert_called_with(10.75)
     p.ros.confirm_mission_pose.assert_called_once()
     p.close()
     assert p.ros.localization.preparing_mission is None
