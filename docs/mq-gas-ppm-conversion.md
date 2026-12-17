@@ -29,9 +29,10 @@ Sau khi đối chiếu với thiết bị tham chiếu, đặt `verified_ppm_mod
 
 ## Kết quả truyền
 
-- Mẫu trong dải của mô hình đã kiểm chứng gửi `calibrationStatus: CALIBRATED`, `measurementStatus: READY`, tỷ số Rs/R0 và ppm ước tính. Token `calibrationStatus: READY` thuộc các payload cũ và chỉ được dùng để hiển thị tương thích.
-- Mẫu dưới hoặc trên dải gửi `BELOW_RANGE` hoặc `OUT_OF_RANGE`, với `ppm: null`.
-- Khi đang làm nóng, thiếu R0, mô hình chưa kiểm chứng hoặc ADC không hợp lệ/bão hòa, ppm là `null`. ADC gốc có thể vẫn xuất hiện phục vụ chẩn đoán. Khi nguồn Serial mất kết nối, Gateway gửi `environment: null`.
+- Mẫu trong dải từ mô hình đã kiểm chứng gửi `calibrationStatus: CALIBRATED` và `measurementStatus: READY`. Mẫu trong dải chưa kiểm chứng dùng token tương thích `calibrationStatus: READY` để hiển thị.
+- Mẫu dưới hoặc trên dải gửi `BELOW_RANGE` hoặc `OUT_OF_RANGE` cùng giá trị ngoại suy nếu biểu diễn được trên MQTT.
+- MQ-2 có thể hiển thị ppm ước tính cho mô hình khói hoặc LPG với mốc `DATASHEET_H2_1000PPM`. MQ-135 cần mốc `CO2_REFERENCE` để đưa ra ppm CO₂ tương đương. Mốc `CLEAN_AIR` chỉ cho tỷ số Rs/R0.
+- Khi đang làm nóng, thiếu R0, sai mốc tham chiếu hoặc ADC không hợp lệ, ppm là `null`. Khi nguồn Serial mất kết nối, Gateway gửi `environment: null`.
 
 ## Cảnh báo theo ppm
 

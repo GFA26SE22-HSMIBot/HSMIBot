@@ -53,8 +53,8 @@ _GAS_MEASUREMENT = {'READY', 'BELOW_RANGE', 'OUT_OF_RANGE', 'UNAVAILABLE'}
 def _validate_gas_estimate(raw):
     """Optional MQ ppm block: additive on TELEMETRY.environment; reject malformed values.
 
-    In-band READY requires ppm. Older robots may send an extrapolated value
-    with CALIBRATED+BELOW/OUT_OF_RANGE; newer robots send null in that case.
+    In-band READY requires ppm. CALIBRATED+BELOW/OUT_OF_RANGE accepts
+    an extrapolated display estimate or null when no estimate is available.
     ppm is forbidden for UNCALIBRATED / WARMING_UP / INVALID*.
     """
     if not isinstance(raw, dict):

@@ -59,13 +59,16 @@ def _cfg(**overrides):
     return parse_config(base)
 
 
-def test_lpg_telemetry_requires_matching_verified_model_and_range():
+def test_lpg_estimates_only_qualify_for_alerts_with_verified_model_and_range():
     cfg = default_config()
     cfg.warmup_seconds = 0
     cfg.mq2.r0_ohm = 10000
     converter = MqConverter(cfg)
 
-    assert converter.estimate('mq2', 512, telemetry=True).ppm is None
+    unverified = converter.estimate('mq2', 512, telemetry=True)
+    assert unverified.ppm is not None
+    assert unverified.as_wire()['calibrationStatus'] == READY
+    assert not unverified.verified_for_alerts
     cfg.mq2.verified_ppm_model = 'LPG'
     in_range = converter.estimate('mq2', 512, telemetry=True)
     assert in_range.gas == 'LPG'
@@ -75,10 +78,23 @@ def test_lpg_telemetry_requires_matching_verified_model_and_range():
     for adc, status in [(100, BELOW_RANGE), (1022, OUT_OF_RANGE)]:
         estimate = converter.estimate('mq2', adc, telemetry=True)
         assert estimate.measurement_status == status
-        assert estimate.ppm is None
+        assert not estimate.verified_for_alerts
+        if adc == 100:
+            assert 0 < estimate.ppm < MQ2_CURVES['LPG'].ppm_min
 
 
-def test_co2_reference_calibration_persists_and_requires_verification(tmp_path):
+def test_smoke_telemetry_converts_adc_with_available_reference():
+    cfg = _cfg()
+    cfg.warmup_seconds = 0
+    converter = MqConverter(cfg)
+    low = converter.estimate('mq2', 100, telemetry=True)
+    high = converter.estimate('mq2', 512, telemetry=True)
+    assert (low.gas, low.measurement_status) == ('SMOKE', BELOW_RANGE)
+    assert 0 < low.ppm < high.ppm
+    assert not low.verified_for_alerts and not high.verified_for_alerts
+
+
+def test_co2_reference_calibration_persists_and_only_verified_values_qualify_for_alerts(tmp_path):
     path = tmp_path / 'mq.json'
     save_r0(path, mq135_r0=10000)
     raw = json.loads(path.read_text())
@@ -93,13 +109,18 @@ def test_co2_reference_calibration_persists_and_requires_verification(tmp_path):
     sensor = raw['hardware']['mq135']
     assert sensor['r0_reference_ppm'] == 650
     assert 'verified_ppm_model' not in sensor
-    assert load_converter(path).estimate('mq135', 512, telemetry=True).ppm is None
+    unverified = load_converter(path).estimate('mq135', 512, telemetry=True)
+    assert unverified.as_wire()['ppm'] == 650.0
+    assert unverified.as_wire()['calibrationStatus'] == READY
+    assert not unverified.verified_for_alerts
 
     sensor['verified_ppm_model'] = 'CO2_EQ'
     path.write_text(json.dumps(raw))
     estimate = load_converter(path).estimate('mq135', 512, telemetry=True)
     assert estimate.gas == 'CO2_EQ'
     assert estimate.as_wire()['ppm'] == 650.0
+    assert estimate.verified_for_alerts
+    assert estimate.as_wire()['calibrationStatus'] == CALIBRATED
 
 
 def test_saturated_adc_is_invalid_during_warmup_without_r0():
