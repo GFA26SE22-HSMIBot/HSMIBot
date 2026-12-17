@@ -1099,7 +1099,7 @@ def test_move_to_point_rejects_invalid_max_speed():
     invalid_values = [
         0,
         -0.1,
-        0.200001,
+        0.250001,
         True,
         "0.1",
         float("nan"),

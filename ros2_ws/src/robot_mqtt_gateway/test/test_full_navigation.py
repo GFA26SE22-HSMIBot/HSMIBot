@@ -78,7 +78,7 @@ class ParametersTests(unittest.TestCase):
                 full_protocol.patrol_parameters(dict(value, leg_timeout_seconds=bad))
 
     def test_invalid_speed_rejected(self):
-        for value in (True, 0, -0.1, 0.201, '0.1', float('nan'), float('inf')):
+        for value in (True, 0, -0.1, 0.251, '0.1', float('nan'), float('inf')):
             with self.subTest(value=value), self.assertRaises(Rejected):
                 full_protocol.parameters(dict(self.params, max_speed=value))
 

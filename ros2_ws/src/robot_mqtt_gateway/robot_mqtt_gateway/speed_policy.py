@@ -44,11 +44,17 @@ class SpeedPolicy:
         self.margin, self.hysteresis = margin, hysteresis
         self.engaged = set()
 
-    def limit(self, base, pose):
-        """The effective maximum linear speed: base (the command's own max_speed) or a lower zone limit."""
+    def limits(self, base_linear, base_angular, pose):
+        """Effective linear and angular maxima: the command bases, or a lower engaged zone limit."""
         if pose is None or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in pose):
             self.engaged = set(range(len(self.zones)))
         else:
             self.engaged = {i for i, zone in enumerate(self.zones) if distance(pose, zone['polygon'])
                             <= self.margin + (self.hysteresis if i in self.engaged else 0.0)}
-        return min([base] + [self.zones[i]['max_speed'] for i in self.engaged])
+        linear = min([base_linear] + [self.zones[i]['max_speed'] for i in self.engaged])
+        angular = min([base_angular] + [self.zones[i]['max_angular'] for i in self.engaged])
+        return linear, angular
+
+    def limit(self, base, pose):
+        """The effective maximum linear speed: base (the command's own max_speed) or a lower zone limit."""
+        return self.limits(base, float('inf'), pose)[0]

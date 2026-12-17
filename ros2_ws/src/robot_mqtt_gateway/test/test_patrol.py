@@ -87,7 +87,7 @@ class ProtocolTests(unittest.TestCase):
                dict(waypoints=[dict(point, yaw=4.0)]), dict(waypoints=[dict(point, x=True)]),
                dict(waypoints=[dict(point, media_id=0)]), dict(waypoints=[dict(point, extra=1)]),
                dict(waypoints=[{k: v for k, v in point.items() if k != 'media_id'}]),
-               dict(leg_timeout_seconds=121), dict(leg_timeout_seconds=1.5), dict(max_speed=0), dict(max_speed=0.21),
+               dict(leg_timeout_seconds=121), dict(leg_timeout_seconds=1.5), dict(max_speed=0), dict(max_speed=0.26),
                dict(frame_id='odom'), dict(sensors=[]), dict(sensors=['SMOKE', 'SMOKE']),
                dict(person=dict(PERSON, timeout_seconds=31)), dict(person=dict(PERSON, capture_seconds=11)),
                dict(person=dict(PERSON, min_confidence=1.5)), dict(person=dict(PERSON, extra=1)), dict(extra=1))

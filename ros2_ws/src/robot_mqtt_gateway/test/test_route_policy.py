@@ -60,6 +60,12 @@ class SpeedPolicyTests(unittest.TestCase):
         self.assertEqual(policy.limit(0.2, None), 0.12)
         self.assertEqual(policy.limit(0.2, (float('nan'), 0.0)), 0.12)
 
+    def test_zone_angular_limit_follows_the_same_pose_rules_as_linear(self):
+        policy = SpeedPolicy(full_protocol.speed_zones([zone(0.15, max_angular=0.3)]))
+        self.assertEqual(policy.limits(0.2, 0.5, (1.0, 0.0)), (0.2, 0.5))
+        self.assertEqual(policy.limits(0.2, 0.5, (3.0, 0.0)), (0.15, 0.3))
+        self.assertEqual(policy.limits(0.2, 0.4, (3.0, 0.0)), (0.15, 0.3))
+
 
 class ProtocolTests(unittest.TestCase):
     def setUp(self):
@@ -80,18 +86,25 @@ class ProtocolTests(unittest.TestCase):
         self.assertIsNone(next(VALIDATOR.iter_errors(patrol), None))
 
     def test_invalid_speed_zones_are_rejected(self):
-        bad = ([], [zone()] * 9, [zone(0)], [zone(0.21)], [zone(max_angular=0)], [zone(polygon=SQUARE[:2])],
+        bad = ([], [zone()] * 9, [zone(0)], [zone(0.26)], [zone(max_angular=0)], [zone(polygon=SQUARE[:2])],
                [zone(polygon=SQUARE * 3)], [zone(polygon=[[0, 0], [1, 1], [2, 2]])], [dict(zone(), extra=1)],
                [zone(polygon=[[0, 0], [1, 'x'], [2, 0]])], [zone(polygon=[[0, 0, 0], [1, 0, 0], [1, 1, 0]])], 'x')
         for value in bad:
             with self.subTest(value=value), self.assertRaises(Rejected):
                 full_protocol.validate(self.move(speed_zones=value), 'COMMAND')
 
-    def test_a_zone_slower_in_rotation_than_the_static_ceiling_is_refused_not_pretended(self):
-        for angular in (0.4, 0.49):
-            with self.subTest(angular=angular), self.assertRaises(Rejected) as raised:
-                full_protocol.speed_zones([zone(max_angular=angular)])
-            self.assertEqual(str(raised.exception), 'SPEED_ZONE_ANGULAR_UNENFORCEABLE')
+    def test_a_zone_may_rotate_slower_than_the_static_ceiling(self):
+        for angular in (0.1, 0.4, 0.49, 0.5):
+            with self.subTest(angular=angular):
+                self.assertEqual(full_protocol.speed_zones([zone(max_angular=angular)])[0]['max_angular'], angular)
+
+    def test_optional_command_max_angular_is_accepted_and_out_of_range_is_rejected(self):
+        value = full_protocol.parameters(dict(x=3.0, y=0.0, yaw=0.0, timeout_seconds=60, max_speed=0.25, max_angular=0.3))
+        self.assertEqual(value['max_angular'], 0.3)
+        self.assertEqual(value['max_speed'], 0.25)
+        for angular in (0, 0.51, True, '0.3', float('nan')):
+            with self.subTest(angular=angular), self.assertRaises(Rejected):
+                full_protocol.parameters(dict(x=3.0, y=0.0, yaw=0.0, timeout_seconds=60, max_angular=angular))
 
     def test_return_to_start_controls_only_the_way_back(self):
         points = patrol_input(3)['waypoints']
@@ -227,6 +240,40 @@ class FullRosPolicyTests(unittest.TestCase):
         self.assertEqual(self.wait_for_goal(), params)
         self.ros.renew('step-3', 10)
         self.adapter.set_speed_limit.assert_not_called()
+        self.adapter.set_angular_limit.assert_not_called()
+
+    def test_the_goal_never_carries_max_angular_and_applies_it_on_the_adapter(self):
+        params = full_protocol.parameters(dict(x=6.0, y=0.0, yaw=0.0, timeout_seconds=60, frame_id='map',
+                                               max_speed=0.2, max_angular=0.3))
+        self.ros.dispatch(dict(workflow_id='mission-2', step_id='step-3', type='NAVIGATE', action='MOVE_TO_POINT',
+                               params=params))
+        goal = self.wait_for_goal()
+        self.assertNotIn('max_angular', goal)
+        self.adapter.set_angular_limit.assert_called_with(0.3)
+
+    def test_entering_a_zone_lowers_rotation_and_leaving_restores_the_command_ceiling(self):
+        self.position = (0.0, 0.0)
+        params = full_protocol.parameters(dict(x=6.0, y=0.0, yaw=0.0, timeout_seconds=60, frame_id='map',
+                                               max_speed=0.2, max_angular=0.5,
+                                               speed_zones=[zone(max_angular=0.3)]))
+        self.ros.dispatch(dict(workflow_id='mission-2', step_id='step-3', type='NAVIGATE', action='MOVE_TO_POINT',
+                               params=params))
+        self.wait_for_goal()
+        self.position = (2.5, 0.0)
+        self.ros.renew('step-3', 10)
+        self.adapter.set_angular_limit.assert_called_with(0.3)
+        self.position = (5.0, 0.0)
+        self.ros.renew('step-3', 10)
+        self.assertEqual(self.adapter.set_angular_limit.call_args.args, (0.5,))
+
+    def test_an_adapter_without_angular_limits_refuses_a_slow_rotation_command(self):
+        del self.adapter.set_angular_limit
+        params = full_protocol.parameters(dict(x=6.0, y=0.0, yaw=0.0, timeout_seconds=60, frame_id='map',
+                                               max_speed=0.2, max_angular=0.3))
+        with self.assertRaises(RuntimeError):
+            self.ros.dispatch(dict(workflow_id='mission-2', step_id='step-3', type='NAVIGATE', action='MOVE_TO_POINT',
+                                   params=params))
+        self.adapter.move_to_point.assert_not_called()
 
     def test_consecutive_patrols_do_not_revisit_the_first_endpoint(self):
         self.adapter.move_to_point.side_effect = None

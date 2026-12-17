@@ -42,7 +42,7 @@ class NavigateStep(BaseStep):
 
     # Project safety ceiling. This matches the current
     # DWB FollowPath.max_speed_xy configuration.
-    MAX_TRANSLATIONAL_SPEED_MPS = 0.20
+    MAX_TRANSLATIONAL_SPEED_MPS = 0.25
 
     def __init__(
         self,

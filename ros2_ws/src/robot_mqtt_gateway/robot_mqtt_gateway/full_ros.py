@@ -120,6 +120,7 @@ class FullRos:
         self.nav_result = None
         # Spatial speed zones of the navigation step in progress; the published limit follows the localized pose.
         self.policy = self.policy_step = self.policy_base = self.applied_limit = None
+        self.policy_base_angular = self.applied_angular = None
         self.sequence = 0
         self.session = uuid.uuid4().hex
         self.status = {}
@@ -710,16 +711,24 @@ class FullRos:
         self.obstacle = None
 
     def _goal(self, params):
-        """The adapter's goal: never the zones themselves, and a max_speed already lowered for the current pose."""
-        goal = {key: item for key, item in params.items() if key != 'speed_zones'}
+        """The adapter's goal: never the zones or max_angular, and a max_speed already lowered for the current pose."""
+        goal = {key: item for key, item in params.items() if key not in ('speed_zones', 'max_angular')}
         limit = self._policy_limit()
         if limit is not None:
             goal['max_speed'] = limit
+        self._apply_angular_limit()
         return goal
 
     def _policy_enforceable(self, params):
-        """speed_zones need an adapter that can change the limit of a running goal."""
-        return 'speed_zones' not in params or callable(getattr(self.execution.adapter, 'set_speed_limit', None))
+        """speed_zones need an adapter that can change the linear limit of a running goal."""
+        if 'speed_zones' in params and not callable(getattr(self.execution.adapter, 'set_speed_limit', None)):
+            return False
+        angular = params.get('max_angular', full_protocol.NAV_MAX_ANGULAR_SPEED)
+        zones = params.get('speed_zones') or []
+        needs_angular = angular < full_protocol.NAV_MAX_ANGULAR_SPEED or any(
+            zone.get('max_angular', full_protocol.NAV_MAX_ANGULAR_SPEED) < full_protocol.NAV_MAX_ANGULAR_SPEED
+            for zone in zones)
+        return (not needs_angular) or callable(getattr(self.execution.adapter, 'set_angular_limit', None))
 
     def _set_policy(self, step, params):
         zones = params.get('speed_zones')
@@ -727,11 +736,14 @@ class FullRos:
         # full_protocol.parameters defaults max_speed to 0.2; a zone limit needs a number to compare with.
         self.policy_step = step
         self.policy_base = params.get('max_speed', 0.2 if zones else None)
+        self.policy_base_angular = params.get('max_angular', full_protocol.NAV_MAX_ANGULAR_SPEED)
         self.applied_limit = None
+        self.applied_angular = None
 
     def _clear_policy(self, step=None):
         if step is None or self.policy_step == step:
             self.policy = self.policy_step = self.policy_base = self.applied_limit = None
+            self.policy_base_angular = self.applied_angular = None
 
     def _pose(self):
         pose = getattr(self.localization, 'pose', None)
@@ -756,21 +768,46 @@ class FullRos:
         except Exception:
             return None
 
+    def _policy_limits(self):
+        """Linear and angular maxima for the current pose."""
+        base_linear = self.policy_base
+        base_angular = self.policy_base_angular if self.policy_base_angular is not None else full_protocol.NAV_MAX_ANGULAR_SPEED
+        if self.policy is None:
+            return base_linear, base_angular
+        linear, angular = self.policy.limits(base_linear, base_angular, self._pose())
+        self.applied_limit = linear
+        return linear, angular
+
     def _policy_limit(self):
         """The max_speed to start a goal with: the step's own, or a lower zone limit at the current pose."""
-        if self.policy is None:
-            return self.policy_base
-        self.applied_limit = self.policy.limit(self.policy_base, self._pose())
-        return self.applied_limit
+        return self._policy_limits()[0]
+
+    def _apply_angular_limit(self):
+        """Apply the command/zone angular ceiling when it is below the Nav2 default."""
+        _linear, angular = self._policy_limits()
+        if angular == self.applied_angular:
+            return
+        setter = getattr(self.execution.adapter, 'set_angular_limit', None)
+        if angular < full_protocol.NAV_MAX_ANGULAR_SPEED or self.applied_angular is not None:
+            if not callable(setter):
+                if angular < full_protocol.NAV_MAX_ANGULAR_SPEED:
+                    raise RuntimeError('ANGULAR_LIMIT_NOT_APPLIED')
+            else:
+                setter(angular)
+        self.applied_angular = angular
 
     def _apply_policy(self, step):
         """Each lease tick: publish a new limit as soon as the footprint enters or clearly leaves a zone."""
-        if self.policy is None or self.policy_step != step:
+        if self.policy_step != step:
+            return
+        if self.policy is None:
+            self._apply_angular_limit()
             return
         limit = self.policy.limit(self.policy_base, self._pose())
         if limit != self.applied_limit:
             self.execution.adapter.set_speed_limit(limit)
             self.applied_limit = limit
+        self._apply_angular_limit()
 
     def _start_effect(self, action):
         """A stop effect under its own step_id, so the effects agent and EFFECT_CANCEL address only this read."""

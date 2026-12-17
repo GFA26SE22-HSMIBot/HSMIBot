@@ -58,6 +58,8 @@ class Nav2NavigationAdapter(NavigationAdapter):
             self._speed_limit_topic,
             10,
         )
+        self._angular_limit_applied = False
+        self._parameter_clients = {}
 
         self._executor = MultiThreadedExecutor(num_threads=2)
         self._executor.add_node(self._node)
@@ -522,9 +524,57 @@ class Nav2NavigationAdapter(NavigationAdapter):
             raise ValueError("speed_limit must be a positive finite number")
         self._publish_speed_limit(float(speed_limit))
 
+    def set_angular_limit(self, angular_limit: float) -> None:
+        """Cap DWB and behavior_server rotation; 0.5 restores the Nav2 defaults."""
+        if (
+            isinstance(angular_limit, bool)
+            or not isinstance(angular_limit, (int, float))
+            or not math.isfinite(float(angular_limit))
+            or not 0 < float(angular_limit) <= 0.5
+        ):
+            raise ValueError("angular_limit must be a finite number in (0, 0.5]")
+        limit = float(angular_limit)
+        self._set_parameters("/controller_server", {
+            "FollowPath.max_vel_theta": limit,
+            "FollowPath.min_speed_theta": min(0.2, limit),
+        })
+        self._set_parameters("/behavior_server", {
+            "max_rotational_vel": limit,
+            "min_rotational_vel": min(0.15, limit),
+        })
+        self._angular_limit_applied = limit < 0.5
+
+    def _set_parameters(self, node_name: str, values: Dict[str, float]) -> None:
+        from rcl_interfaces.srv import SetParameters
+        from rclpy.parameter import Parameter
+
+        client = self._parameter_clients.get(node_name)
+        if client is None:
+            client = self._node.create_client(SetParameters, node_name + "/set_parameters")
+            self._parameter_clients[node_name] = client
+        if not client.wait_for_service(timeout_sec=1.0):
+            raise RuntimeError(node_name + " set_parameters is unavailable")
+        request = SetParameters.Request()
+        request.parameters = [
+            Parameter(name, Parameter.Type.DOUBLE, value).to_parameter_msg()
+            for name, value in values.items()
+        ]
+        future = client.call_async(request)
+        if not self._wait_future(future, timeout=1.0):
+            raise RuntimeError(node_name + " set_parameters timed out")
+        result = future.result()
+        if result is None or not all(item.successful for item in result.results):
+            raise RuntimeError(node_name + " rejected angular speed parameters")
+
     def _reset_speed_limit(self) -> None:
         """Remove the speed limit previously applied by this adapter."""
         self._publish_speed_limit(0.0)
+        if getattr(self, "_angular_limit_applied", False):
+            try:
+                self.set_angular_limit(0.5)
+            except Exception:
+                pass
+            self._angular_limit_applied = False
 
     def _watch_goal_completion(
         self,
