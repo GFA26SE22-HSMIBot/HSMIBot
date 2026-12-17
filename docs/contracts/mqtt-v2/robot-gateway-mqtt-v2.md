@@ -75,6 +75,10 @@ stationary robot still reports it), falling back to `/amcl_pose`; it is `null` w
 (`{"frameId":"map","ageMs":…,"points":[[x,y],…]}`); it is display-only and **omitted** (not `null`) when no
 plan arrived in the last 3 s, so a Backend must accept TELEMETRY with and without it.
 
+TELEMETRY `host` (optional, display only) is `{ageMs, hostname, model, serial, cpuCount, cpuPercent, cpuTempC,
+memoryPercent, uptimeSeconds}` read from the Pi (`/proc`, thermal zone, hostname). A field the process cannot
+read is `null`, never guessed. The key is omitted only by an older Robot. It never grants execution authority.
+
 TELEMETRY `teleop` (optional, display only) is `{maxLinearSpeed, maxAngularSpeed}`: the velocity ceilings this
 Gateway will actually admit, so a Web App can bound its sliders instead of hard-coding a limit. The linear value
 comes from `full_protocol.max_linear_speed()`, the same rule `FullRos.teleop` enforces, so the reported ceiling and

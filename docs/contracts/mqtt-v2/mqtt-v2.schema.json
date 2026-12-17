@@ -1829,6 +1829,121 @@
             }
           }
         },
+        "host": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ageMs",
+            "hostname",
+            "model",
+            "serial",
+            "cpuCount",
+            "cpuPercent",
+            "cpuTempC",
+            "memoryPercent",
+            "uptimeSeconds"
+          ],
+          "properties": {
+            "ageMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 60000
+            },
+            "hostname": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"
+                }
+              ]
+            },
+            "model": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[ -~]{1,80}$"
+                }
+              ]
+            },
+            "serial": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8,32}$"
+                }
+              ]
+            },
+            "cpuCount": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                }
+              ]
+            },
+            "cpuPercent": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              ]
+            },
+            "cpuTempC": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "number",
+                  "minimum": -20,
+                  "maximum": 120
+                }
+              ]
+            },
+            "memoryPercent": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              ]
+            },
+            "uptimeSeconds": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 315360000
+                }
+              ]
+            }
+          }
+        },
         "localization": {
           "oneOf": [
             {

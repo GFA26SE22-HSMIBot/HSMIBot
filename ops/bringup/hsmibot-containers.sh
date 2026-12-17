@@ -84,7 +84,8 @@ create() {
         -e PYTHONPATH=/opt/full-src/robot_mqtt_gateway \
         -v "$REPO/ros2_ws/src/robot_mqtt_gateway:/opt/full-src/robot_mqtt_gateway:ro" \
         -v "$TELEMETRY_DIR/telemetry.json:/run/mqtt/telemetry.json:ro" \
-        -v "$TELEMETRY_DIR/password:/run/mqtt/telemetry-password:ro" "${TELEMETRY_MODE[@]}" \
+        -v "$TELEMETRY_DIR/password:/run/mqtt/telemetry-password:ro" \
+        -v /etc/hostname:/run/host/hostname:ro "${TELEMETRY_MODE[@]}" \
         "$GATEWAY_IMAGE" -lc "source /opt/ros/humble/setup.bash && python3 -B -m robot_mqtt_gateway.telemetry --config /run/mqtt/telemetry.json --check-config && exec python3 -B -m robot_mqtt_gateway.telemetry --config /run/mqtt/telemetry.json --run" >/dev/null
     echo "created $GATEWAY $TELEMETRY (restart no; robot-up/robot-down own their lifecycle)"
 }

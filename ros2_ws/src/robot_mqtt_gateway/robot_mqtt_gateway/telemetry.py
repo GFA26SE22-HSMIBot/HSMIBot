@@ -20,6 +20,7 @@ import uuid
 
 from robot_mqtt_gateway.config import private_file
 from robot_mqtt_gateway.full_protocol import TELEOP_MAX_ANGULAR_SPEED, max_linear_speed, topics
+from robot_mqtt_gateway.host_metrics import HostMetrics
 from robot_mqtt_gateway.mapping import telemetry_mode
 from robot_mqtt_gateway.protocol import Rejected, canonical, decode
 
@@ -188,9 +189,10 @@ class TelemetryState:
     """Latest observations only; stale values are reported as null, never guessed."""
 
     def __init__(self, monotonic=time.monotonic, environment_source=False, localization_source=False,
-                 mode_status_path=None):
+                 mode_status_path=None, host_metrics=None):
         self.monotonic = monotonic
         self.mode_status_path = mode_status_path
+        self.host_metrics = HostMetrics() if host_metrics is None else host_metrics
         self.pose = self.battery = self.navigation = self.plan = None
         self.sensor_battery = None
         self.sensor_battery_filtered = None
@@ -362,6 +364,15 @@ class TelemetryState:
         # Gateway enforces; 0.0 is a robot that refuses Teleop, which is reported rather than hidden.
         value['teleop'] = dict(maxLinearSpeed=round(max_linear_speed(), 3),
                                maxAngularSpeed=round(float(TELEOP_MAX_ANGULAR_SPEED), 3))
+        # Optional key: Pi host facts for the Settings page. Older Backends reject unknown keys, so
+        # this Robot must be deployed after a Backend that accepts `host`.
+        if self.host_metrics is not False:
+            try:
+                host = self.host_metrics.sample()
+            except Exception:
+                host = None
+            if isinstance(host, dict):
+                value['host'] = host
         if self.mode_status_path is not None:
             # docs/contracts/mapping-studio-v1.md section 3; age from the Mode Manager's own updatedAt.
             present, mode = telemetry_mode(self.mode_status_path, wall)
@@ -468,7 +479,8 @@ def run(config):
         node = Node('robot_mqtt_telemetry', enable_rosout=False, start_parameter_services=False)
         state = TelemetryState(environment_source=config.environment_topic is not None,
                                localization_source=config.localization_topic is not None,
-                               mode_status_path=config.mode_status_path)
+                               mode_status_path=config.mode_status_path,
+                               host_metrics=HostMetrics())
         loop = TelemetryLoop(state, publisher)
 
         def pose(msg):
