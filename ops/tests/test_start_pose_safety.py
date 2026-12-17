@@ -213,15 +213,17 @@ class DecisionTests(unittest.TestCase):
 @contextlib.contextmanager
 def monitor_ros():
     """Message classes, service futures and TF buffer only; no ROS/Docker runtime."""
+    buffer = mock.Mock(side_effect=lambda *, cache_time: mock.Mock())
     names = {
         'geometry_msgs.msg': dict(PoseWithCovarianceStamped=object),
         'lifecycle_msgs.srv': dict(GetState=types.SimpleNamespace(Request=types.SimpleNamespace)),
         'rclpy.qos': dict(DurabilityPolicy=types.SimpleNamespace(TRANSIENT_LOCAL=1),
                          ReliabilityPolicy=types.SimpleNamespace(RELIABLE=1),
                          QoSProfile=lambda **kwargs: kwargs, qos_profile_sensor_data=object()),
+        'rclpy.duration': dict(Duration=lambda *, seconds: types.SimpleNamespace(seconds=seconds)),
         'rclpy.time': dict(Time=lambda: 0), 'sensor_msgs.msg': dict(LaserScan=object),
         'std_srvs.srv': dict(SetBool=object),
-        'tf2_ros': dict(Buffer=lambda: mock.Mock(), TransformListener=lambda *args, **kwargs: mock.Mock()),
+        'tf2_ros': dict(Buffer=buffer, TransformListener=lambda *args, **kwargs: mock.Mock()),
     }
     modules = {}
     for name, attributes in names.items():
@@ -229,7 +231,7 @@ def monitor_ros():
         module.__dict__.update(attributes)
         modules[name] = module
     with mock.patch.dict(sys.modules, modules):
-        yield
+        yield buffer
 
 
 class RuntimeEvidenceTests(unittest.TestCase):
@@ -244,8 +246,9 @@ class RuntimeEvidenceTests(unittest.TestCase):
         future.set_result(types.SimpleNamespace(current_state=types.SimpleNamespace(id=3)))
         self.node.create_client.return_value.call_async.return_value = future
         self.inspect = mock.Mock(return_value=('START_POSE_CONFIGURED', 'pinned-map-and-start'))
-        with monitor_ros():
+        with monitor_ros() as buffer:
             self.guard = LocalizationGuard(self.node, types.SimpleNamespace, lambda: self.mono, self.inspect)
+        buffer.assert_called_once_with(cache_time=types.SimpleNamespace(seconds=35))
         self.tf = types.SimpleNamespace(header=types.SimpleNamespace(stamp=self.stamp()), transform=types.SimpleNamespace(
             translation=types.SimpleNamespace(x=0, y=0, z=0), rotation=types.SimpleNamespace(x=0, y=0, z=0, w=1)))
         self.guard.buffer.lookup_transform.return_value = self.tf
