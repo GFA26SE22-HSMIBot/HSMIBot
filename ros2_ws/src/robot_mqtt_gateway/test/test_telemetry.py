@@ -14,11 +14,16 @@ import unittest
 from unittest.mock import Mock, patch
 
 from helpers import ROOT
+from robot_mqtt_gateway.host_metrics import FakeHostMetrics, HostMetrics
 from robot_mqtt_gateway.protocol import SCHEMA, Rejected, canonical
 from robot_mqtt_gateway.telemetry import (
     ENVIRONMENT_FRESH_SECONDS, MESSAGE_EXPIRY_SECONDS, PLAN_FRESH_SECONDS, PLAN_MAX_POINTS, PLAN_MIN_SPACING_M, TelemetryConfig,
     TelemetryLoop, TelemetryPublisher, TelemetryState, main, simplify,
 )
+
+HOST_SAMPLE = dict(ageMs=0, hostname='hsmibot', model='Raspberry Pi 5 Model B Rev 1.0',
+                   serial='d83add36a1b2c3d4', cpuCount=4, cpuPercent=18.4, cpuTempC=47.2,
+                   memoryPercent=41.5, uptimeSeconds=86421)
 
 EXAMPLE = ROOT / 'ops/mqtt/telemetry.json.example'
 
@@ -65,7 +70,7 @@ class ConfigTests(unittest.TestCase):
 class StateTests(unittest.TestCase):
     def setUp(self):
         self.now = 100.0
-        self.state = TelemetryState(monotonic=lambda: self.now)
+        self.state = TelemetryState(monotonic=lambda: self.now, host_metrics=FakeHostMetrics(HOST_SAMPLE))
 
     def snapshot(self):
         return self.state.snapshot('b' * 32, 7, 1800000000.25)
@@ -78,6 +83,7 @@ class StateTests(unittest.TestCase):
         self.assertIsNone(value['pose'])
         self.assertIsNone(value['batteryMillivolts'])
         self.assertIsNone(value['navigation'])
+        self.assertEqual(value['host'], HOST_SAMPLE)
 
     def test_planar_quaternion_yaw_and_rounding(self):
         yaw = 1.2
@@ -357,6 +363,55 @@ class StateTests(unittest.TestCase):
         plan = self.snapshot()['plan']
         self.assertEqual(set(plan), set(schema['required']))
         self.assertTrue(all(len(point) == 2 and all(abs(v) <= 1000 for v in point) for point in plan['points']))
+
+    def test_host_matches_the_optional_schema_property(self):
+        branch = next(b for b in SCHEMA['oneOf'] if b['properties']['type'].get('const') == 'TELEMETRY')
+        self.assertNotIn('host', branch['required'])
+        schema = branch['properties']['host']
+        self.assertEqual(set(schema['required']), set(HOST_SAMPLE))
+        self.assertFalse(schema['additionalProperties'])
+        self.assertEqual(self.snapshot()['host'], HOST_SAMPLE)
+        omitted = TelemetryState(monotonic=lambda: self.now, host_metrics=False)
+        self.assertNotIn('host', omitted.snapshot('b' * 32, 7, 1800000000.25))
+
+    def test_host_metrics_read_pi_files_and_leave_missing_fields_null(self):
+        with tempfile.TemporaryDirectory(prefix='host-metrics-') as directory:
+            root = Path(directory)
+            (root / 'proc').mkdir()
+            (root / 'sys/class/thermal/thermal_zone0').mkdir(parents=True)
+            (root / 'proc/cpuinfo').write_text('Model\t\t: Raspberry Pi 5 Model B Rev 1.0\nSerial\t\t: D83ADD36A1B2C3D4\n')
+            (root / 'proc/meminfo').write_text('MemTotal:       8000000 kB\nMemAvailable:   4000000 kB\n')
+            (root / 'proc/uptime').write_text('1234.56 0.0\n')
+            (root / 'proc/stat').write_text('cpu  10 0 10 80 0 0 0\n')
+            (root / 'sys/class/thermal/thermal_zone0/temp').write_text('47200\n')
+            (root / 'run/host').mkdir(parents=True)
+            (root / 'run/host/hostname').write_text('hsmibot\n')
+            metrics = HostMetrics(root=root)
+            first = metrics.sample()
+            self.assertEqual(first['hostname'], 'hsmibot')
+            self.assertEqual(first['model'], 'Raspberry Pi 5 Model B Rev 1.0')
+            self.assertEqual(first['serial'], 'd83add36a1b2c3d4')
+            self.assertEqual(first['cpuTempC'], 47.2)
+            self.assertEqual(first['memoryPercent'], 50.0)
+            self.assertEqual(first['uptimeSeconds'], 1234)
+            self.assertIsNone(first['cpuPercent'])
+            (root / 'proc/stat').write_text('cpu  20 0 20 90 0 0 0\n')
+            second = metrics.sample()
+            self.assertEqual(second['cpuPercent'], 66.7)
+        empty = HostMetrics(root='/no/such/host', hostname='bad host').sample()
+        self.assertIsNone(empty['hostname'])
+        self.assertIsNone(empty['model'])
+        self.assertIsNone(empty['serial'])
+        self.assertIsNone(empty['cpuTempC'])
+        with tempfile.TemporaryDirectory(prefix='host-sysfs-') as directory:
+            root = Path(directory)
+            (root / 'sys/firmware/devicetree/base').mkdir(parents=True)
+            (root / 'sys/firmware/devicetree/base/model').write_text('Raspberry Pi 5 Model B Rev 1.0\n')
+            (root / 'sys/firmware/devicetree/base/serial-number').write_text('d83add36a1b2c3d4\n')
+            sample = HostMetrics(root=root, hostname='hsmibot').sample()
+            self.assertEqual(sample['model'], 'Raspberry Pi 5 Model B Rev 1.0')
+            self.assertEqual(sample['serial'], 'd83add36a1b2c3d4')
+
 
 
 class FakeMqtt:

@@ -131,6 +131,7 @@ class ManualConfigurationDeploymentTests(unittest.TestCase):
         self.assertIn('$JOURNAL_DIR:/var/lib/hsmibot-mqtt',full)
         self.assertNotIn('CONFIG_SYNC',telemetry)
         self.assertNotIn('config-sync.env',telemetry)
+        self.assertIn('/etc/hostname:/run/host/hostname:ro',telemetry)
         template=(ROOT/'ops/bringup/config-sync.env.example').read_text()
         self.assertIn('https://backend.example.test',template)
         self.assertIn('HSMIBOT_ROBOT_GATEWAY_KEY_FILE=',template)
