@@ -321,14 +321,11 @@ class FullEngine(Engine):
                     status = self.ros.auto_localize()
                 else:
                     event_at = float(instant(value['params']['eventAt']))
-                    local, pose, scan, since = self.ros.prepare_alert_location(event_at)
-                    if pose is None:
-                        work = self.location_worker.submit(self.ros._match_pose, local, scan)
-                        self.alert_location = (identity, local, since, instant(value['expiresAt']), work)
-                        self.alert_location_interrupted = False
-                        return
-                    result = self.ros.finish_alert_location(local, pose, 'AMCL', since)
-                    status = 'ALERT_LOCATION_RESOLVED'
+                    local, scan, since = self.ros.prepare_alert_location(event_at)
+                    work = self.location_worker.submit(self.ros._match_pose, local, scan)
+                    self.alert_location = (identity, local, since, instant(value['expiresAt']), work)
+                    self.alert_location_interrupted = False
+                    return
             else:
                 # Asynchronous host request; the outcome arrives in telemetry `mode`.
                 status = self.ros.mapping_operation(identity[1], value['params'], identity[0])
