@@ -14,6 +14,8 @@ STATUS_TOPIC = '/full/localization_status'
 VERIFY_SERVICE = '/full/verify_localization'
 MAX_AGE = 3.0  # Signal freshness in seconds, not a physical accuracy/clearance claim.
 
+ALERT_STATIONARY_SECONDS = 30.0
+
 
 class LocalizationState:
     """ROS-free decision used by the runtime monitor and offline tests."""
@@ -62,6 +64,7 @@ class LocalizationGuard:
         from geometry_msgs.msg import PoseWithCovarianceStamped
         from lifecycle_msgs.srv import GetState
         from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+        from rclpy.duration import Duration
         from rclpy.time import Time
         from sensor_msgs.msg import LaserScan
         from std_srvs.srv import SetBool
@@ -80,7 +83,7 @@ class LocalizationGuard:
         self.last_scan = None
         self.future = None
         self.Time, self.GetState = Time, GetState
-        self.buffer = Buffer()
+        self.buffer = Buffer(cache_time=Duration(seconds=35))
         self.listener = TransformListener(self.buffer, node, spin_thread=False)
         self.client = node.create_client(GetState, '/amcl/get_state')
         self.scan = node.create_subscription(LaserScan, '/scan_raw', self._scan, qos_profile_sensor_data)
@@ -277,12 +280,12 @@ class LocalizationGuard:
         sampled_at = stamp.sec + stamp.nanosec / 1e9
         return (sampled_at, pose) if sampled_at > seeded_at else None
 
-    def stationary_through(self, event_at):
+    def stationary_through(self, event_at, *, max_elapsed=9.0):
         """Return the latest odometry timestamp if the robot stayed still from event_at."""
         try:
             latest = self.buffer.lookup_transform('odom', 'base_footprint', self.Time())
             last = latest.header.stamp.sec + latest.header.stamp.nanosec / 1e9
-            if not self._stamp_fresh(latest.header.stamp) or last < event_at or last - event_at > 9:
+            if not self._stamp_fresh(latest.header.stamp) or last < event_at or last - event_at > max_elapsed:
                 return None
             now = self.node.get_clock().now().nanoseconds / 1e9
             if now - last > 0.5:

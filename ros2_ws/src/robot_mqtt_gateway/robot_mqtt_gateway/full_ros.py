@@ -1251,20 +1251,10 @@ class FullRos:
 
     def prepare_alert_location(self, event_at):
         from copy import copy
+        from robot_mqtt_gateway.localization import ALERT_STATIONARY_SECONDS
         if not self.mapping.navigation_allowed() or self.configuration.syncing:
             raise Rejected('MODE_MISMATCH')
         local = copy(self._map())
-        pose = self.localization.alert_amcl_pose(CONFIRM_SIGMA_XY, CONFIRM_SIGMA_YAW)
-        if pose is not None:
-            from robot_agent.configuration import ConfigurationError
-            try:
-                local.point(pose[0], pose[1], free=True)
-                stamp = self.localization.last_pose.header.stamp
-                since = min(event_at, stamp.sec + stamp.nanosec / 1e9)
-                if self.localization.stationary_through(since) is not None:
-                    return local, pose, None, since
-            except ConfigurationError:
-                pass
         stamp = self.localization.scan_stamp
         if not self.localization._stamp_fresh(stamp):
             raise Rejected('SCAN_UNAVAILABLE')
@@ -1272,14 +1262,15 @@ class FullRos:
         if scan is None:
             raise Rejected('SCAN_UNAVAILABLE')
         since = min(event_at, stamp.sec + stamp.nanosec / 1e9)
-        if self.localization.stationary_through(since) is None:
+        if self.localization.stationary_through(since, max_elapsed=ALERT_STATIONARY_SECONDS) is None:
             raise Rejected('ALERT_POSITION_CHANGED_OR_UNKNOWN')
-        return local, None, scan, since
+        return local, scan, since
 
     def finish_alert_location(self, local, pose, source, event_at):
+        from robot_mqtt_gateway.localization import ALERT_STATIONARY_SECONDS
         if not self.mapping.navigation_allowed() or self.configuration.syncing or self._map().record != local.record:
             raise Rejected('MAP_MISMATCH')
-        through = self.localization.stationary_through(event_at)
+        through = self.localization.stationary_through(event_at, max_elapsed=ALERT_STATIONARY_SECONDS)
         if through is None:
             raise Rejected('ALERT_POSITION_CHANGED_OR_UNKNOWN')
         from datetime import datetime, timezone

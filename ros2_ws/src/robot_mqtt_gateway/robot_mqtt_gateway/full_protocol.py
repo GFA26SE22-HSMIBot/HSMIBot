@@ -129,7 +129,7 @@ def validate_operation(value, now):
                 and params['eventAt'].endswith('Z')):
             try:
                 event_at = instant(params['eventAt'])
-                valid = sent - Decimal(6) <= event_at <= sent
+                valid = sent - Decimal(20) <= event_at <= sent
             except Rejected:
                 valid = False
     elif value['operation'] == 'SAVE_MAP':
