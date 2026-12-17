@@ -73,7 +73,7 @@ class HumbleLaunchTests(unittest.IsolatedAsyncioTestCase):
             values = self.params(requests[name])
             self.assertFalse(values['autostart'].bool_value)
             self.assertEqual(list(values['node_names'].string_array_value), names)
-        self.assertEqual(self.params(requests['controller_server'])['FollowPath.max_speed_xy'].double_value, 0.2)
+            self.assertEqual(self.params(requests['controller_server'])['FollowPath.max_speed_xy'].double_value, 0.25)
 
     def test_real_full_remappings_are_preserved(self):
         requests = {r.node_name:r for r in self.requests()}

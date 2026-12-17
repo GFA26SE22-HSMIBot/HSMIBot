@@ -109,7 +109,7 @@ def main(args=None):
     status = node.create_publisher(String, '/full/motor_status', 1)
     chassis = MecanumChassis()
     try:
-        max_linear_speed = float(os.environ.get('HSMIBOT_MAX_LINEAR_SPEED', '0.20'))
+        max_linear_speed = float(os.environ.get('HSMIBOT_MAX_LINEAR_SPEED', '0.25'))
     except ValueError as exc:
         raise RuntimeError('HSMIBOT_MAX_LINEAR_SPEED must be numeric') from exc
     if not math.isfinite(max_linear_speed) or not 0.05 <= max_linear_speed <= 0.5:

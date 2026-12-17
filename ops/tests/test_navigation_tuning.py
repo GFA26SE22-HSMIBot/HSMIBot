@@ -67,9 +67,9 @@ class DefaultConfigurationTests(unittest.TestCase):
 
     def test_default_dwb_speed_stays_at_the_mqtt_contract_and_under_the_smoother(self):
         smoother = self.params['velocity_smoother']['ros__parameters']
-        self.assertEqual((self.follow['max_vel_x'], self.follow['max_speed_xy']), (0.2, 0.2))
-        self.assertLessEqual(self.follow['max_vel_x'], 0.20)
-        self.assertLessEqual(self.follow['max_speed_xy'], 0.20)
+        self.assertEqual((self.follow['max_vel_x'], self.follow['max_speed_xy']), (0.25, 0.25))
+        self.assertLessEqual(self.follow['max_vel_x'], 0.25)
+        self.assertLessEqual(self.follow['max_speed_xy'], 0.25)
         self.assertLessEqual(self.follow['max_vel_x'], smoother['max_velocity'][0])
         self.assertLessEqual(self.follow['max_vel_theta'], smoother['max_velocity'][2])
         self.assertEqual(self.follow['max_vel_y'], 0.0)
@@ -93,7 +93,7 @@ class DefaultConfigurationTests(unittest.TestCase):
 
     def test_bridge_gateway_and_contract_defaults_are_unchanged(self):
         bridge = (SRC / 'driver/controller/controller/minimal_motor_bridge.py').read_text()
-        self.assertIn("os.environ.get('HSMIBOT_MAX_LINEAR_SPEED', '0.20')", bridge)
+        self.assertIn("os.environ.get('HSMIBOT_MAX_LINEAR_SPEED', '0.25')", bridge)
         self.assertIn('0.05 <= max_linear_speed <= 0.5', bridge)
         gate = ast.parse((SRC / 'driver/controller/controller/navigation_gate.py').read_text())
         init = next(node for node in ast.walk(gate) if isinstance(node, ast.FunctionDef) and node.name == '__init__')
@@ -109,7 +109,7 @@ class DefaultConfigurationTests(unittest.TestCase):
         self.assertIn('TELEOP_DEFAULT_LINEAR_SPEED = 0.20', protocol)
         self.assertIn('TELEOP_LINEAR_FLOOR <= value <= TELEOP_LINEAR_CEILING', protocol)
         self.assertIn("speed = value.get('max_speed', 0.2)", protocol)
-        self.assertIn('not 0 < speed <= 0.2', protocol)
+        self.assertIn('not 0 < speed <= NAV_MAX_LINEAR_SPEED', protocol)
         self.assertIn("abs(linear['x']) > 0.5 or abs(angular['z']) > TELEOP_MAX_ANGULAR_SPEED", protocol)
 
     def test_collision_monitor_is_configured_around_the_footprint(self):
@@ -236,7 +236,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual((follow['max_vel_x'], follow['max_speed_xy']), (0.30, 0.30))
         smoother = self.params['velocity_smoother']['ros__parameters']['max_velocity'][0]
         self.assertLessEqual(follow['max_vel_x'], smoother)
-        self.assertEqual(self.dwb['controller_server']['ros__parameters']['FollowPath']['max_vel_x'], 0.2)
+        self.assertEqual(self.dwb['controller_server']['ros__parameters']['FollowPath']['max_vel_x'], 0.25)
 
     def test_unknown_profiles_fail_closed(self):
         for kwargs in (dict(costmap='wide'), dict(speed='0.30'), dict(HSMIBOT_COSTMAP_PROFILE='narrow'),

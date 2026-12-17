@@ -56,7 +56,7 @@ wrong version/robot/type/topic are invalid. JSON null and a missing field are di
 | --- | --- |
 | COMMAND (WAIT) | `stepType:"CONDITION"`, `action:"WAIT"`, `input:{"duration_seconds":1..3600}`, `expiresAt` RFC3339 UTC (the C8 WAIT-only profile still accepts only `1`) |
 | COMMAND (navigation) | `stepType:"NAVIGATE"`, `action:"MOVE_TO_POINT"`, `input:{x,y,yaw,timeout_seconds,frame_id:"map",max_speed,speed_zones?}`, `expiresAt` |
-| COMMAND (PATROL_ZONE) | `stepType:"NAVIGATE"`, `input:{waypoints[1..16 of {x,y,yaw,media_id}], leg_timeout_seconds 1..120, max_speed ≤0.2, frame_id:"map", sensors[1..4], person:{timeout_seconds 1..30, min_confidence 0..1, max_age_seconds 1..10, capture_seconds 1..10}, return_to_start?, speed_zones?}`; media IDs distinct, reserved by the Backend, one per waypoint |
+| COMMAND (PATROL_ZONE) | `stepType:"NAVIGATE"`, `input:{waypoints[1..16 of {x,y,yaw,media_id}], leg_timeout_seconds 1..120, max_speed ≤0.25, max_angular? ≤0.5, frame_id:"map", sensors[1..4], person:{timeout_seconds 1..30, min_confidence 0..1, max_age_seconds 1..10, capture_seconds 1..10}, return_to_start?, speed_zones?}`; media IDs distinct, reserved by the Backend, one per waypoint |
 | COMMAND (READ_ENVIRONMENT) | `stepType:"SENSE_AND_DETECT"`, `input:{sensors[1..4 unique of SMOKE,TEMPERATURE,HUMIDITY,AIR_QUALITY], duration_seconds?1..60, sample_interval_ms 100..10000}` |
 | COMMAND (ANALYZE_VISION) | `stepType:"SENSE_AND_DETECT"`, `input:{mode PERSON_DETECTION\|FACE_DETECTION\|FACE_RECOGNITION\|MOTION, timeout_seconds 1..30, min_confidence? (detection modes), max_age_seconds? 1..10}` |
 | COMMAND (PLAY_AUDIO) | `stepType:"EXECUTE_ACTION"`, `input:{mode:"TTS", content 1..200}` (no verified SIREN sound) |
@@ -103,17 +103,18 @@ sends it. The key is absent when the telemetry config disables it (`mode_status_
 exists (no Mode Manager: NAVIGATION), and `null` when the file is unreadable/invalid or older than 60 s.
 
 Navigation input: `timeout_seconds` 1..600 (default 600), the Nav2 execution deadline of one goal measured from
-goal acceptance (never including the COMMAND_ACK wait); `max_speed` ≤0.2 m/s (Backend default 0.1), absolute pose
-resolved by Backend from the House's READY map endpoint. PATROL_ZONE keeps `leg_timeout_seconds` 1..120.
+goal acceptance (never including the COMMAND_ACK wait); `max_speed` ≤0.25 m/s (default 0.20), optional
+`max_angular` ≤0.5 rad/s (default 0.50), absolute pose resolved by Backend from the House's READY map endpoint.
+PATROL_ZONE keeps `leg_timeout_seconds` 1..120.
 
-`speed_zones` (optional, MOVE_TO_POINT and PATROL_ZONE): 1..8 `{max_speed (0,0.2], max_angular (0,0.8],
+`speed_zones` (optional, MOVE_TO_POINT and PATROL_ZONE): 1..8 `{max_speed (0,0.25], max_angular (0,0.8],
 polygon [3..8 of [x,y]] in map}` SPEED zones the Backend resolved for this Mission; the Robot never receives
 the Zone itself. Every lease tick the Gateway compares the localized `map → base_footprint` pose with each
 polygon inflated by 0.30 m (footprint radius 0.20 + localization tolerance 0.10, 0.10 m exit hysteresis) and
 publishes `min(max_speed, applicable zone limits)` on `/full/speed_limit` (absolute `nav2_msgs/SpeedLimit`); with no
-fresh pose every zone applies. `max_angular` below the static FULL ceiling 0.5 rad/s (DWB `max_vel_theta`,
-behavior_server `max_rotational_vel`) is refused with `SPEED_ZONE_ANGULAR_UNENFORCEABLE`. A limit that cannot be
-published stops the step (`SPEED_LIMIT_NOT_APPLIED` for PATROL_ZONE).
+fresh pose every zone applies. The same pose rule lowers rotation through DWB `FollowPath.max_vel_theta` and
+behavior_server `max_rotational_vel`. A limit that cannot be published stops the step (`SPEED_LIMIT_NOT_APPLIED`
+for PATROL_ZONE). Teleop keeps its own 0.20 m/s default.
 
 `return_to_start` (optional boolean, PATROL_ZONE, default `false`): `false` ends the patrol at the last waypoint so
 consecutive patrols form one route (A1..A4 → B1..B3) without revisiting the first waypoint.

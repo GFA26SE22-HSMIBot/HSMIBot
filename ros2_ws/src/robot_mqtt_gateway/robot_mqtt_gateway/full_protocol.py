@@ -299,8 +299,18 @@ WAIT_MAX_SECONDS = 3600
 SPEED_ZONES_MAX = 8
 SPEED_ZONE_VERTICES_MAX = 8
 # Static FULL angular ceiling: DWB max_vel_theta and behavior_server max_rotational_vel in the Nav2 params.
-# A zone asking for less than this cannot be honoured by a speed limit, so it is refused.
 NAV_MAX_ANGULAR_SPEED = 0.5
+# Mission linear ceiling. Teleop keeps its own HSMIBOT_MAX_LINEAR_SPEED default of 0.20.
+NAV_MAX_LINEAR_SPEED = 0.25
+
+
+def _nav_angular(value):
+    """Optional command max_angular: (0, NAV_MAX_ANGULAR_SPEED], defaulting to the Nav2 ceiling."""
+    if value is None:
+        return NAV_MAX_ANGULAR_SPEED
+    if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= NAV_MAX_ANGULAR_SPEED:
+        raise Rejected('INVALID_NAVIGATION_ANGULAR')
+    return float(value)
 
 
 def speed_zones(value):
@@ -311,7 +321,7 @@ def speed_zones(value):
     for zone in value:
         _fields(zone, ('max_speed', 'max_angular', 'polygon'), (), 'INVALID_SPEED_ZONES')
         polygon = zone['polygon']
-        if (not _number(zone['max_speed'], 0, 0.2) or zone['max_speed'] <= 0
+        if (not _number(zone['max_speed'], 0, NAV_MAX_LINEAR_SPEED) or zone['max_speed'] <= 0
                 or not _number(zone['max_angular'], 0, TELEOP_MAX_ANGULAR_SPEED) or zone['max_angular'] <= 0
                 or not isinstance(polygon, list) or not 3 <= len(polygon) <= SPEED_ZONE_VERTICES_MAX
                 or not all(isinstance(p, list) and len(p) == 2 and all(_number(v, -1000, 1000) for v in p)
@@ -321,8 +331,6 @@ def speed_zones(value):
         area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))
         if abs(area) <= 1e-9:
             raise Rejected('INVALID_SPEED_ZONES')
-        if zone['max_angular'] < NAV_MAX_ANGULAR_SPEED:
-            raise Rejected('SPEED_ZONE_ANGULAR_UNENFORCEABLE')
         zones.append(dict(max_speed=float(zone['max_speed']), max_angular=float(zone['max_angular']),
                           polygon=points))
     return zones
@@ -332,7 +340,7 @@ def parameters(value):
     """MOVE_TO_POINT input."""
     required = {'x', 'y', 'yaw', 'timeout_seconds'}
     if (not isinstance(value, dict) or not required <= set(value) or
-            set(value) - required - {'frame_id', 'max_speed', 'speed_zones'}):
+            set(value) - required - {'frame_id', 'max_speed', 'max_angular', 'speed_zones'}):
         raise Rejected('INVALID_NAVIGATION_PARAMETERS')
     if 'speed_zones' in value:
         speed_zones(value['speed_zones'])
@@ -344,12 +352,15 @@ def parameters(value):
     if type(timeout) is not int or not 1 <= timeout <= NAVIGATION_MAX_TIMEOUT_SECONDS:
         raise Rejected('INVALID_NAVIGATION_TIMEOUT')
     speed = value.get('max_speed', 0.2)
-    if type(speed) not in (int, float) or not 0 < speed <= 0.2:
+    if type(speed) not in (int, float) or not 0 < speed <= NAV_MAX_LINEAR_SPEED:
         raise Rejected('INVALID_NAVIGATION_SPEED')
     if value.get('frame_id', 'map') != 'map':
         raise Rejected('MAP_FRAME_REQUIRED')
     canonical(value)
-    return dict(value, frame_id='map', max_speed=float(speed))
+    result = dict(value, frame_id='map', max_speed=float(speed))
+    if 'max_angular' in value:
+        result['max_angular'] = _nav_angular(value['max_angular'])
+    return result
 
 
 def environment_parameters(value):
@@ -507,8 +518,11 @@ PATROL_SAMPLE_INTERVAL_MS = 500
 
 def patrol_leg(params, point):
     """The MOVE_TO_POINT goal driving to one patrol waypoint."""
-    return parameters(dict(x=point['x'], y=point['y'], yaw=point['yaw'], timeout_seconds=params['leg_timeout_seconds'],
-                           frame_id='map', max_speed=params['max_speed']))
+    leg = dict(x=point['x'], y=point['y'], yaw=point['yaw'], timeout_seconds=params['leg_timeout_seconds'],
+               frame_id='map', max_speed=params['max_speed'])
+    if 'max_angular' in params:
+        leg['max_angular'] = params['max_angular']
+    return parameters(leg)
 
 
 def patrol_environment(params):
@@ -553,7 +567,7 @@ def patrol_parameters(value):
     dwell_only = isinstance(value, dict) and patrol_dwell_only(value)
     _fields(value, ('waypoints', 'leg_timeout_seconds', 'max_speed', 'frame_id')
             + (('dwell_seconds',) if dwell_only else ('sensors', 'person')),
-            ('return_to_start', 'speed_zones'), 'INVALID_PATROL_PARAMETERS')
+            ('return_to_start', 'speed_zones', 'max_angular'), 'INVALID_PATROL_PARAMETERS')
     points = value['waypoints']
     if (not isinstance(points, list) or not 1 <= len(points) <= PATROL_MAX_STOPS or value['frame_id'] != 'map'
             or not (_integer(value['dwell_seconds'], 0, PATROL_DWELL_MAX_SECONDS) if dwell_only
@@ -563,6 +577,11 @@ def patrol_parameters(value):
         raise Rejected('INVALID_PATROL_PARAMETERS')
     if 'speed_zones' in value:
         speed_zones(value['speed_zones'])
+    if 'max_angular' in value:
+        try:
+            _nav_angular(value['max_angular'])
+        except Rejected:
+            raise Rejected('INVALID_PATROL_PARAMETERS') from None
     if not dwell_only:
         _fields(value['person'], ('timeout_seconds', 'min_confidence', 'max_age_seconds', 'capture_seconds'), (),
                 'INVALID_PATROL_PARAMETERS')
