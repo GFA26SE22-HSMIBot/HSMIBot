@@ -42,8 +42,8 @@ CO2_REFERENCE = 'CO2_REFERENCE'
 class GasEstimate:
     """One sensor conversion.
 
-    Live telemetry includes ppm only for an in-range estimate from a verified model.
-    Direct model evaluation may also return a flagged extrapolation.
+    Telemetry carries display estimates when the calibration reference matches the model.
+    Only in-range results from a verified model qualify for ppm alerts.
     """
 
     gas: str
@@ -63,7 +63,7 @@ class GasEstimate:
             and self.ppm is not None
             and not self.verified_for_alerts
         ):
-            # Legacy: READY means calibrated + in-band. Extrapolated keeps CALIBRATED.
+            # The legacy READY token is display-only. CALIBRATED + READY qualifies for alerts.
             wire_cal = READY
         value = {
             'gas': self.gas,
@@ -333,10 +333,14 @@ class MqConverter:
                 gas, UNCALIBRATED, MEASUREMENT_UNAVAILABLE, rs_ohm=rs, voltage=voltage)
 
         ratio = rs / cfg.r0_ohm
-        ppm_model = ('LPG', 'DATASHEET_H2_1000PPM') if sensor == 'mq2' else ('CO2_EQ', CO2_REFERENCE)
-        if relative_only or (telemetry and (
-            (gas, cfg.r0_reference) != ppm_model or cfg.verified_ppm_model != gas
-        )):
+        if sensor == 'mq2':
+            has_model_reference = (gas in ('SMOKE', 'LPG')
+                                   and cfg.r0_reference == 'DATASHEET_H2_1000PPM')
+            alert_model = 'LPG'
+        else:
+            has_model_reference = gas == 'CO2_EQ' and cfg.r0_reference == CO2_REFERENCE
+            alert_model = 'CO2_EQ'
+        if relative_only or (telemetry and not has_model_reference):
             return self._estimate_shell(
                 gas, CALIBRATED, rs_ohm=rs, ratio=ratio, voltage=voltage)
         curve = (MQ2_CURVES if sensor == 'mq2' else MQ135_CURVES).get(gas)
@@ -345,12 +349,14 @@ class MqConverter:
                 gas, INVALID, MEASUREMENT_UNAVAILABLE, rs_ohm=rs, ratio=ratio, voltage=voltage)
 
         measurement, ppm = classify_ppm(curve, ratio)
-        if telemetry and measurement != MEASUREMENT_READY:
+        if telemetry and ppm is not None and ppm > 1_000_000:
             ppm = None
+        verified = (telemetry and measurement == MEASUREMENT_READY
+                    and gas == alert_model and cfg.verified_ppm_model == gas)
         return self._estimate_shell(
             gas, CALIBRATED, measurement,
             ppm=ppm, rs_ohm=rs, ratio=ratio, voltage=voltage,
-            verified_for_alerts=telemetry and measurement == MEASUREMENT_READY)
+            verified_for_alerts=verified)
 
     def calibrate_clean_air(self, sensor: str, adc: int) -> float:
         rs = self._calibration_resistance(sensor, adc)
