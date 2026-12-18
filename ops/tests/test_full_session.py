@@ -544,6 +544,21 @@ class DockerLogFallbackTests(FullSessionTestCase):
         self.assertTrue(any(c[:3] == ('docker', 'logs', '--timestamps') for c in host.calls))
         self.assertTrue(any(c[:4] == ('docker', 'inspect', '-f', '{{.State.StartedAt}}') for c in host.calls))
 
+    def test_small_tail_is_read_when_large_tail_only_has_stale_lines(self):
+        host = FakeHost()
+        host.since_empty = True
+        now = datetime.now(timezone.utc)
+        stale = self.timestamped('TELEMETRY connected=True published=5539 dropped=1', now - timedelta(hours=17))
+        fresh = self.timestamped('TELEMETRY connected=True published=398 dropped=2', now - timedelta(seconds=4))
+        original = host.run
+
+        def run(argv, timeout, stdin=None):
+            if tuple(argv[:3]) == ('docker', 'logs', '--timestamps'):
+                return 0, (fresh if argv[4] == '20' else stale), ''
+            return original(argv, timeout, stdin)
+        session = fs.FullSession(run=run, state_dir=self.tmp / 'state', out=self.out)
+        self.assertEqual(session.telemetry_report()['connected'], 'True')
+
     def test_full_status_uses_fresh_fallback_not_false_degraded(self):
         host = FakeHost()
         self.assertEqual(self.up(host), 0)

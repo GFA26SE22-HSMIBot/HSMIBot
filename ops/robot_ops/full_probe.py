@@ -233,7 +233,8 @@ def runtime(window):
         def received(message):
             arrivals[topic].append(time.monotonic())
             if topic in TEXT:
-                text[topic] = message.data[:400]
+                # /environment/telemetry (MQ ppm + battery) is ~400 chars; cutting it breaks json.loads.
+                text[topic] = message.data[:2000]
             elif topic in VISION_TOPICS:
                 try:
                     status = json.loads(message.data).get('status')
