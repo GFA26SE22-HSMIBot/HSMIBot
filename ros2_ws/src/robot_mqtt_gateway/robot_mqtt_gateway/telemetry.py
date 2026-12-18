@@ -30,7 +30,8 @@ NAVIGATION_FRESH_SECONDS = 1.0
 # Nav2 replans about once per second while a goal is active; an older plan is a finished or abandoned goal.
 PLAN_FRESH_SECONDS = 3.0
 ENVIRONMENT_FRESH_SECONDS = 5.0
-BATTERY_EMA_ALPHA = 0.1
+BATTERY_EMA_ALPHA = 0.03
+BATTERY_PUBLISH_QUANTUM_MV = 100
 # The Gateway publishes its localization status every second; LocalizationGuard.MAX_AGE is 3 s.
 LOCALIZATION_FRESH_SECONDS = 3.0
 LOCALIZATION_STATUS = {
@@ -318,7 +319,10 @@ class TelemetryState:
                     self.sensor_battery_filtered = float(sensor_mv)
                 else:
                     self.sensor_battery_filtered += BATTERY_EMA_ALPHA * (sensor_mv - self.sensor_battery_filtered)
-                self.sensor_battery = (round(self.sensor_battery_filtered), now)
+                filtered_millivolts = round(
+                    self.sensor_battery_filtered / BATTERY_PUBLISH_QUANTUM_MV
+                ) * BATTERY_PUBLISH_QUANTUM_MV
+                self.sensor_battery = (int(filtered_millivolts), now)
             else:
                 self.sensor_battery = None
                 self.sensor_battery_filtered = None

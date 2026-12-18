@@ -64,7 +64,7 @@ module's 25 V input limit.
 
 The Pi monitor forwards `battery_millivolts` to the MQTT publisher. After its first valid A3 sample,
 the publisher uses fresh A3 readings and reports null during an A3 outage instead of reverting to the
-older board reading. A 0.1 EMA reduces short display fluctuations and resets after missing or stale
+older board reading. A 0.03 EMA plus 100 mV publish quantization reduces short display fluctuations and resets after missing or stale
 samples; it cannot correct an incorrectly calibrated voltage. The backend converts the voltage to
 `batteryVoltage`. It computes a relative `batteryLevel` from verified empty and full endpoints configured
 as `MQTT_BATTERY_EMPTY_MILLIVOLTS` and `MQTT_BATTERY_FULL_MILLIVOLTS`; until then it returns null.
