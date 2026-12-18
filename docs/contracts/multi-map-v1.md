@@ -79,8 +79,8 @@ Initial Pose `mapId` must be the Active Map (`MAP_MISMATCH`).
 - `APPLY_MAP.params` = `{"name": "<stem>", "imageSha256": "<64 hex>"}`. The Gateway and the Mode
   Manager refuse a catalog map whose PGM SHA-256 differs (`MAP_HASH_MISMATCH`).
 - Telemetry `mode` gains `activeMapSha256` (64 hex or null), the registry `image_sha256`.
-- Mode Manager: a mode switch/apply that would exceed the systemd start limit (StartLimitBurst 5 /
-  600 s) is refused before stopping anything (`MODE_SWITCH_RATE_LIMITED`); a failed relaunch after
+- Mode Manager: mode switches/applies are no longer rate limited (`hsmibot-robot.service` has
+  `StartLimitIntervalSec=0`; `MODE_SWITCH_RATE_LIMITED` is no longer produced); a failed relaunch after
   APPLY_MAP restores the previous registry/START and relaunches (`MAP_APPLY_FAILED_ROLLED_BACK`),
   never reporting `MAP_APPLIED`.
 - `scripts/robot-up --approve-live` / `full_session.py` accept the hash-verified registered Active

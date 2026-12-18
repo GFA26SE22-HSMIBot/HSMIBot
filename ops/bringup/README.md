@@ -151,10 +151,9 @@ Every line is NO-GO unless it reads exactly as stated. Nothing here authorizes m
 | 15 | After `robot-down`: `systemctl is-active hsmibot-robot.service hsmibot-mode-manager.service` | `inactive` (or `failed`) for both; `robot-down` exited 0 |
 | 16 | Clear path around the robot, operator at the STOP control | confirmed |
 
-`robot-up` now consumes one of `hsmibot-robot.service`'s `StartLimitBurst=5` starts per 600 s window, which
-it shares with the Mode Manager's switches (the Mode Manager already reserves one start for `robot-up` and
-caps itself at 4). A tight `robot-down`/`robot-up` debugging loop can exhaust it; the start then fails with
-"start request repeated too quickly". Clear the counter and retry — it starts nothing by itself:
+`hsmibot-robot.service` has no start rate limit (`StartLimitIntervalSec=0`). A unit installed before that
+change can still fail with "start request repeated too quickly"; reinstall the unit, or clear the counter and
+retry — it starts nothing by itself:
 
 ```bash
 systemctl reset-failed hsmibot-robot.service
@@ -350,7 +349,7 @@ same lease, smoother, collision monitor, motor bridge and RRC watchdog as FULL.
    localization must again be physically checked and confirmed.
 
 Failure: `SWITCH_FAILED` means the expected launch was not observed within 240 s. Check
-`journalctl -u hsmibot-mode-manager -u hsmibot-robot`; after repeated switches clear the systemd start limit with
+`journalctl -u hsmibot-mode-manager -u hsmibot-robot`; if the unit was installed before the start limit was removed, clear it with
 `sudo systemctl reset-failed hsmibot-robot.service` and `robot-up`. A new request may be sent once the state is
 not `SWITCHING`.
 
@@ -371,13 +370,9 @@ in telemetry `mode`: `lastRequestId` = the request, `lastResult MAP_APPLIED`, `a
 `activeMapSha256` = imageSha256. Applying the map that is already active (and running) answers `MAP_APPLIED`
 without any restart. Then: Initial Pose with *Save as START*, check alignment, Confirm localization.
 
-**Start limit**: `hsmibot-robot.service` allows 5 starts per 600 s (`StartLimitBurst`, unchanged). The Mode
-Manager counts the restarts it causes in `$HSMIBOT_MODE_DIR/restarts.json` and keeps one start for the service's
-own start, so at most 4 restarts per 600 s: Start/Stop Mapping and Rollback need 1, `APPLY_MAP` needs 2 (its own
-plus a possible automatic rollback). Over budget → `MODE_SWITCH_RATE_LIMITED` before anything is stopped (mode,
-map and START unchanged). Wait until the oldest restart is 10 minutes old and retry. Starts that systemd makes
-on its own (a crashing launch) are not counted here; they still end in `SWITCH_FAILED` and the
-`reset-failed` recovery above.
+**Start limit**: none. `hsmibot-robot.service` sets `StartLimitIntervalSec=0` and the Mode Manager no longer
+rate limits Start/Stop Mapping, Apply/Rollback Map or Restart Gateway (no `restarts.json`, no
+`MODE_SWITCH_RATE_LIMITED`). A launch that never comes back still ends in `SWITCH_FAILED`.
 
 **Failed apply**: if the new launch is not observed within 240 s or a restart script fails, the Mode Manager
 restores the previous registry, `active-map.previous.json` and that map's START, relaunches and reports

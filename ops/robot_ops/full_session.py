@@ -1271,9 +1271,8 @@ class FullSession:
         self.say('STARTING %s via %s (log inside container: %s)' % (LAUNCH_FILE, SYSTEMD_UNIT, LAUNCH_LOG))
         code, err = self.systemctl('start', SYSTEMD_UNIT)
         if code != 0:
-            # StartLimitBurst=5 per 600 s covers this start plus the Mode Manager's switches, so a tight
-            # robot-down/robot-up loop can exhaust it. Name the remedy instead of leaving "repeated too
-            # quickly" to be decoded; it only clears the counter and starts nothing.
+            # A unit installed before the start limit was removed can still hit "repeated too quickly";
+            # reset-failed only clears that counter and starts nothing.
             raise Failed('LAUNCH_START_FAILED: %s %s (if the start limit is exhausted: '
                          'systemctl reset-failed %s, then retry)'
                          % (SYSTEMD_UNIT, err or 'systemctl start failed', SYSTEMD_UNIT))

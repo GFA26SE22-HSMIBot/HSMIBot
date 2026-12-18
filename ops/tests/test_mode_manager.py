@@ -562,10 +562,6 @@ class MultiMapTests(ModeManagerCase):
         self.registry_before = (self.repo / active_map.CONFIG_REL).read_bytes()
         self.start_before = self.write_start()
 
-    def restarts(self, *ages):
-        (self.mode_dir / 'restarts.json').write_text(json.dumps(dict(schema_version=1,
-                                                                     starts=[self.wall - age for age in ages])))
-
     def assert_unchanged(self, mode='NAVIGATION'):
         self.assertEqual((self.repo / active_map.CONFIG_REL).read_bytes(), self.registry_before)
         self.assertEqual((self.config / 'start-pose.json').read_bytes(), self.start_before)
@@ -581,39 +577,23 @@ class MultiMapTests(ModeManagerCase):
         self.manager.write_status()
         self.assertEqual((self.status()['activeMap'], self.status()['activeMapSha256']), (None, None))
 
-    def test_a_switch_beyond_the_systemd_start_limit_is_refused_before_stopping_anything(self):
-        self.restarts(10, 100, 200, 599)
-        for operation, params in (('START_MAPPING', {}), ('ROLLBACK_MAP', None)):
-            if operation == 'ROLLBACK_MAP':
-                shutil.copyfile(self.repo / active_map.CONFIG_REL, self.config / 'active-map.previous.json')
-            request_id = self.request(operation, params)
+    def test_mode_switches_are_not_rate_limited(self):
+        for index in range(6):  # well past the old 4-per-600-s budget
+            self.request('START_MAPPING')
             self.manager.tick()
-            value = self.status()
-            self.assertEqual((value['lastRequestId'], value['lastResult'], value['mode'], value['state']),
-                             (request_id, 'MODE_SWITCH_RATE_LIMITED', 'NAVIGATION', 'ACTIVE'))
-            (self.config / 'active-map.previous.json').unlink(missing_ok=True)
-        self.apply('home_20261110')
-        self.manager.tick()
-        self.assertEqual(self.status()['lastResult'], 'MODE_SWITCH_RATE_LIMITED')
-        self.assert_unchanged()
-        self.assertEqual(self.calls, [])
-        self.assertFalse((self.mode_dir / 'mode').exists())
+            self.launch = (100 + 2 * index, MAPPING)
+            self.manager.tick()
+            self.assertEqual((self.manager.mode, self.manager.state), ('MAPPING', 'ACTIVE'))
+            self.request('STOP_MAPPING')
+            self.manager.tick()
+            self.launch = (101 + 2 * index, FULL)
+            self.manager.tick()
+            self.assertEqual((self.manager.mode, self.manager.state), ('NAVIGATION', 'ACTIVE'))
+            self.assertEqual(self.status()['lastResult'], 'MODE_ACTIVE')
+        self.assertFalse((self.mode_dir / 'restarts.json').exists())
 
-    def test_apply_needs_room_for_its_own_rollback_and_old_restarts_expire(self):
-        self.restarts(10, 20, 30)  # a switch fits, an apply (new map + possible rollback relaunch) does not
-        self.apply('home_20261110')
-        self.manager.tick()
-        self.assertEqual(self.status()['lastResult'], 'MODE_SWITCH_RATE_LIMITED')
-        self.assert_unchanged()
-        self.restarts(10, 20, 600.5, 900)
-        self.apply('home_20261110')
-        self.manager.tick()
-        self.assertEqual(self.manager.state, 'SWITCHING')
-        starts = json.loads((self.mode_dir / 'restarts.json').read_text())['starts']
-        self.assertEqual(sorted(self.wall - t for t in starts), [0, 10, 20], 'recorded before anything stopped')
-
-    def test_restarts_are_counted_across_manager_restarts(self):
-        for index in range(2):
+    def test_apply_is_not_refused_after_recent_switches(self):
+        for index in range(3):
             self.request('START_MAPPING')
             self.manager.tick()
             self.launch = (100 + 2 * index, MAPPING)
@@ -622,17 +602,9 @@ class MultiMapTests(ModeManagerCase):
             self.manager.tick()
             self.launch = (101 + 2 * index, FULL)
             self.manager.tick()
-        self.assertEqual(self.status()['lastResult'], 'MODE_ACTIVE')
-        self.manager = self.make()
-        self.activate_after_restart()
-        self.request('START_MAPPING')
+        self.apply('home_20261110')
         self.manager.tick()
-        self.assertEqual(self.status()['lastResult'], 'MODE_SWITCH_RATE_LIMITED')
-        self.assertEqual(len(self.calls), 4)
-        self.wall += mode_manager.START_LIMIT_INTERVAL_SECONDS
-        self.request('START_MAPPING')
-        self.manager.tick()
-        self.assertEqual(self.manager.mode, 'MAPPING')
+        self.assertEqual(self.manager.state, 'SWITCHING')
 
     def activate_after_restart(self):
         self.launch = (self.launch[0] + 50, FULL)
