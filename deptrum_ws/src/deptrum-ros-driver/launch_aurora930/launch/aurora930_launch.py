@@ -21,6 +21,7 @@ def generate_launch_description():
                  "exposure_time": LaunchConfiguration('exposure_time', default=1),
                  "gain_enable": LaunchConfiguration('gain_enable', default=False),
                  "gain_value": LaunchConfiguration('gain_value', default=20),
+                 "rgb_diagnostics_interval_sec": LaunchConfiguration('rgb_diagnostics_interval_sec', default=0),
                  "usb_port_number": LaunchConfiguration('usb_port_number', default=""),
                  "threshold_size": LaunchConfiguration('threshold_size', default=110),
                  "depth_correction": LaunchConfiguration('depth_correction', default=True),

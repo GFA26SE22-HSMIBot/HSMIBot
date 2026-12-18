@@ -1,8 +1,18 @@
 #include <sstream>
+#include <limits>
 #include "deptrum_ros_driver/aurora900_ros2_device.h"
 using namespace std;
 using namespace deptrum;
 Aurora900RosDevice::Aurora900RosDevice(std::shared_ptr<rclcpp::Node> node) : RosDevice(node) {
+  rcl_interfaces::msg::ParameterDescriptor diagnostics_descriptor;
+  diagnostics_descriptor.description =
+      "Read-only RGB AE/exposure/gain logging interval in seconds. Zero disables logging.";
+  rcl_interfaces::msg::IntegerRange diagnostics_range;
+  diagnostics_range.from_value = 0;
+  diagnostics_range.to_value = std::numeric_limits<int>::max();
+  diagnostics_range.step = 1;
+  diagnostics_descriptor.integer_range.push_back(diagnostics_range);
+  node_->declare_parameter<int64_t>("rgb_diagnostics_interval_sec", 0, diagnostics_descriptor);
   if (params_.rgb_enable) {
     rgb_pub_ = node_->create_publisher<sensor_msgs::msg::Image>("rgb/image_raw", 1);
     rgb_camerainfo_publisher_ = node_->create_publisher<sensor_msgs::msg::CameraInfo>(
@@ -36,6 +46,7 @@ int Aurora900RosDevice::Start() {
   if (device_ != nullptr) {
     camera_parameters_.Initialize(device_, params_.boot_order);
   }
+  last_rgb_diagnostics_ = {};
 
   running_ = true;
 
@@ -77,6 +88,56 @@ int Aurora900RosDevice::Start() {
   }
 
   return 0;
+}
+
+int Aurora900RosDevice::rgb_frame_publish(const deptrum::stream::StreamFrame& rgb_frame,
+                                          const builtin_interfaces::msg::Time& capture_time) {
+  const int status = RosDevice::rgb_frame_publish(rgb_frame, capture_time);
+  if (status == 0) {
+    LogRgbDiagnosticsIfDue();
+  }
+  return status;
+}
+
+void Aurora900RosDevice::LogRgbDiagnosticsIfDue() {
+  const auto interval = node_->get_parameter("rgb_diagnostics_interval_sec").as_int();
+  if (interval == 0) {
+    last_rgb_diagnostics_ = {};
+    return;
+  }
+
+  const auto now = std::chrono::steady_clock::now();
+  if (last_rgb_diagnostics_ != std::chrono::steady_clock::time_point{} &&
+      now - last_rgb_diagnostics_ < std::chrono::seconds(interval)) {
+    return;
+  }
+  last_rgb_diagnostics_ = now;
+
+  auto aurora = std::dynamic_pointer_cast<deptrum::stream::Aurora900>(device_);
+  if (!aurora || aurora->GetDeviceName() != "Aurora930") {
+    RCLCPP_WARN(node_->get_logger(), "RGB diagnostics require an Aurora930 device");
+    return;
+  }
+
+  // Read from the frame publisher thread so the SDK command calls do not race GetFrames().
+  uint8_t ae_mode = std::numeric_limits<uint8_t>::max();
+  int exposure = -1;
+  uint32_t gain = std::numeric_limits<uint32_t>::max();
+  const int ae_status = aurora->GetAEMode(kRgbCamera, ae_mode);
+  const int exposure_status = aurora->GetExposure(kRgbCamera, exposure);
+  const int gain_status = aurora->GetGain(kRgbCamera, gain);
+  if (ae_status != 0 || exposure_status != 0 || gain_status != 0 || ae_mode > 1 ||
+      exposure <= 0 || gain == 0 || gain == std::numeric_limits<uint32_t>::max()) {
+    RCLCPP_WARN(node_->get_logger(),
+                "RGB diagnostics invalid readback: ae_mode=%u ae_rc=%d exposure_raw=%d "
+                "exposure_rc=%d gain_raw=%u gain_rc=%d",
+                static_cast<unsigned>(ae_mode), ae_status, exposure, exposure_status,
+                static_cast<unsigned>(gain), gain_status);
+    return;
+  }
+  RCLCPP_INFO(node_->get_logger(),
+              "RGB diagnostics: ae_mode=%u exposure_raw=%d gain_raw=%u (SDK native codes)",
+              static_cast<unsigned>(ae_mode), exposure, static_cast<unsigned>(gain));
 }
 
 void Aurora900RosDevice::Stop() {

@@ -23,6 +23,7 @@ To set parameters, can modify launch file
  - `exposure_time` (default=`1`):  Set the exposure time for the camera(not set `exposure_enable` default AE. range in [1-31])
  - `gain_enable` (default=`false`):  Enable or disable to set camera gain
  - `gain_value` (default=`20`):  Set the gain value  for the camera(not set `exposure_enable` default AE. range in [10-160))
+ - `rgb_diagnostics_interval_sec` (default=`0`): Read-only RGB AE mode, exposure and gain log interval in seconds. Set a positive interval to enable logging, or `0` to disable. The exposure and gain fields are SDK native codes; the IR control ranges above do not apply to these RGB values. The setting can be changed while streaming with `ros2 param set /aurora/aurora rgb_diagnostics_interval_sec 10`.
  - `resolution_mode_index` (default=`0`):  Set Mode resolution index default `0`, see the launch file for details
  - `threshold_size` (default=`110`): Set remove filter size. range in [30-400]
  - `ir_fps` (default=`15`): Fps to run ir cameras. Valid options are 5 or 10 or 12 or 15
