@@ -18,6 +18,8 @@ from robot_agent.mq_gas.curves import (
     MQ135_CURVES,
     MQ2_CLEAN_AIR_RS_OVER_R0,
     MQ2_CURVES,
+    PROPANE_CURVE,
+    ScaleExponentCurve,
 )
 
 
@@ -36,6 +38,8 @@ READY = 'READY'
 MISSING_HARDWARE_CONFIG = 'MISSING_HARDWARE_CONFIG'
 INVALID_ADC = 'INVALID_ADC'
 CO2_REFERENCE = 'CO2_REFERENCE'
+PROPANE_EQ = 'PROPANE_EQ'
+CO2_EQ = 'CO2_EQ'
 
 
 @dataclass(frozen=True)
@@ -87,6 +91,7 @@ class SensorHardware:
     target_gas: str
     r0_reference: str = 'CLEAN_AIR'
     verified_ppm_model: str | None = None
+    ppm_curve: ScaleExponentCurve | None = None
 
 
 @dataclass
@@ -96,9 +101,9 @@ class MqHardwareConfig:
     vcc_volts: float | None = None
     warmup_seconds: float = 180.0
     mq2: SensorHardware = field(
-        default_factory=lambda: SensorHardware(5000.0, None, 'LPG', 'DATASHEET_H2_1000PPM'))
+        default_factory=lambda: SensorHardware(5000.0, None, PROPANE_EQ))
     mq135: SensorHardware = field(
-        default_factory=lambda: SensorHardware(10000.0, None, 'CO2_EQ', CO2_REFERENCE))
+        default_factory=lambda: SensorHardware(10000.0, None, CO2_EQ))
     started_monotonic: float | None = None
     source_path: str | None = None
 
@@ -127,6 +132,25 @@ def default_config() -> MqHardwareConfig:
 production_config = default_config
 
 
+def _ppm_curve(config: dict[str, Any], gas: str) -> ScaleExponentCurve | None:
+    model = config.get('ppm_curve')
+    if model is None:
+        return None
+    if not isinstance(model, dict):
+        raise ValueError('ppm_curve must be an object')
+    scale = _positive(model.get('a'))
+    exponent_magnitude = _positive(-model['b']) if type(model.get('b')) in (int, float) else None
+    lower = _positive(model.get('min_ppm'))
+    upper = _positive(model.get('max_ppm'))
+    provenance = model.get('source')
+    if (scale is None or exponent_magnitude is None or lower is None or upper is None
+            or not lower < upper <= 1_000_000 or not isinstance(provenance, str) or not provenance.strip()):
+        raise ValueError('ppm_curve requires positive a, negative b, ordered range and source')
+    if gas == PROPANE_EQ and not 300 <= lower < upper <= 10_000:
+        raise ValueError('propane curve range must be within 300–10000 ppm')
+    return ScaleExponentCurve(gas, scale, -exponent_magnitude, lower, upper, provenance)
+
+
 def parse_config(raw: dict[str, Any]) -> MqHardwareConfig:
     hw = raw.get('hardware') if isinstance(raw.get('hardware'), dict) else raw
     adc_bits = int(hw.get('adc_bits', 10))
@@ -145,9 +169,10 @@ def parse_config(raw: dict[str, Any]) -> MqHardwareConfig:
         mq2=SensorHardware(
             rl_ohm=_positive(mq2.get('rl_ohm')),
             r0_ohm=_positive(mq2.get('r0_ohm')),
-            target_gas=str(mq2.get('target_gas', 'LPG')).upper(),
-            r0_reference=str(mq2.get('r0_reference', 'DATASHEET_H2_1000PPM')).upper(),
+            target_gas=str(mq2.get('target_gas', PROPANE_EQ)).upper(),
+            r0_reference=str(mq2.get('r0_reference', 'CLEAN_AIR')).upper(),
             verified_ppm_model=mq2.get('verified_ppm_model'),
+            ppm_curve=_ppm_curve(mq2, PROPANE_EQ),
         ),
         mq135=SensorHardware(
             rl_ohm=_positive(mq135.get('rl_ohm')),
@@ -155,6 +180,7 @@ def parse_config(raw: dict[str, Any]) -> MqHardwareConfig:
             target_gas=str(mq135.get('target_gas', 'CO2_EQ')).upper(),
             r0_reference=str(mq135.get('r0_reference', 'CLEAN_AIR')).upper(),
             verified_ppm_model=mq135.get('verified_ppm_model'),
+            ppm_curve=_ppm_curve(mq135, CO2_EQ),
         ),
     )
 
@@ -192,13 +218,13 @@ def save_r0(
                 'vcc_volts': 5.0,
                 'mq2': {
                     'rl_ohm': 5000,
-                    'target_gas': 'LPG',
-                    'r0_reference': 'DATASHEET_H2_1000PPM',
+                    'target_gas': PROPANE_EQ,
+                    'r0_reference': 'CLEAN_AIR',
                 },
                 'mq135': {
                     'rl_ohm': 10000,
-                    'target_gas': 'CO2_EQ',
-                    'r0_reference': CO2_REFERENCE,
+                    'target_gas': CO2_EQ,
+                    'r0_reference': 'CLEAN_AIR',
                 },
             },
         }
@@ -308,7 +334,8 @@ class MqConverter:
         relative_only: bool = False, telemetry: bool = False,
     ) -> GasEstimate:
         cfg = self._sensor_cfg(sensor)
-        gas = 'RELATIVE_RESPONSE' if relative_only else cfg.target_gas
+        model = PROPANE_EQ if sensor == 'mq2' else CO2_EQ
+        gas = 'RELATIVE_RESPONSE' if relative_only else model if telemetry else cfg.target_gas
         if adc is None or type(adc) is not int:
             return self._estimate_shell(gas, INVALID)
         full_scale = (1 << self.config.adc_bits) - 1
@@ -333,30 +360,27 @@ class MqConverter:
                 gas, UNCALIBRATED, MEASUREMENT_UNAVAILABLE, rs_ohm=rs, voltage=voltage)
 
         ratio = rs / cfg.r0_ohm
-        if sensor == 'mq2':
-            has_model_reference = (gas in ('SMOKE', 'LPG')
-                                   and cfg.r0_reference == 'DATASHEET_H2_1000PPM')
-            alert_model = 'LPG'
-        else:
-            has_model_reference = gas == 'CO2_EQ' and cfg.r0_reference == CO2_REFERENCE
-            alert_model = 'CO2_EQ'
-        if relative_only or (telemetry and not has_model_reference):
+        verified = cfg.verified_ppm_model == model
+        fitted_curve = None
+        if cfg.r0_reference == 'CLEAN_AIR' and gas == model:
+            fitted_curve = cfg.ppm_curve
+            if fitted_curve is None and gas == PROPANE_EQ:
+                fitted_curve = PROPANE_CURVE
+        if relative_only or (telemetry and (fitted_curve is None or (gas == CO2_EQ and not verified))):
             return self._estimate_shell(
                 gas, CALIBRATED, rs_ohm=rs, ratio=ratio, voltage=voltage)
-        curve = (MQ2_CURVES if sensor == 'mq2' else MQ135_CURVES).get(gas)
+        curve = fitted_curve or (MQ2_CURVES if sensor == 'mq2' else MQ135_CURVES).get(gas)
         if curve is None:
             return self._estimate_shell(
                 gas, INVALID, MEASUREMENT_UNAVAILABLE, rs_ohm=rs, ratio=ratio, voltage=voltage)
 
         measurement, ppm = classify_ppm(curve, ratio)
-        if telemetry and ppm is not None and ppm > 1_000_000:
+        if telemetry and measurement != MEASUREMENT_READY:
             ppm = None
-        verified = (telemetry and measurement == MEASUREMENT_READY
-                    and gas == alert_model and cfg.verified_ppm_model == gas)
         return self._estimate_shell(
             gas, CALIBRATED, measurement,
             ppm=ppm, rs_ohm=rs, ratio=ratio, voltage=voltage,
-            verified_for_alerts=verified)
+            verified_for_alerts=telemetry and verified and measurement == MEASUREMENT_READY)
 
     def calibrate_clean_air(self, sensor: str, adc: int) -> float:
         rs = self._calibration_resistance(sensor, adc)

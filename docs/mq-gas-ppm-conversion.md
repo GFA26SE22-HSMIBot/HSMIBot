@@ -1,43 +1,44 @@
 # Ước tính ppm cho MQ-2 và MQ-135
 
-Arduino Mega gửi ADC 10 bit (0–1023) cho MQ-2 ở A0 và MQ-135 ở A1. Raspberry Pi chuyển ADC sang điện áp, Rs, tỷ số Rs/R0 và ppm ước tính. MQTT giữ ADC gốc cùng khối `mq2` và `mq135` hiện có. Mỗi kênh dùng ngưỡng ADC cho đến khi OWNER bật cấu hình ppm tương ứng.
+Arduino gửi ADC đã lọc. Raspberry Pi tính điện áp, điện trở Rs và tỷ số Rs/R0, rồi tính `ppm = A × (Rs/R0)^B` trong dải của mô hình. MQTT tiếp tục dùng `environment.mq2`, `environment.mq135` và hai trường ADC hiện có. Backend dùng ppm do Pi gửi.
 
-| Cảm biến | Mô hình | Quy ước hiệu chuẩn |
+| Cảm biến | Mô hình | Điều kiện có ppm |
 |---|---|---|
-| MQ-2 | `LPG`, dùng đường LPG hiện có trong `curves.py` | `DATASHEET_H2_1000PPM`. CLI lấy Rs trong không khí tham chiếu chia cho 9,8 để xấp xỉ R0 theo đường Hanwei. Đối chiếu kết quả với thiết bị thử khí chuẩn trong điều kiện kiểm soát. |
-| MQ-135 | `CO2_EQ`, hệ số 110,47 và −2,862 từ hồi quy MQSensorsLib | `CO2_REFERENCE`. CLI tính `R0 = Rs / (ppm_ref / 110.47)^(1 / -2.862)` từ ADC và ppm đo cùng lúc bằng thiết bị CO₂ tham chiếu. Đối chiếu tại nhiều mức sau khi hiệu chuẩn. |
+| MQ-2 | `PROPANE_EQ` | Mốc R0 trong không khí sạch và kết quả nằm trong dải 300–10.000 ppm. Đường cong mặc định là xấp xỉ từ đồ thị propane Winsen. |
+| MQ-135 | `CO2_EQ` | Mốc R0 trong không khí sạch, mô hình thực nghiệm được kiểm chứng bằng máy NDIR và kết quả nằm trong dải đã kiểm chứng. |
 
-Winsen công bố dải MQ-2 cho khí dễ cháy và dải MQ-135 cho nhóm khí thử có amoniac, toluene, hydro và khói. CO₂ tương đương là kết quả hồi quy trên một cảm biến đáp ứng nhiều chất khí. [Winsen MQ-2](https://www.winsen-sensor.com/product/mq-2.html) · [Winsen MQ-135](https://www.winsen-sensor.com/manual/mq135.html) · [MQSensorsLib](https://github.com/miguel5612/MQSensorsLib/blob/master/examples/MQ-135-ALL/MQ-135-ALL.ino).
+Các hệ số MQ-2 mặc định là A ≈ 33,352876 và B ≈ −1,404454, khớp log-log bốn điểm xấp xỉ trên đồ thị propane Hình 3. MQ-135 đáp ứng nhiều loại khí và cần dữ liệu thực nghiệm cho từng mô hình CO₂ tương đương. [Đồ thị propane MQ-2 của Winsen](https://www.mouser.com/datasheet/2/813/MQ_2-1915159.pdf#page=4) · [Tài liệu Winsen MQ-135](https://www.winsen-sensor.com/manual/mq135.html)
 
-## Cấu hình trên Raspberry Pi
+## Hiệu chuẩn trên Raspberry Pi
 
-Dùng `ops/environment/mq_calibration.json.example` làm mẫu. Cập nhật `vref_volts`, `vcc_volts` và `rl_ohm` theo số đo thực tế. Với cấu hình đang sử dụng, chọn `target_gas: LPG` cho MQ-2 và `target_gas: CO2_EQ` cho MQ-135. Chờ bộ gia nhiệt ổn định theo hướng dẫn của module rồi lấy nhiều mẫu ADC và dùng giá trị đại diện cho từng điều kiện đo.
-
-Sau khi nạp môi trường ROS của robot, chạy CLI với file cấu hình mà monitor thực sự đọc và điền số đo thay cho các biến dưới đây.
+1. Dùng cấu hình mẫu `ops/environment/mq_calibration.json.example`. Điền điện áp tham chiếu, điện áp mạch đo và điện trở tải đã đo. Dùng `r0_reference: CLEAN_AIR` cho cả hai kênh và hiệu chuẩn lại khi chuyển từ mốc cũ.
+2. Sau khi cảm biến ổn định theo tài liệu module, lấy giá trị ADC đại diện trong không khí sạch và chạy CLI với đúng file cấu hình của monitor.
 
 ```bash
 python3 -m robot_agent.mq_gas.calibrate_cli \
   --config "$MQ_CONFIG_PATH" \
   --mq2-adc "$MQ2_CLEAN_ADC" \
-  --mq135-adc "$MQ135_REFERENCE_ADC" \
-  --mq135-reference-ppm "$METER_CO2_PPM"
+  --mq135-adc "$MQ135_CLEAN_ADC"
 ```
 
-CLI lưu `r0_ohm` riêng từng kênh và xóa xác nhận mô hình của kênh vừa hiệu chuẩn. Với MQ-135, `--mq135-adc` chạy riêng vẫn lưu được mốc điện trở trong không khí tham chiếu, dùng cho tín hiệu tương đối. Dùng `--mq135-reference-ppm` để lưu mốc `CO2_REFERENCE` cho ppm tương đương. Số đo ppm tham chiếu được lưu trong `r0_reference_ppm`.
+3. Với MQ-2, đối chiếu với khí chuẩn propane trong môi trường chuyên dụng. Với MQ-135, ghép các cặp ADC và ppm NDIR đo cùng lúc tại nhiều mức, tính tỷ số bằng R0 đã lưu rồi khớp `ln(ppm) = ln(A) + B × ln(Rs/R0)`. Dùng tập đo riêng để kiểm chứng sai số và độ lặp.
+4. Lưu mô hình thực nghiệm dưới `hardware.mq135.ppm_curve` với các trường `a`, `b`, `min_ppm`, `max_ppm` và `source` ghi nguồn dữ liệu kiểm chứng. Cùng định dạng có thể ghi đè đường cong MQ-2 nếu có dữ liệu phù hợp. Mỗi lần hiệu chuẩn R0, CLI xóa xác nhận mô hình của kênh đó. Sau kiểm chứng, đặt `verified_ppm_model` thành `PROPANE_EQ` hoặc `CO2_EQ` tương ứng rồi khởi động lại monitor để nạp cấu hình.
 
-Sau khi đối chiếu với thiết bị tham chiếu, đặt `verified_ppm_model` thành `LPG` hoặc `CO2_EQ` tương ứng cho kênh đã kiểm chứng. Monitor nạp cấu hình khi khởi động. Triển khai Gateway cùng bản cập nhật hoặc trước monitor để Gateway giữ được ADC khi khối ppm báo ngoài dải. Nếu thay thiết bị hay điều chỉnh thông số điện thì hiệu chuẩn và đối chiếu lại với cấu hình mới. Đặt `HSMIBOT_MQ_DISABLE=1` để tắt khối chuyển đổi MQ và tiếp tục gửi ADC.
+## MQTT và cảnh báo
 
-## Kết quả truyền
+- Mẫu đã kiểm chứng trong dải gửi `calibrationStatus: CALIBRATED`, `measurementStatus: READY`. MQ-2 có thể gửi ước lượng để hiển thị trước khi kiểm chứng với `calibrationStatus: READY`. MQ-135 giữ `ppm: null` cho đến khi có mô hình thực nghiệm đã kiểm chứng.
+- Mẫu chưa có R0, ADC lỗi hoặc ngoài dải gửi `ppm: null`. MQTT vẫn giữ ADC và tỷ số hợp lệ để theo dõi tín hiệu. Web và Mobile hiển thị `-- ppm` khi thiếu kết quả.
+- Backend chỉ xét ppm hợp lệ, còn mới và đã kiểm chứng với cấu hình `LPG_PPM` hoặc `AIR_QUALITY_PPM` của ngôi nhà. Chọn ngưỡng dựa trên dữ liệu kiểm chứng của robot. `GAS_LEAK_SUSPECTED` có mức HIGH, `AIR_QUALITY_WARNING` có mức WARNING. Ngưỡng trên của LPG có thể kích hoạt ngay, còn trường hợp thông thường dùng cửa sổ xác nhận của Alert Engine.
+- Khi cả hai kênh cùng vượt ngưỡng trong một mẫu, nội dung cảnh báo nêu nguy cơ môi trường và hai giá trị ppm. Hai cảnh báo theo dõi hồi phục riêng. Cảnh báo cháy từ AI có thể kèm dữ liệu môi trường của các cảnh báo còn mới tại khu vực ghi nhận cháy.
+- Kiểm thử ngoại tuyến có thể dùng mẫu MQTT trong `EnvironmentMonitoringIntegrationTest` để kiểm tra thiếu hiệu chuẩn, ADC bão hòa, cảnh báo theo ppm, khu vực ghi nhận và hồi phục. Để nghiệm thu với robot thật, đối chiếu số đo và thời gian cập nhật trên Trang tổng quan với dữ liệu Pi, sau đó xác nhận thông báo được ghi tại khu vực đo.
 
-- Mẫu trong dải từ mô hình đã kiểm chứng gửi `calibrationStatus: CALIBRATED` và `measurementStatus: READY`. Mẫu trong dải chưa kiểm chứng dùng token tương thích `calibrationStatus: READY` để hiển thị.
-- Mẫu dưới hoặc trên dải gửi `BELOW_RANGE` hoặc `OUT_OF_RANGE` cùng giá trị ngoại suy nếu biểu diễn được trên MQTT.
-- MQ-2 có thể hiển thị ppm ước tính cho mô hình khói hoặc LPG với mốc `DATASHEET_H2_1000PPM`. MQ-135 cần mốc `CO2_REFERENCE` để đưa ra ppm CO₂ tương đương. Mốc `CLEAN_AIR` chỉ cho tỷ số Rs/R0.
-- Khi đang làm nóng, thiếu R0, sai mốc tham chiếu hoặc ADC không hợp lệ, ppm là `null`. Khi nguồn Serial mất kết nối, Gateway gửi `environment: null`.
+### Kịch bản demo ngoại tuyến
 
-## Cảnh báo theo ppm
-
-OWNER cấu hình `LPG_PPM` và `AIR_QUALITY_PPM` tại trang ngưỡng cảm biến hoặc API ngưỡng theo nhà. Hai cấu hình độc lập. Khi một cấu hình ppm được bật, Backend chỉ xét ngưỡng nồng độ của kênh đó bằng mẫu đã kiểm chứng còn mới. Ngưỡng ADC tương ứng có thể tiếp tục sử dụng bằng cách tắt lại cấu hình ppm. Ngưỡng 1.000 và 2.000 ppm dùng trong kiểm thử nghiệp vụ. Cơ sở quy đổi của hai module nằm trong tài liệu hãng và hồi quy ở đầu trang.
-
-MQ-2 tạo `GAS`, mức WARNING sau 5 giây và CRITICAL ngay khi chạm ngưỡng nghiêm trọng. MQ-135 tạo `AIR_QUALITY`, mức WARNING hoặc HIGH sau xác nhận. Khi cảnh báo đang mở, lần nâng mức cập nhật cùng bản ghi và làm mới thông báo. Sau 10 giây có số đo mới dưới ngưỡng trừ khoảng chênh hồi phục, trạng thái chuyển sang đã hồi phục. Sau một đợt gửi thông báo, cooldown của kênh mặc định là 600 giây. Mẫu lỗi, mất dữ liệu và bản tin lặp không xác nhận hồi phục. ADC bão hòa phát cảnh báo tín hiệu riêng.
-
-Backend ước tính thời điểm nhận mẫu tại Gateway từ `sentAt − ageMs`, với dung sai làm tròn 5 ms để nhận biết bản tin gửi lại cùng mẫu ROS. Chu kỳ đọc Arduino hiện tại là 500 ms. Giữ đồng hồ Pi và Backend đồng bộ. Khu vực xuất hiện khi Alert Engine khớp được vị trí và bản đồ với thời điểm đo.
+| Mẫu | Tổng quan và danh sách sự cố |
+|---|---|
+| Có ADC, thiếu mô hình | Tổng quan hiển thị `-- ppm` và tuổi mẫu. |
+| Propane vượt ngưỡng đã cấu hình | Tổng quan cập nhật ppm. Danh sách sự cố có nghi ngờ rò rỉ khí gas mức HIGH và tên khu vực nếu đã xác định. |
+| CO₂ tương đương vượt ngưỡng đã cấu hình | Danh sách sự cố có cảnh báo không khí bất thường mức WARNING. |
+| Cả hai cùng vượt ngưỡng | Nội dung cảnh báo có hai giá trị ppm và thông tin nguy cơ môi trường. |
+| AI phát hiện lửa trong khu vực vừa có cảnh báo MQ | Sự cố cháy mức CRITICAL kèm số đo còn mới từ khu vực đó. |
+| Các mẫu mới trở về dưới ngưỡng hồi phục | Cảnh báo MQ hồi phục sau khoảng xác nhận. |

@@ -8,16 +8,16 @@
     "mq2": {
       "rl_ohm": 5000,
       "r0_ohm": null,
-      "target_gas": "LPG",
+      "target_gas": "PROPANE_EQ",
       "verified_ppm_model": null,
-      "r0_reference": "DATASHEET_H2_1000PPM"
+      "r0_reference": "CLEAN_AIR"
     },
     "mq135": {
       "rl_ohm": 10000,
       "r0_ohm": null,
       "target_gas": "CO2_EQ",
       "verified_ppm_model": null,
-      "r0_reference": "CO2_REFERENCE"
+      "r0_reference": "CLEAN_AIR"
     }
   }
 }

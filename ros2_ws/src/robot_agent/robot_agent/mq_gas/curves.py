@@ -83,6 +83,15 @@ class ScaleExponentCurve:
         return ppm
 
 
+# Fit log(ppm) against log(Rs/R0) using the approximate propane points
+# (300, .20), (1000, .095), (5000, .028), (10000, .017) from Winsen Fig. 3.
+# R0 is the resistance in clean air. Verify against reference gas before enabling alerts.
+PROPANE_CURVE = ScaleExponentCurve(
+    gas='PROPANE_EQ', scale=33.352876, exponent=-1.404454,
+    ppm_min=300.0, ppm_max=10000.0, provenance='Winsen MQ-2 Fig. 3 typical propane response',
+)
+
+
 MQ135_CURVES = {
     'CO2_EQ': ScaleExponentCurve(
         gas='CO2_EQ', scale=110.47, exponent=-2.862,
