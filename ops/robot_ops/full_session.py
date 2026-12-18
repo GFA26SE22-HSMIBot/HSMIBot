@@ -883,9 +883,14 @@ class FullSession:
         if not re.fullmatch(r'[1-9][0-9]*s', since):
             return None
         window = int(since[:-1])
-        code, out, err = self.docker('logs', '--timestamps', '--tail', '200', container, timeout=15)
-        if code != 0:
-            return None
+        # Docker 29 can also return only stale (previous-run) lines for a large --tail while a small
+        # --tail shows the current ones, so read both and keep whatever is fresh.
+        out = err = ''
+        for count in ('20', '200'):
+            code, part_out, part_err = self.docker('logs', '--timestamps', '--tail', count, container, timeout=15)
+            if code != 0:
+                return None
+            out, err = out + '\n' + part_out, err + '\n' + part_err
         code, started, _ = self.docker('inspect', '-f', '{{.State.StartedAt}}', container, timeout=15)
         if code != 0:
             return None
