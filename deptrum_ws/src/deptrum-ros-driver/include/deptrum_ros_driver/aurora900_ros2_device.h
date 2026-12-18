@@ -1,5 +1,6 @@
 #ifndef AURORA900_ROS2_DEVICE_H
 #define AURORA900_ROS2_DEVICE_H
+#include <chrono>
 #include "deptrum/aurora900_series.h"
 #include "ros2_device.h"
 class Aurora900RosDevice : public RosDevice {
@@ -12,8 +13,12 @@ class Aurora900RosDevice : public RosDevice {
   bool SetDeviceParams(std::shared_ptr<deptrum::stream::Device>& device) override;
   int Start() override;
   void Stop() override;
+  int rgb_frame_publish(const deptrum::stream::StreamFrame& rgb_frame,
+                        const builtin_interfaces::msg::Time& capture_time) override;
 
  private:
+  void LogRgbDiagnosticsIfDue();
+  std::chrono::steady_clock::time_point last_rgb_diagnostics_{};
   // void RgbFramePublisherThread() override;
   // void DepthIrFramePublisherThread() override;
 };
