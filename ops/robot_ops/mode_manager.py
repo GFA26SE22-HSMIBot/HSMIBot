@@ -9,9 +9,9 @@ request-supplied commands or paths: restarts use only the existing bringup scrip
 hsmibot-containers.sh restart-gateway; the read-only hsmibot-launch-probe.sh).
 Nothing here arms motion or grants localization: Apply Map moves START aside and every restart
 drops the Gateway's in-memory localization confirmation. Multi-Map (docs/contracts/multi-map-v1.md
-section 4): APPLY_MAP carries the expected PGM SHA-256, restarts stay inside the systemd start limit
-($HSMIBOT_MODE_DIR/restarts.json), a failed apply restores the previous registry/START, and a request ID
-is executed at most once ($HSMIBOT_MODE_DIR/processed.json).
+section 4): APPLY_MAP carries the expected PGM SHA-256, a failed apply restores the previous
+registry/START, and a request ID is executed at most once ($HSMIBOT_MODE_DIR/processed.json). Switches
+are not rate limited (hsmibot-robot.service has StartLimitIntervalSec=0).
 """
 
 import argparse
@@ -40,11 +40,6 @@ STEM = re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,63}\Z')
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z')
 SHA256 = re.compile(r'[0-9a-f]{64}\Z')
 RESULT = re.compile(r'[A-Z0-9_]{1,80}\Z')
-# hsmibot-robot.service: StartLimitIntervalSec=600, StartLimitBurst=5. One start stays reserved for the
-# service's own start (boot / robot-up), so at most 4 manager-caused restarts fit in any 600 s window.
-START_LIMIT_INTERVAL_SECONDS = 600.0
-START_LIMIT_BURST = 5
-RESTART_BUDGET = START_LIMIT_BURST - 1
 # Executed request IDs (and their final result) survive a Mode Manager restart.
 PROCESSED_MAX = 256
 REQUEST_KEYS = {'schema_version', 'request_id', 'operation', 'params', 'created_at'}
@@ -253,7 +248,7 @@ class ModeManager:
         self.repo = Path(repo) if repo is not None else active_map.repo_root()
         self.requests, self.pending = self.mode_dir / 'requests', self.mode_dir / 'pending-maps'
         self.mode_file, self.status_file = self.mode_dir / 'mode', self.mode_dir / 'status.json'
-        self.restarts_file, self.processed_file = self.mode_dir / 'restarts.json', self.mode_dir / 'processed.json'
+        self.processed_file = self.mode_dir / 'processed.json'
         self.maps = self.repo / active_map.MAPS_REL
         self.registry = self.repo / active_map.CONFIG_REL
         self.config = self.registry.parent
@@ -344,29 +339,6 @@ class ModeManager:
             atomic_write(self.processed_file, raw, 0o644)
         except OSError as exc:
             self.log('MODE_PROCESSED_WRITE_FAILED %s' % type(exc).__name__)
-
-    def recent_restarts(self):
-        """Wall-clock times of manager-caused launch restarts inside the systemd start-limit window.
-
-        A clock that jumped backwards keeps its entries counted (conservative); a missing or unreadable
-        file counts as none (a start-limit hit is then still reported by the relaunch probe)."""
-        now = self.clock()
-        try:
-            value = _strict_json(read_regular(self.restarts_file, 16384))
-            starts = value['starts'] if value.get('schema_version') == 1 else []
-        except (OSError, ValueError, AttributeError, KeyError, UnicodeError):
-            return []
-        return [t for t in starts if _number(t, 1e11) and abs(now - t) < START_LIMIT_INTERVAL_SECONDS]
-
-    def _require_restarts(self, count):
-        """Refuse before anything is stopped when `count` more restarts would exceed the start limit."""
-        if len(self.recent_restarts()) + count > RESTART_BUDGET:
-            raise Refused('MODE_SWITCH_RATE_LIMITED')
-
-    def _record_restart(self):
-        starts = self.recent_restarts() + [round(self.clock(), 3)]
-        raw = json.dumps(dict(schema_version=1, starts=starts), separators=(',', ':')).encode() + b'\n'
-        atomic_write(self.restarts_file, raw, 0o644)
 
     def _light_check(self, path):
         try:
@@ -478,8 +450,6 @@ class ModeManager:
 
     def _switch(self, target, result, restart_gateway, request_id=None, rollback=None):
         found = self.probe()
-        # Counted before anything stops, so a crash right after the stop still counts against the limit.
-        self._record_restart()
         atomic_write(self.mode_file, (target + '\n').encode(), 0o644)
         self.mode, self.state = target, 'SWITCHING'
         commands = [[self.bringup / 'hsmibot-stop-launch.sh']]
@@ -622,10 +592,7 @@ class ModeManager:
         if current == name:
             if self.mode == 'NAVIGATION' and self.state == 'ACTIVE':
                 return 'MAP_APPLIED'  # already the verified active map with this hash: no restart, START kept
-            self._require_restarts(1)
             return self._switch('NAVIGATION', 'MAP_APPLIED', True, request_id)
-        # One restart for the new map and one reserved for relaunching the previous map if it fails.
-        self._require_restarts(2)
         backup = dict(name=record['map_name'], registry=self._read_optional(self.registry),
                       previous=self._read_optional(self.previous), start=None)
         try:
@@ -644,14 +611,13 @@ class ModeManager:
             return 'MAP_APPLY_FAILED_ROLLED_BACK' if self._restore(backup) else 'STORAGE_ERROR'
         try:
             return self._switch('NAVIGATION', 'MAP_APPLIED', True, request_id, rollback=backup)
-        except OSError:  # the restart counter or the mode file could not be written: nothing stopped yet
+        except OSError:  # the mode file could not be written: nothing stopped yet
             return 'MAP_APPLY_FAILED_ROLLED_BACK' if self._restore(backup) else 'STORAGE_ERROR'
 
     def rollback_map(self, request_id=None):
         previous = self.previous_stem()
         if previous is None:
             return 'NO_PREVIOUS_MAP'
-        self._require_restarts(1)
         previous_raw = read_regular(self.previous, 65536)
         current_raw = read_regular(self.registry, 65536) if self.registry.is_file() else None
         self._move_start_aside(self.active_stem())
@@ -701,7 +667,6 @@ class ModeManager:
             source, target = ('NAVIGATION', 'MAPPING') if operation == 'START_MAPPING' else ('MAPPING', 'NAVIGATION')
             if self.mode != source:
                 return 'MODE_MISMATCH'
-            self._require_restarts(1)
             if operation == 'START_MAPPING':
                 self.drive_mode = params.get('driveMode') or 'MANUAL'
             else:
@@ -721,8 +686,6 @@ class ModeManager:
         """Restart only the gateway container. The navigation launch stays up."""
         if self.state == 'SWITCHING':
             raise Refused('MODE_SWITCH_IN_PROGRESS')
-        self._require_restarts(1)
-        self._record_restart()
         self.job(self.runner, [[self.bringup / 'hsmibot-containers.sh', 'restart-gateway']])
         return 'GATEWAY_RESTART_REQUESTED'
 

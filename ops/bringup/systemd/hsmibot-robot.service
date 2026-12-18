@@ -3,8 +3,8 @@ Description=HSMIBot FULL bring-up (sensors, camera/vision, Nav2, RRC, motor brid
 Requires=docker.service
 Wants=network-online.target
 After=docker.service network-online.target tailscaled.service
-StartLimitIntervalSec=600
-StartLimitBurst=5
+# No start rate limit: Mapping Studio mode switches and Apply Map relaunch this unit on demand.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -14,8 +14,7 @@ ExecStart=@REPO@/ops/bringup/hsmibot-launch.sh
 ExecStop=@REPO@/ops/bringup/hsmibot-stop-launch.sh
 TimeoutStopSec=150
 Restart=always
-# 78 = HSMIBOT_NO_MANAGED_SESSION: no robot-up session, so retrying cannot succeed and would only use up
-# StartLimitBurst, which robot-up and the Mode Manager need.
+# 78 = HSMIBOT_NO_MANAGED_SESSION: no robot-up session, so retrying cannot succeed.
 RestartPreventExitStatus=78
 RestartSec=10
 KillMode=mixed

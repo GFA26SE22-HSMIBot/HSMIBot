@@ -42,7 +42,6 @@ runbook: [ops/bringup/README.md — Mapping Studio](../ops/bringup/README.md#map
 /var/lib/hsmibot-mode/            host user, 0755
 ├── mode                          host user, 0644  "NAVIGATION\n" | "MAPPING\n" (Mode Manager only)
 ├── status.json                   host user, 0644  Mode Manager heartbeat (3 s)
-├── restarts.json                 host user, 0644  manager-caused launch restarts (last 600 s; Multi-Map)
 ├── processed.json                host user, 0644  executed request IDs + final result (last 256; Multi-Map)
 ├── requests/                     uid 10001 : host group, 0770  Gateway writes, Mode Manager deletes
 │   └── <requestId>.json          {"schema_version":1,"request_id","operation","params","created_at"}
@@ -99,10 +98,8 @@ or `SWITCH_FAILED` after 240 s or a failing restart script.
   map keeps its `free_thresh 0.25` (205 = FREE), unchanged by this work.
 - ~~The attended `scripts/robot-up --approve-live` preflight still expects `map_apartment_20261104`~~ — resolved by
   Multi-Map: it pins the hash-verified registered map.
-- `hsmibot-robot.service` has `StartLimitBurst=5` per 600 s: since Multi-Map the Mode Manager refuses a switch
-  that would exceed it (`MODE_SWITCH_RATE_LIMITED`); starts systemd makes on its own (a crashing launch) can still
-  leave the service failed (`SWITCH_FAILED`); recover with `sudo systemctl reset-failed hsmibot-robot.service` +
-  `robot-up`.
+- `hsmibot-robot.service` has `StartLimitIntervalSec=0` and the Mode Manager no longer refuses switches
+  (`MODE_SWITCH_RATE_LIMITED` is no longer produced); a launch that never comes back ends in `SWITCH_FAILED`.
 - ACTIVE means "the expected launch process is running", not that SLAM/TF/motor chain are healthy; the
   Gateway graph checks are the admission authority.
 - Mapping launch timings (14 s / 20 s), slam_toolbox CPU on the Pi 5, collision monitor behaviour while SLAM
@@ -122,7 +119,7 @@ Contract: [multi-map-v1](contracts/multi-map-v1.md) section 4 (verbatim Backend 
 | `APPLY_MAP` | `params {name, imageSha256}`; `name` any catalog stem `^[A-Za-z][A-Za-z0-9_-]{0,63}$` (imported maps too), `imageSha256` 64 lower-case hex. Gateway (`mapping.catalog_image_sha256`) and Mode Manager (`_check_catalog_map`) both compare the SHA-256 of the PGM the YAML names: `MAP_HASH_MISMATCH`. The host request carries the same params. |
 | Already active | the verified active map in NAVIGATION/ACTIVE → `MAP_APPLIED`, no restart, START kept (so a House activating the map the Robot already runs can be confirmed); from MAPPING/FAILED it relaunches NAVIGATION (1 restart). |
 | `activeMapSha256` | `status.json` and telemetry `mode`: the registry `image_sha256` of the hash-verified active map, else `null`. The Gateway still reads a T06 `status.json` without it (reported as `null`). |
-| Start limit | `restarts.json` keeps the wall-clock times of manager-caused restarts; budget 4 per 600 s (5-start burst minus the service's own start). Switch/Stop/Rollback need 1, APPLY_MAP 2. Refused before anything stops: `MODE_SWITCH_RATE_LIMITED`. A clock that jumps back keeps entries counted. |
+| Start limit | None (`StartLimitIntervalSec=0`); no `restarts.json`, switches are never refused for rate. |
 | Failed apply | registry/previous/START restored exactly; if the launch had already been stopped, relaunch the old map → `MAP_APPLY_FAILED_ROLLED_BACK` with `ACTIVE` (observed) or `FAILED` (not observed). Files that cannot be restored → `SWITCH_FAILED`, `FAILED` (`STORAGE_ERROR` when nothing had been stopped yet). Never `MAP_APPLIED`. |
 | Once per request | `processed.json` (last 256 IDs + final result, `null` while pending). A duplicate file is never executed; it re-reports the recorded result (`REQUEST_DUPLICATE` when the switch outcome was lost to a Mode Manager restart). |
 | Ownership | No House/Map ID on the Robot or in `APPLY_MAP` (extra keys are `INVALID_OPERATION`); only `APPLY_MAP` (Backend) or `robot-map register` (operator) change the registry; nothing dispatches a Mission or goal after a change. |
