@@ -28,8 +28,7 @@ The ROS sample is an internal contract. MQTT emits only Backend-approved fields:
 
 - Environment source disabled: omit `environment`.
 - Source configured but missing, invalid, disconnected, or older than 5 seconds: `environment: null`.
-- Fresh sample: all five keys are present; each sensor value follows the Backend ranges and DHT fields may
-  be null. Values are never coerced to zero.
+- Fresh samples have all five keys. DHT fields may be null. Optional `mq2` and `mq135` objects carry the Pi estimates and calibration state. See [MQ conversion](mq-gas-ppm-conversion.md).
 
 MQTT remains QoS 0, retain false, expiry 5 seconds. The normal telemetry period, boot ID, sequence, pose,
 battery, navigation and optional plan semantics are unchanged. Connection loss drops ticks; it does not
