@@ -29,7 +29,7 @@ ENVIRONMENT_TOPIC = "/environment/telemetry"
 ENVIRONMENT_FRESH_SECONDS = 5.0
 
 _REQUIRED = {"available", "mq2RawAdc", "mq135RawAdc", "temperatureC", "humidityPct", "uptimeMs"}
-_OPTIONAL = {"mq2", "mq135", "batteryMillivolts"}
+_OPTIONAL = {"mq2", "mq135", "batteryMillivolts", "mq2Adc", "mq135Adc"}
 _CALIBRATION = {
     READY, UNCALIBRATED, WARMING_UP, MISSING_HARDWARE_CONFIG, INVALID_ADC, OUT_OF_RANGE,
     CALIBRATED, INVALID, BELOW_RANGE,
@@ -56,11 +56,13 @@ def encode_sample(sample: EnvironmentSample | None) -> str:
             "humidityPct": sample.humidity_pct,
             "uptimeMs": sample.uptime_ms,
         }
+        if sample.filtered_mq:
+            value.update(mq2Adc=sample.mq2_adc, mq135Adc=sample.mq135_adc)
         mq2 = _gas_wire(sample.mq2_gas)
         mq135 = _gas_wire(sample.mq135_gas)
-        if mq2 is not None:
+        if not sample.filtered_mq and mq2 is not None:
             value["mq2"] = mq2
-        if mq135 is not None:
+        if not sample.filtered_mq and mq135 is not None:
             value["mq135"] = mq135
         if sample.battery_millivolts is not None:
             value["batteryMillivolts"] = sample.battery_millivolts
@@ -149,6 +151,13 @@ def decode_sample(raw: str) -> EnvironmentSample | None:
         item = value[key]
         if item is not None and (type(item) is not int or not 0 <= item <= 65535):
             raise ValueError("invalid environment ADC")
+    filtered = "mq2Adc" in value
+    if filtered != ("mq135Adc" in value):
+        raise ValueError("invalid filtered ADC field pair")
+    for key in ("mq2Adc", "mq135Adc"):
+        item = value.get(key)
+        if item is not None and (type(item) is not int or not 0 <= item <= 1023):
+            raise ValueError("invalid filtered ADC")
     if type(value["uptimeMs"]) is not int or value["uptimeMs"] < 0:
         raise ValueError("invalid environment uptime")
     battery = value.get("batteryMillivolts")
@@ -167,6 +176,9 @@ def decode_sample(raw: str) -> EnvironmentSample | None:
         _decode_gas(value.get("mq2")),
         _decode_gas(value.get("mq135")),
         battery,
+        filtered,
+        value.get("mq2Adc"),
+        value.get("mq135Adc"),
     )
 
 

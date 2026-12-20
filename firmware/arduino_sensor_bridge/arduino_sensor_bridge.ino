@@ -20,15 +20,68 @@ constexpr unsigned long SERIAL_BAUD = 115200;
 
 constexpr unsigned long TELEMETRY_INTERVAL_MS = 500;
 constexpr unsigned long DHT_INTERVAL_MS = 2000;
+constexpr unsigned long SENSOR_STARTUP_MS = 1500;
+constexpr unsigned long MQ_SAMPLE_INTERVAL_MS = 100;
+constexpr uint8_t MQ_SAMPLE_COUNT = 5;
+
+
+struct MqAdcAverage {
+  uint16_t samples[MQ_SAMPLE_COUNT] = {};
+  uint16_t sum = 0;
+  uint16_t latest = 0;
+  uint8_t next = 0;
+  uint8_t count = 0;
+
+  void add(uint16_t adc)
+  {
+    sum -= samples[next];
+    samples[next] = adc;
+    sum += adc;
+    latest = adc;
+    next = (next + 1) % MQ_SAMPLE_COUNT;
+    if (count < MQ_SAMPLE_COUNT) {
+      ++count;
+    }
+  }
+
+  void printAverage() const
+  {
+    if (count == MQ_SAMPLE_COUNT) {
+      Serial.print((sum + MQ_SAMPLE_COUNT / 2) / MQ_SAMPLE_COUNT);
+    } else {
+      Serial.print("null");
+    }
+  }
+};
 
 
 DHT dht(DHT_PIN, DHT_TYPE);
 
+MqAdcAverage mq2Adc;
+MqAdcAverage mq135Adc;
+bool sensorsStarted = false;
+unsigned long startedAtMs = 0;
+unsigned long lastMqSampleMs = 0;
 unsigned long lastTelemetryMs = 0;
 unsigned long lastDhtMs = 0;
 
 float temperatureC = NAN;
 float humidityPct = NAN;
+
+
+void sampleMqAdc(unsigned long now)
+{
+  if (mq2Adc.count != 0 && now - lastMqSampleMs < MQ_SAMPLE_INTERVAL_MS) {
+    return;
+  }
+  lastMqSampleMs = now;
+
+  // Discard the first conversion after switching from the previous analog channel.
+  analogRead(MQ2_PIN);
+  mq2Adc.add(analogRead(MQ2_PIN));
+  analogRead(MQ135_PIN);
+  mq135Adc.add(analogRead(MQ135_PIN));
+}
 
 
 void updateDht(unsigned long now)
@@ -65,7 +118,7 @@ void printNullableFloat(float value, uint8_t digits)
 
 float readBatteryAdc()
 {
-  // The previous analog channel is A1. Discard one read after switching to A3.
+  // Discard the first conversion after switching to A3.
   analogRead(BATTERY_PIN);
   unsigned long sum = 0;
   for (uint8_t i = 0; i < BATTERY_SAMPLE_COUNT; ++i) {
@@ -77,17 +130,22 @@ float readBatteryAdc()
 
 void publishTelemetry(unsigned long now)
 {
-  int mq2Raw = analogRead(MQ2_PIN);
-  int mq135Raw = analogRead(MQ135_PIN);
   float batteryAdc = readBatteryAdc();
   float batteryVoltage = batteryAdc * ADC_REFERENCE_V * VOLTAGE_DIVIDER_RATIO
                          * BATTERY_CALIBRATION_FACTOR / 1023.0f;
 
+  // Keep legacy raw fields for Pi versions that still read them.
   Serial.print("{\"mq2_raw\":");
-  Serial.print(mq2Raw);
+  Serial.print(mq2Adc.latest);
 
   Serial.print(",\"mq135_raw\":");
-  Serial.print(mq135Raw);
+  Serial.print(mq135Adc.latest);
+
+  Serial.print(",\"mq2_adc\":");
+  mq2Adc.printAverage();
+
+  Serial.print(",\"mq135_adc\":");
+  mq135Adc.printAverage();
 
   Serial.print(",\"temperature_c\":");
   printNullableFloat(
@@ -131,7 +189,7 @@ void setup()
 
   dht.begin();
 
-  delay(1500);
+  startedAtMs = millis();
 }
 
 
@@ -139,6 +197,14 @@ void loop()
 {
   unsigned long now = millis();
 
+  if (!sensorsStarted) {
+    if (now - startedAtMs < SENSOR_STARTUP_MS) {
+      return;
+    }
+    sensorsStarted = true;
+  }
+
+  sampleMqAdc(now);
   updateDht(now);
 
   if (

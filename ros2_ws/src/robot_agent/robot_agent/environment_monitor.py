@@ -43,7 +43,7 @@ class ConvertingEnvironmentAdapter(EnvironmentAdapter):
 
     def read_sample(self) -> EnvironmentSample:
         sample = apply_battery_calibration(self._inner.read_sample(), self._battery_calibration)
-        if self._converter is None:
+        if sample.filtered_mq or self._converter is None:
             return sample
         return sample.with_gas(
             self._converter.estimate('mq2', sample.mq2_raw, telemetry=True),
