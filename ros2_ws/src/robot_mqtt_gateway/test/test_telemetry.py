@@ -121,10 +121,11 @@ class StateTests(unittest.TestCase):
         self.state.on_pose('map', 1, 2, 0, 1)
         for _ in range(20):
             self.now += 1.0
-            self.state.on_pose('map', 1, 2, 0, 1, age_seconds=0.2)
+            self.state.on_pose('map', 1, 2, 0, 1, age_seconds=0.2, source='ODOMETRY')
         pose = self.snapshot()['pose']
         self.assertEqual((pose['x'], pose['y']), (1.0, 2.0))
         self.assertEqual(pose['ageMs'], 200)
+        self.assertEqual(pose['source'], 'ODOMETRY')
 
     def test_stale_tf_never_revives_a_pose(self):
         self.state.on_pose('map', 1, 2, 0, 1, age_seconds=6.0)
@@ -246,6 +247,12 @@ class StateTests(unittest.TestCase):
         self.assertEqual(battery(), 16700)
         self.now += 0.5
         sample(16800)
+        self.assertEqual(battery(), 16700)
+
+        # The EMA must move past the rounding threshold after a sustained increase.
+        for _ in range(20):
+            self.now += 0.5
+            sample(16800)
         self.assertEqual(battery(), 16800)
 
     def test_environment_unavailable_invalid_and_stale_are_null(self):

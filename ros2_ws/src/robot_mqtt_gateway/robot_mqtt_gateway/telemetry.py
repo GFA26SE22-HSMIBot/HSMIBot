@@ -244,8 +244,8 @@ class TelemetryState:
         path = simplify(points)
         self.plan = (path, self.monotonic()) if len(path) >= 2 else None
 
-    def on_pose(self, frame_id, x, y, qz, qw, age_seconds=0.0):
-        """age_seconds is how old the observation already is (TF stamp); AMCL message callbacks pass 0."""
+    def on_pose(self, frame_id, x, y, qz, qw, age_seconds=0.0, source=None):
+        """age_seconds is the age of the stamped TF or AMCL observation."""
         yaw = math.atan2(2.0 * qw * qz, 1.0 - 2.0 * qz * qz)
         if frame_id.lstrip('/') != 'map' or not all(math.isfinite(v) for v in (x, y, yaw, age_seconds)):
             return
@@ -255,7 +255,10 @@ class TelemetryState:
         observed = self.monotonic() - max(0.0, age_seconds)
         if self.pose is not None and self.pose[1] > observed:
             return
-        self.pose = (dict(frameId='map', x=round(x, 3), y=round(y, 3), yaw=round(yaw, 4)), observed)
+        pose = dict(frameId='map', x=round(x, 3), y=round(y, 3), yaw=round(yaw, 4))
+        if source in ('AMCL', 'ODOMETRY'):
+            pose['source'] = source
+        self.pose = (pose, observed)
 
     def on_battery(self, millivolts):
         if type(millivolts) is int and 0 < millivolts <= 65535:
@@ -489,7 +492,9 @@ def run(config):
 
         def pose(msg):
             p = msg.pose.pose
-            state.on_pose(msg.header.frame_id, p.position.x, p.position.y, p.orientation.z, p.orientation.w)
+            age = (node.get_clock().now() - Time.from_msg(msg.header.stamp)).nanoseconds / 1e9
+            state.on_pose(msg.header.frame_id, p.position.x, p.position.y, p.orientation.z, p.orientation.w,
+                          age_seconds=age, source='AMCL')
             state.on_covariance(msg.pose.covariance)
         node.create_subscription(PoseWithCovarianceStamped, config.pose_topic, pose, 1)
         node.create_subscription(UInt16, config.battery_topic, lambda msg: state.on_battery(msg.data), 1)
@@ -514,7 +519,7 @@ def run(config):
                 return
             age = (node.get_clock().now() - Time.from_msg(t.header.stamp)).nanoseconds / 1e9
             p, r = t.transform.translation, t.transform.rotation
-            state.on_pose('map', p.x, p.y, r.z, r.w, age_seconds=age)
+            state.on_pose('map', p.x, p.y, r.z, r.w, age_seconds=age, source='ODOMETRY')
 
         def tick():
             tf_pose()
