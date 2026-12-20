@@ -247,6 +247,12 @@ class StateTests(unittest.TestCase):
         self.assertEqual(battery(), 16700)
         self.now += 0.5
         sample(16800)
+        self.assertEqual(battery(), 16700)
+
+        # The EMA must move past the rounding threshold after a sustained increase.
+        for _ in range(20):
+            self.now += 0.5
+            sample(16800)
         self.assertEqual(battery(), 16800)
 
     def test_environment_unavailable_invalid_and_stale_are_null(self):
