@@ -1651,11 +1651,27 @@
                 "temperatureC",
                 "humidityPct"
               ],
+              "dependentRequired": {
+                "mq2Adc": ["mq135Adc"],
+                "mq135Adc": ["mq2Adc"]
+              },
               "properties": {
                 "ageMs": {
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 60000
+                },
+                "mq2Adc": {
+                  "type": ["integer", "null"],
+                  "minimum": 0,
+                  "maximum": 1023,
+                  "description": "MQ-2 ADC averaged by the Mega"
+                },
+                "mq135Adc": {
+                  "type": ["integer", "null"],
+                  "minimum": 0,
+                  "maximum": 1023,
+                  "description": "MQ-135 ADC averaged by the Mega"
                 },
                 "mq2RawAdc": {
                   "oneOf": [

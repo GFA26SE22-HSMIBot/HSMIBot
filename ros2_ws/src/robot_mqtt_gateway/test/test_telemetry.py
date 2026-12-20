@@ -191,6 +191,19 @@ class StateTests(unittest.TestCase):
                                            temperatureC=None, humidityPct=61.0))
         self.assertEqual(set(environment), {'ageMs', 'mq2RawAdc', 'mq135RawAdc', 'temperatureC', 'humidityPct'})
 
+    def test_filtered_mega_adc_is_forwarded_unchanged(self):
+        state = TelemetryState(monotonic=lambda: self.now, environment_source=True)
+        raw = dict(available=True, mq2RawAdc=295, mq135RawAdc=315, temperatureC=None,
+                   humidityPct=None, uptimeMs=2000, mq2Adc=300, mq135Adc=320)
+        state.on_environment(json.dumps(raw))
+        payload = state.snapshot('b' * 32, 7, 1800000000.25)['environment']
+        self.assertEqual((payload['mq2Adc'], payload['mq135Adc']), (300, 320))
+        self.assertNotIn('mq2', payload)
+        state.on_environment(json.dumps(dict(raw, mq2Adc=None)))
+        self.assertIsNone(state.snapshot('b' * 32, 7, 1800000000.25)['environment']['mq2Adc'])
+        state.on_environment(json.dumps(dict(raw, mq2Adc=1024)))
+        self.assertIsNone(state.snapshot('b' * 32, 7, 1800000000.25)['environment'])
+
     def test_a3_battery_overrides_board_and_expires_on_disconnect(self):
         state = TelemetryState(monotonic=lambda: self.now, environment_source=True)
         state.on_battery(7010)

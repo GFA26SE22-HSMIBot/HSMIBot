@@ -289,7 +289,7 @@ class TelemetryState:
                 self.sensor_battery_filtered = None
                 return
             required = {'available', 'mq2RawAdc', 'mq135RawAdc', 'temperatureC', 'humidityPct', 'uptimeMs'}
-            optional = {'mq2', 'mq135', 'batteryMillivolts'}
+            optional = {'mq2', 'mq135', 'batteryMillivolts', 'mq2Adc', 'mq135Adc'}
             keys = set(value)
             if not required.issubset(keys) or not keys.issubset(required | optional):
                 raise ValueError
@@ -310,8 +310,17 @@ class TelemetryState:
             sample = dict(mq2RawAdc=value['mq2RawAdc'], mq135RawAdc=value['mq135RawAdc'],
                           temperatureC=None if value['temperatureC'] is None else round(value['temperatureC'], 1),
                           humidityPct=None if value['humidityPct'] is None else round(value['humidityPct'], 1))
+            filtered = 'mq2Adc' in value
+            if filtered != ('mq135Adc' in value):
+                raise ValueError
+            if filtered:
+                for key in ('mq2Adc', 'mq135Adc'):
+                    adc = value[key]
+                    if adc is not None and (type(adc) is not int or not 0 <= adc <= 1023):
+                        raise ValueError
+                    sample[key] = adc
             for gas_key in ('mq2', 'mq135'):
-                if gas_key in value:
+                if not filtered and gas_key in value:
                     sample[gas_key] = _validate_gas_estimate(value[gas_key])
             self.environment = (sample, self.monotonic())
             if sensor_mv is not None:

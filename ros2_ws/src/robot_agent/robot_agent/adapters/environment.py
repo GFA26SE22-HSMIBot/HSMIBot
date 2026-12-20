@@ -23,6 +23,10 @@ class EnvironmentSample:
     mq2_gas: Optional[GasEstimate] = None
     mq135_gas: Optional[GasEstimate] = None
     battery_millivolts: Optional[int] = None
+    # False denotes firmware without the filtered fields; True with nulls denotes warm-up.
+    filtered_mq: bool = False
+    mq2_adc: Optional[int] = None
+    mq135_adc: Optional[int] = None
 
     def with_gas(self, mq2_gas: Optional[GasEstimate], mq135_gas: Optional[GasEstimate]) -> 'EnvironmentSample':
         return replace(self, mq2_gas=mq2_gas, mq135_gas=mq135_gas)

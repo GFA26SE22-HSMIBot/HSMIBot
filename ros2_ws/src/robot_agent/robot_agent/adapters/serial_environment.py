@@ -90,6 +90,8 @@ class SerialEnvironmentAdapter(EnvironmentAdapter):
                 "Arduino telemetry must be a JSON object"
             )
 
+        if ("mq2_adc" in payload) != ("mq135_adc" in payload):
+            raise ValueError("Arduino filtered ADC fields must be provided together")
         return EnvironmentSample(
             mq2_raw=SerialEnvironmentAdapter._nullable_adc(
                 payload,
@@ -116,7 +118,17 @@ class SerialEnvironmentAdapter(EnvironmentAdapter):
                 "uptime_ms",
             ),
             battery_millivolts=SerialEnvironmentAdapter._nullable_battery(payload),
+            filtered_mq="mq2_adc" in payload and "mq135_adc" in payload,
+            mq2_adc=SerialEnvironmentAdapter._filtered_adc(payload, "mq2_adc"),
+            mq135_adc=SerialEnvironmentAdapter._filtered_adc(payload, "mq135_adc"),
         )
+
+    @staticmethod
+    def _filtered_adc(payload, key):
+        value = payload.get(key)
+        if value is not None and (type(value) is not int or not 0 <= value <= 1023):
+            raise ValueError(f"Arduino {key} must be a 0..1023 integer or null")
+        return value
 
     @staticmethod
     def _nullable_battery(payload: dict) -> Optional[int]:
